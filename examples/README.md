@@ -16,9 +16,9 @@
 |---|---|---|---|
 | [01 · Быстрый старт](notebooks/01_api_quickstart.ipynb) | `/health`, `/tariffs`, `/sandbox/test`, `/info`, `/usage`, `/homoglyphs` | Старт без ключа, авторизация, квота, омоглифы | [Открыть](https://colab.research.google.com/github/DimaKorshikov/rulemma/blob/main/examples/notebooks/01_api_quickstart.ipynb) |
 | [02 · Дедупликация и техпрофиль](notebooks/02_query_dedup_and_technical_keys.ipynb) | `/lemmatize` | Кластеризация по `semantic_key`, `technical`, `overrides` | [Открыть](https://colab.research.google.com/github/DimaKorshikov/rulemma/blob/main/examples/notebooks/02_query_dedup_and_technical_keys.ipynb) |
-| [03 · Морфология, склонение, SEO](notebooks/03_morphology_inflection_and_seo_titles.ipynb) | `/analyze`, `/inflect`, `/seoname` | Омонимы, OOV `inferred`, `prep_governs`, склонение, SEO | [Открыть](https://colab.research.google.com/github/DimaKorshikov/rulemma/blob/main/examples/notebooks/03_morphology_inflection_and_seo_titles.ipynb) |
+| [03 · Морфология, склонение, SEO](notebooks/03_morphology_inflection_and_seo_titles.ipynb) | `/analyze`, `/inflect`, `/seoname` | Омонимы, вывод OOV (`inferred`), предлоги, склонение, SEO | [Открыть](https://colab.research.google.com/github/DimaKorshikov/rulemma/blob/main/examples/notebooks/03_morphology_inflection_and_seo_titles.ipynb) |
 | [04 · Частоты и TF-IDF](notebooks/04_text_frequency_and_tfidf_api.ipynb) | `/text-stats`, `/lemmatize` | Частотный словарь лемм, стоп-слова, корпус TF-IDF | [Открыть](https://colab.research.google.com/github/DimaKorshikov/rulemma/blob/main/examples/notebooks/04_text_frequency_and_tfidf_api.ipynb) |
-| [05 · Батч CSV/TSV и ретраи](notebooks/05_batch_csv_pipeline_and_rate_limits.ipynb) | `/usage`, `/lemmatize` | Чанкинг по `max_batch`, ретраи `429`/`5xx`, контроль квоты | [Открыть](https://colab.research.google.com/github/DimaKorshikov/rulemma/blob/main/examples/notebooks/05_batch_csv_pipeline_and_rate_limits.ipynb) |
+| [05 · Батч CSV/TSV и повторы](notebooks/05_batch_csv_pipeline_and_rate_limits.ipynb) | `/usage`, `/lemmatize` | Разбиение по `max_batch`, повторы при `429`/`5xx`, квота | [Открыть](https://colab.research.google.com/github/DimaKorshikov/rulemma/blob/main/examples/notebooks/05_batch_csv_pipeline_and_rate_limits.ipynb) |
 
 ---
 
