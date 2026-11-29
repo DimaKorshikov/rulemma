@@ -167,7 +167,7 @@ func loadMorphFS(fsys fs.FS) (*compactU32Map, error) {
 	}
 	defer rc.Close()
 
-	out := newCompactU32Map(135000, 2400*1024)
+	out := newCompactU32Map(140000, 2450*1024)
 	sc := bufio.NewScanner(rc)
 	sc.Buffer(make([]byte, 64*1024), 1024*1024)
 	for sc.Scan() {
@@ -203,7 +203,7 @@ func loadAltLemmasFS(fsys fs.FS) (*compactStrMap, error) {
 	}
 	defer rc.Close()
 
-	out := newCompactStrMap(13000, 820*1024)
+	out := newCompactStrMap(12800, 760*1024)
 	sc := bufio.NewScanner(rc)
 	sc.Buffer(make([]byte, 64*1024), 1024*1024)
 	for sc.Scan() {

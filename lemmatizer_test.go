@@ -522,3 +522,35 @@ func TestV042HyphenAdverbsPrefixoidsAndFallback(t *testing.T) {
 		}
 	}
 }
+
+func TestGoldenModernRu(t *testing.T) {
+	lem := loadTestLem(t)
+	f, err := os.Open(filepath.Join("tests", "golden", "golden_modern_ru.tsv"))
+	if err != nil {
+		t.Fatalf("open golden_modern_ru.tsv: %v", err)
+	}
+	defer f.Close()
+
+	sc := bufio.NewScanner(f)
+	count := 0
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		parts := strings.Split(line, "\t")
+		if len(parts) < 2 {
+			continue
+		}
+		count++
+		if got := lem.Word(parts[0]); got != parts[1] {
+			t.Errorf("golden modern Word(%q) = %q, want %q", parts[0], got, parts[1])
+		}
+	}
+	if err := sc.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if count < 350 {
+		t.Errorf("expected >=350 golden modern Russian lemmas, got %d", count)
+	}
+}

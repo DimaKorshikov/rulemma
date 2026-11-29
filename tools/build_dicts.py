@@ -37,11 +37,15 @@ import argparse
 import gzip
 import json
 import re
+import sys
 import time
 from collections import Counter, defaultdict
 from pathlib import Path
 
 import pymorphy3
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import modern_ru_lexicon as modern_lex
 
 ROOT = Path(__file__).resolve().parents[1]
 RAW_DIR = ROOT / "raw_dicts"
@@ -968,6 +972,156 @@ def _lcp_len(strings: list[str]) -> int:
     return end
 
 
+def build_modern_morph_table() -> tuple[dict[str, int], dict[str, str]]:
+    """Build 32-bit morphology bitmasks and form->lemma map for curated modern Russian (2018-2026)."""
+    mm: dict[str, int] = {}
+    ml: dict[str, str] = {}
+
+    # 1. Invariables (highest priority within modern layer)
+    for w, pos in modern_lex.MODERN_INVARIABLES:
+        bits = POS_CODES.get(pos, 0)
+        if pos == "NOUN":
+            bits |= (
+                (GENDER_CODES["neut"] << 5)
+                | (NUMBER_CODES["both"] << 7)
+                | (CASE_MASK_ALL << CASE_BIT_OFFSET)
+                | FLAG_INAN
+                | FLAG_FIXD
+                | FLAG_HAS_NOUN
+                | FLAG_HAS_GOVERNED
+                | FLAG_HAS_NOMN_NOUN
+            )
+        elif pos == "ADJF":
+            bits |= (
+                (NUMBER_CODES["both"] << 7)
+                | (CASE_MASK_ALL << CASE_BIT_OFFSET)
+                | FLAG_FIXD
+                | FLAG_HAS_ADJ
+                | FLAG_HAS_GOVERNED
+            )
+        mm[w] = bits
+        ml[w] = w
+
+    # 2. Modern nouns (12-slot paradigms)
+    for spec in modern_lex.MODERN_NOUNS:
+        forms = modern_lex.decline_modern_noun(spec)
+        skip = set(spec.skip_forms)
+        g_code = GENDER_CODES.get(spec.gender, 0)
+        base_flags = (FLAG_ANIM if spec.anim else FLAG_INAN) | FLAG_HAS_NOUN | FLAG_HAS_GOVERNED
+        if spec.kind == "pltm":
+            base_flags |= FLAG_PLTM
+        elif spec.kind == "sgtm":
+            base_flags |= FLAG_SGTM
+        elif spec.kind == "fixd":
+            base_flags |= FLAG_FIXD
+
+        per_form: dict[str, tuple[int, bool, bool]] = {}
+        for idx, f in enumerate(forms):
+            if not f or f in skip:
+                continue
+            c6 = CASE_MASK_ALL if spec.kind == "fixd" else CASE_TO_6BIT[CASE_ORDER[idx % 6]]
+            is_sing = (idx < 6) or (spec.kind == "fixd")
+            is_plur = (idx >= 6) or (spec.kind == "fixd")
+            prev = per_form.get(f)
+            if prev is None:
+                per_form[f] = (c6, is_sing, is_plur)
+            else:
+                per_form[f] = (prev[0] | c6, prev[1] or is_sing, prev[2] or is_plur)
+
+        for f, (c6, has_s, has_p) in per_form.items():
+            if f in mm:
+                continue
+            if has_s and has_p:
+                num_code = NUMBER_CODES["both"]
+            elif has_p:
+                num_code = NUMBER_CODES["plur"]
+            else:
+                num_code = NUMBER_CODES["sing"]
+            flags = base_flags
+            if (c6 & CASE_TO_6BIT["nomn"]) or spec.kind == "fixd":
+                flags |= FLAG_HAS_NOMN_NOUN
+            mm[f] = POS_CODES["NOUN"] | (g_code << 5) | (num_code << 7) | ((c6 & CASE_MASK_ALL) << CASE_BIT_OFFSET) | flags
+            ml[f] = spec.lemma
+
+        for ef in spec.extra_forms:
+            if ef and ef not in skip and ef not in mm:
+                c6 = CASE_TO_6BIT["ablt"]
+                mm[ef] = (
+                    POS_CODES["NOUN"]
+                    | (g_code << 5)
+                    | (NUMBER_CODES["sing"] << 7)
+                    | (c6 << CASE_BIT_OFFSET)
+                    | base_flags
+                )
+                ml[ef] = spec.lemma
+
+    # 3. Modern adjectives (26-slot paradigms)
+    for aspec in modern_lex.MODERN_ADJS:
+        forms = modern_lex.decline_modern_adj(aspec.lemma)
+        skip = set(aspec.skip_forms)
+        # Slot mapping: 0..5 masc sing, 6..11 femn sing, 12..17 neut sing, 18..23 plur, 24 masc sing accs, 25 plur accs
+        adj_info: dict[str, tuple[int, set[str], bool, bool]] = {}
+        for idx, f in enumerate(forms):
+            if not f or f in skip:
+                continue
+            if idx < 6:
+                gen, c6, is_s, is_p = "masc", CASE_TO_6BIT[CASE_ORDER[idx]], True, False
+            elif idx < 12:
+                gen, c6, is_s, is_p = "femn", CASE_TO_6BIT[CASE_ORDER[idx - 6]], True, False
+            elif idx < 18:
+                gen, c6, is_s, is_p = "neut", CASE_TO_6BIT[CASE_ORDER[idx - 12]], True, False
+            elif idx < 24:
+                gen, c6, is_s, is_p = "", CASE_TO_6BIT[CASE_ORDER[idx - 18]], False, True
+            elif idx == 24:
+                gen, c6, is_s, is_p = "masc", CASE_TO_6BIT["accs"], True, False
+            else:
+                gen, c6, is_s, is_p = "", CASE_TO_6BIT["accs"], False, True
+            prev = adj_info.get(f)
+            if prev is None:
+                gs = {gen} if gen else set()
+                adj_info[f] = (c6, gs, is_s, is_p)
+            else:
+                if gen:
+                    prev[1].add(gen)
+                adj_info[f] = (prev[0] | c6, prev[1], prev[2] or is_s, prev[3] or is_p)
+
+        for f, (c6, gs, has_s, has_p) in adj_info.items():
+            if f in mm:
+                continue
+            if has_s and has_p:
+                num_code = NUMBER_CODES["both"]
+            elif has_p:
+                num_code = NUMBER_CODES["plur"]
+            else:
+                num_code = NUMBER_CODES["sing"]
+            if len(gs) == 1 and not has_p:
+                g_code = GENDER_CODES[next(iter(gs))]
+            elif "masc" in gs and "femn" not in gs and not has_p:
+                g_code = GENDER_CODES["masc"]
+            else:
+                g_code = 0
+            mm[f] = (
+                POS_CODES["ADJF"]
+                | (g_code << 5)
+                | (num_code << 7)
+                | ((c6 & CASE_MASK_ALL) << CASE_BIT_OFFSET)
+                | FLAG_HAS_ADJ
+                | FLAG_HAS_GOVERNED
+            )
+            ml[f] = aspec.lemma
+
+    # 4. Modern verbs
+    for vspec in modern_lex.MODERN_VERBS:
+        for f in modern_lex.conjugate_modern_verb(vspec):
+            if not f or f in mm:
+                continue
+            pos_c = POS_CODES["INFN"] if f == vspec.lemma else POS_CODES["VERB"]
+            mm[f] = pos_c | FLAG_HAS_VERB
+            ml[f] = vspec.lemma
+
+    return mm, ml
+
+
 def build_morph_and_alt_lemmas(
     clean_lemmas: dict[str, str],
     clean_types: dict[str, tuple[str, str]],
@@ -976,6 +1130,7 @@ def build_morph_and_alt_lemmas(
     """Build compact uint32 morphology table and homonym alternative-lemmas table for known wordforms."""
     morph_map: dict[str, int] = {}
     alt_map: dict[str, str] = {}
+    modern_morph, modern_lemmas_map = build_modern_morph_table()
 
     all_words = sorted(set(clean_lemmas.keys()) | set(SINGLE_LETTER_WORDS))
     for w in all_words:
@@ -984,6 +1139,9 @@ def build_morph_and_alt_lemmas(
         known = [p for p in parses if is_in_opencorpora(p)]
 
         if not known:
+            if w in modern_morph:
+                morph_map[w] = modern_morph[w]
+                continue
             # Fallback to curated types.tsv.gz if available (e.g. кофемашина, мфу)
             tinfo = clean_types.get(w) or clean_types.get(lm)
             if tinfo is not None and tinfo[1]:
@@ -1002,6 +1160,13 @@ def build_morph_and_alt_lemmas(
                 if lm in STRICT_PLTM_LEMMAS:
                     bits |= FLAG_PLTM
                 morph_map[w] = bits
+            continue
+
+        if w in modern_morph and (
+            w in modern_lex.MODERN_OC_FORCE_FORMS
+            or (lm == modern_lemmas_map.get(w) and not any(_parse_cand_lemma(p) == lm for p in known))
+        ):
+            morph_map[w] = modern_morph[w]
             continue
 
         # Choose primary parse consistent with rulemma's canonical lemma lm
@@ -1156,6 +1321,48 @@ def build_paradigms(
             paradigms_list.append((pid, kind, strip, endings_csv))
         return pid
 
+    modern_noun_specs = {s.lemma: s for s in modern_lex.MODERN_NOUNS}
+    modern_adj_specs = {s.lemma: s for s in modern_lex.MODERN_ADJS}
+    modern_force_paradigms = {
+        "скуф", "вайб", "рандом", "винда", "спрей", "приграничье", "принт",
+        "буст", "гайд", "джун", "чел", "крипта", "ламинат", "оверлок",
+        "небулайзер", "райдер", "зум", "гейминг", "ютуб", "кортизол", "опарыш",
+        "люксовый", "пудровый", "шаровой", "цельнозерновой", "трендовый",
+    }
+    for lm in modern_noun_specs:
+        cand_lemmas.add(lm)
+    for lm in modern_adj_specs:
+        cand_lemmas.add(lm)
+
+    def add_modern_noun_paradigm(spec: modern_lex.ModernNounSpec) -> None:
+        g_code = GENDER_CODES.get(spec.gender, 0)
+        wflags = PF_NOUN | (g_code << 2) | (PF_ANIM if spec.anim else PF_INAN)
+        if spec.kind == "pltm":
+            wflags |= PF_PLTM
+        elif spec.kind == "sgtm":
+            wflags |= PF_SGTM
+        if spec.kind == "fixd":
+            wflags |= PF_FIXD
+            words_list.append((spec.lemma, 0, wflags))
+            return
+        forms = modern_lex.decline_modern_noun(spec)
+        non_empty = [f for f in forms if f]
+        if not non_empty:
+            return
+        lcp = _lcp_len([spec.lemma] + non_empty)
+        strip = len(spec.lemma) - lcp
+        endings = [f[lcp:] if f else "-" for f in forms]
+        pid = intern_paradigm("N", strip, ",".join(endings))
+        words_list.append((spec.lemma, pid, wflags))
+
+    def add_modern_adj_paradigm(aspec: modern_lex.ModernAdjSpec) -> None:
+        forms = modern_lex.decline_modern_adj(aspec.lemma)
+        lcp = _lcp_len([aspec.lemma] + forms)
+        strip = len(aspec.lemma) - lcp
+        endings = [f[lcp:] if f else "-" for f in forms]
+        pid = intern_paradigm("A", strip, ",".join(endings))
+        words_list.append((aspec.lemma, pid, PF_ADJ))
+
     oy_rev = {v: k for k, v in PREFER_OY_ADJS.items()}
 
     for lm in sorted(cand_lemmas):
@@ -1171,11 +1378,25 @@ def build_paradigms(
             words_list.append((lm, pid, wflags))
             continue
 
+        if lm in modern_force_paradigms:
+            if lm in modern_noun_specs:
+                add_modern_noun_paradigm(modern_noun_specs[lm])
+                continue
+            if lm in modern_adj_specs:
+                add_modern_adj_paradigm(modern_adj_specs[lm])
+                continue
+
         parses = morph.parse(lm)
         known = [p for p in parses if is_in_opencorpora(p)]
         if not known and lm in oy_rev:
             known = [p for p in morph.parse(oy_rev[lm]) if is_in_opencorpora(p)]
         if not known:
+            if lm in modern_noun_specs:
+                add_modern_noun_paradigm(modern_noun_specs[lm])
+                continue
+            if lm in modern_adj_specs:
+                add_modern_adj_paradigm(modern_adj_specs[lm])
+                continue
             # Handle indeclinable known types like мфу
             tinfo = clean_types.get(lm)
             if tinfo is not None and tinfo[1] and lm in ("мфу",):
@@ -1238,8 +1459,17 @@ def build_paradigms(
         elif adj_p is not None:
             chosen, kind = adj_p, "A"
         elif noun_propn is not None:
+            if lm in modern_noun_specs:
+                add_modern_noun_paradigm(modern_noun_specs[lm])
+                continue
             chosen, kind = noun_propn, "N"
         else:
+            if lm in modern_noun_specs:
+                add_modern_noun_paradigm(modern_noun_specs[lm])
+                continue
+            if lm in modern_adj_specs:
+                add_modern_adj_paradigm(modern_adj_specs[lm])
+                continue
             continue
 
         if kind == "N":
@@ -1518,8 +1748,8 @@ def main() -> None:
             and pb.tag.POS == "NOUN"
             and "masc" in pb.tag
             and "nomn" in pb.tag
-            and not ("Surn" in pb.tag and base.endswith(("ов", "ев", "ин", "ын")))
-            and not any(g in pb.tag for g in ("Name", "Patr"))
+            and not (any(g in pb.tag for g in ("Name", "Surn", "Patr")) and base.endswith(("ов", "ев", "ин", "ын")))
+            and (not oc_known(base) or not any(g in pb.tag for g in ("Name", "Patr")))
             and any(norm_yo(p.normal_form) == base and "gent" in p.tag for p in morph.parse(w))
         ):
             clean_lemmas[w] = base
@@ -1583,6 +1813,114 @@ def main() -> None:
                 clean_lemmas[w] = w
                 oov_unatt_ov_fixed += 1
     stats["fix_oov_unattested_ov"] = oov_unatt_ov_fixed
+
+    # (e) v0.4.3: OOV productive -ость/-есть & -тель nouns left as self-lemma by Rule 1d
+    #     (износостойкости->износостойкость, кибербезопасности->кибербезопасность,
+    #      полотенцесушители->полотенцесушитель, жиросжигатели->жиросжигатель).
+    oov_osti_teli_fixed = 0
+    for w in sorted(clean_lemmas):
+        if w in hard_protected or clean_lemmas[w] != w or "-" in w or oc_known(w):
+            continue
+        base = ""
+        if w.endswith(("ости", "ести")) and len(w) >= 7:
+            base = w[:-1] + "ь"
+        elif w.endswith(("остью", "естью")) and len(w) >= 8:
+            base = w[:-2] + "ь"
+        else:
+            for suf in ("телями", "телей", "телям", "телях", "телем", "тели", "теля", "телю", "теле"):
+                if w.endswith(suf) and len(w) - len(suf) >= 3:
+                    cand = w[:-len(suf)] + "тель"
+                    if clean_lemmas.get(cand) == cand:
+                        base = cand
+                        break
+        if base and clean_lemmas.get(base) == base:
+            clean_lemmas[w] = base
+            oov_osti_teli_fixed += 1
+    stats["fix_oov_osti_teli"] = oov_osti_teli_fixed
+
+    # (f) v0.4.3: OOV -у after consonant left as self-lemma by Rule 1e when attested base exists
+    #     (сидушку->сидушка, изоленту->изолента, термопасту->термопаста, блютузу->блютуз, фаркопу->фаркоп).
+    #     Vowel+-у (шоу, эскроу, абрау, арроу) and unattested bases (тофу, тирамису, какаду) stay untouched.
+    oov_u_fixed = 0
+    for w in sorted(clean_lemmas):
+        if w in hard_protected or clean_lemmas[w] != w or len(w) < 5 or "-" in w or not w.endswith("у") or oc_known(w):
+            continue
+        if w[-2] not in CONSONANTS:
+            continue
+        cand_a = w[:-1] + "а"
+        cand_m = w[:-1]
+        if clean_lemmas.get(cand_a) == cand_a:
+            clean_lemmas[w] = cand_a
+            oov_u_fixed += 1
+        elif (
+            len(cand_m) >= 5
+            and clean_lemmas.get(cand_m) == cand_m
+            and any(clean_lemmas.get(cand_m + suf) == cand_m for suf in ("а", "ом", "е", "ов"))
+        ):
+            clean_lemmas[w] = cand_m
+            oov_u_fixed += 1
+    stats["fix_oov_consonant_u"] = oov_u_fixed
+
+    # (g) v0.4.3: OOV -нн* adjectival participles left as self-lemma by Rule 1b when -нный exists
+    #     (парфюмированная->парфюмированный, анимированные->анимированный, восьмигранная->восьмигранный).
+    oov_prtf_nny_fixed = 0
+    nny_sufs = ("нными", "нного", "нному", "нная", "нное", "нные", "нной", "нную", "нным", "нных", "нном")
+    for w in sorted(clean_lemmas):
+        if w in hard_protected or clean_lemmas[w] != w or len(w) < 7 or "-" in w or oc_known(w):
+            continue
+        for suf in nny_sufs:
+            if w.endswith(suf):
+                base = w[:-len(suf)] + "нный"
+                if len(base) >= 7 and clean_lemmas.get(base) == base:
+                    clean_lemmas[w] = base
+                    oov_prtf_nny_fixed += 1
+                break
+    stats["fix_oov_prtf_nny"] = oov_prtf_nny_fixed
+
+    # (h) v0.4.3: Merge curated modern Russian lexicon (2018-2026) across lemmas & adj_forms.
+    #     Priority inside modern layer: invariables -> nouns -> adjectives -> verbs.
+    #     Never overwrites real OpenCorpora entries except explicit MODERN_OC_FORCE_FORMS.
+    modern_claimed: set[str] = set()
+    modern_added = 0
+    modern_updated = 0
+
+    def register_modern(form: str, lemma: str) -> None:
+        nonlocal modern_added, modern_updated
+        if not form or form in modern_claimed or form in overrides:
+            return
+        cur = clean_lemmas.get(form)
+        if cur is None:
+            clean_lemmas[form] = lemma
+            modern_claimed.add(form)
+            modern_added += 1
+        elif cur == lemma:
+            modern_claimed.add(form)
+        elif form in modern_lex.MODERN_OC_FORCE_FORMS or not oc_known(form):
+            clean_lemmas[form] = lemma
+            modern_claimed.add(form)
+            modern_updated += 1
+
+    for w, _ in modern_lex.MODERN_INVARIABLES:
+        register_modern(w, w)
+    for spec in modern_lex.MODERN_NOUNS:
+        for f in modern_lex.noun_lemma_forms(spec):
+            register_modern(f, spec.lemma)
+    for aspec in modern_lex.MODERN_ADJS:
+        skip = set(aspec.skip_forms)
+        a_forms = modern_lex.decline_modern_adj(aspec.lemma)
+        for f in a_forms:
+            if f and f not in skip:
+                register_modern(f, aspec.lemma)
+        lm = aspec.lemma
+        clean_adj[f"{lm}|masc|sing"] = a_forms[0]
+        clean_adj[f"{lm}|femn|sing"] = a_forms[6]
+        clean_adj[f"{lm}|neut|sing"] = a_forms[12]
+        clean_adj[f"{lm}||plur"] = a_forms[18]
+    for vspec in modern_lex.MODERN_VERBS:
+        for f in sorted(modern_lex.conjugate_modern_verb(vspec)):
+            register_modern(f, vspec.lemma)
+    stats["modern_ru_added"] = modern_added
+    stats["modern_ru_updated"] = modern_updated
 
     # (d) Ensure every known canonical target lemma (e.g. выдача from выдачи->выдача) is self-present in clean_lemmas
     #     so dictionary-verified suffix fallback & paradigm inference can match its unseen oblique forms (выдачей->выдача).

@@ -505,3 +505,9 @@
 парафраза	парафраза	paraphrase femn noun (not genitive of парафраз)
 асана	асана	yoga pose asana (not genitive of masc name Асан)
 дина	дина	CGS force unit dyne (not genitive of masc name Дин)
+# v0.4.3: modern Russian & OOV homonym fixes
+сверел	сверло	gen pl of сверло (not archaic verb свереть)
+спреем	спрей	ins of спрей (not verb спреть)
+спрею	спрей	dat of спрей
+спрее	спрей	loc of спрей
+вуаля	вуаля	interjection вуаля (not gerund вуалить)

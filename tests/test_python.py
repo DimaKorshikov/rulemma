@@ -36,7 +36,7 @@ class TestRuLemmaPython(unittest.TestCase):
 
     def test_backend_version_and_abi(self) -> None:
         self.assertEqual(self.lem.backend, "native")
-        self.assertEqual(__version__, "0.4.2")
+        self.assertEqual(__version__, "0.4.3")
         self.assertEqual(self.lem.abi_version, 1)
         self.assertEqual(self.lem.library_version, __version__)
         st = self.lem.stats()
@@ -785,6 +785,64 @@ class TestRuLemmaPython(unittest.TestCase):
         self.assertLess(fp_bind, fp_sem)
         self.assertLess(fp_strict, fp_bind)
         self.assertLessEqual(fp_strict, 8)
+
+    def test_v043_modern_russian_and_golden(self) -> None:
+        # 1. Open golden set: Modern Russian (2018-2026) + contrastive homonym guards
+        modern_path = GOLDEN_DIR / "golden_modern_ru.tsv"
+        rows = []
+        for line in modern_path.read_text(encoding="utf-8").splitlines():
+            s = line.strip()
+            if not s or s.startswith("#"):
+                continue
+            parts = s.split("\t")
+            if len(parts) >= 2:
+                rows.append((parts[0], parts[1]))
+        self.assertGreaterEqual(len(rows), 350)
+        for word, want in rows:
+            self.assertEqual(self.lem.word(word), want, f"golden_modern_ru word({word!r})")
+
+        # 2. Morphology & PrepGoverns on modern Russian forms
+        self.assertEqual(self.lem.analyze("вайбовая")["pos"], "ADJF")
+        self.assertEqual(self.lem.analyze("вайбовая")["gender"], "femn")
+        self.assertEqual(self.lem.analyze("видосов")["pos"], "NOUN")
+        self.assertEqual(self.lem.analyze("видосов")["number"], "plur")
+        self.assertEqual(self.lem.analyze("рофлит")["pos"], "VERB")
+        self.assertEqual(self.lem.analyze("вуаля")["pos"], "INTJ")
+        self.assertTrue(self.lem.prep_governs("в", "подкасте"))
+        self.assertTrue(self.lem.prep_governs("с", "кринжом"))
+        self.assertTrue(self.lem.prep_governs("без", "вайба"))
+
+        # 3. Inflection, phrase inflection, number & adjective agreement on modern Russian
+        for word, case, want in [
+            ("кринж", "ablt", "кринжом"),
+            ("физлицо", "ablt", "физлицом"),
+            ("нейросеть", "gent", "нейросети"),
+            ("маркетплейс", "loct", "маркетплейсе"),
+            ("скуф", "gent", "скуфа"),
+        ]:
+            self.assertEqual(self.lem.inflect(word, case), (want, True), f"inflect({word!r}, {case!r})")
+
+        for phrase, case, want in [
+            ("вайбовый подкаст", "loct", "вайбовом подкасте"),
+            ("кринжовый видос", "ablt", "кринжовым видосом"),
+            ("генеративная нейросеть", "gent", "генеративной нейросети"),
+            ("крупный маркетплейс", "loct", "крупном маркетплейсе"),
+        ]:
+            self.assertEqual(self.lem.inflect_phrase(phrase, case), (want, True), f"inflect_phrase({phrase!r}, {case!r})")
+
+        for n, phrase, want in [
+            (2, "видос", "2 видоса"),
+            (5, "видос", "5 видосов"),
+            (3, "вайбовый стрим", "3 вайбовых стрима"),
+            (5, "вайбовый стрим", "5 вайбовых стримов"),
+            (2, "кринжовая история", "2 кринжовые истории"),
+            (5, "нейросеть", "5 нейросетей"),
+            (5, "промпт", "5 промптов"),
+        ]:
+            self.assertEqual(self.lem.agree_number(n, phrase), want, f"agree_number({n}, {phrase!r})")
+
+        self.assertEqual(self.lem.agree_adjective("цельнозерновой", "мука"), ("цельнозерновая", True))
+        self.assertEqual(self.lem.agree_adjective("вайбовый", "сумка"), ("вайбовая", True))
 
     def test_batch_and_latency(self) -> None:
         batch = ["зимние кроссовки найк", "кроссовки на зиму найк", "спрей от комаров детский", "кофемашина хуавей"] * 2500
