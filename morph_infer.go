@@ -104,10 +104,12 @@ func (l *Lemmatizer) inferFromParadigm(w, lemma string) (uint32, bool) {
 
 	var bits uint32
 	kind := ref.flags & pfKindMask
-	if ref.flags&pfAnim != 0 {
-		bits |= morphFlagAnim
-	} else if ref.flags&pfInan != 0 {
-		bits |= morphFlagInan
+	if kind == pfKindNoun {
+		if ref.flags&pfAnim != 0 {
+			bits |= morphFlagAnim
+		} else if ref.flags&pfInan != 0 {
+			bits |= morphFlagInan
+		}
 	}
 	if ref.flags&pfPltm != 0 {
 		bits |= morphFlagPltm

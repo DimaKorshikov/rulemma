@@ -810,3 +810,20 @@
 выдачей	выдача	v031_sibilant_ablt
 высшим	высокий	v031_superlative
 это	это	v031_prcl_override
+
+# v0.4.1: OOV fake feminine Name hallucination guard & hyphenated Russian cities
+ретиноиды	ретиноид	v041_oov_fake_femn_name
+ретиноидами	ретиноид	v041_oov_fake_femn_name
+антациды	антацид	v041_oov_fake_femn_name
+варисторы	варистор	v041_oov_fake_femn_name
+мультистайлеры	мультистайлер	v041_oov_fake_femn_name
+нарьян-мар	нарьян-мар	v041_toponym
+нарьян-мара	нарьян-мар	v041_toponym
+нарьян-маре	нарьян-мар	v041_toponym
+николаевск-на-амуре	николаевск-на-амуре	v041_toponym
+николаевске-на-амуре	николаевск-на-амуре	v041_toponym
+камень-на-оби	камень-на-оби	v041_toponym
+камне-на-оби	камень-на-оби	v041_toponym
+усть-катав	усть-катав	v041_toponym
+усть-катаве	усть-катав	v041_toponym
+гаврилов-яме	гаврилов-ям	v041_toponym

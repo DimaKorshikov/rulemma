@@ -232,7 +232,7 @@ def render_version_evolution(theme_name: str, t: dict[str, str]) -> str:
 def render_benchmark(theme_name: str, t: dict[str, str], results: dict) -> str:
     models = {m["key"]: m for m in results["models"]}
     order = [
-        ("rulemma", "rulemma 0.4.0 (Go CGO)", True),
+        ("rulemma", "rulemma 0.4.1 (Go CGO)", True),
         ("pymorphy3_cached", "pymorphy3 (lru_cache 200k)", False),
         ("simplemma", "simplemma (ru)", False),
         ("snowball", "SnowballStemmer (стеммер)", False),
@@ -245,13 +245,13 @@ def render_benchmark(theme_name: str, t: dict[str, str], results: dict) -> str:
 
     W, H = 960, 446
     out: list[str] = [
-        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{W}" height="{H}" role="img" aria-label="Сравнение производительности и точности rulemma 0.4.0 с 7 библиотеками">',
-        "<title>Бенчмарк rulemma 0.4.0 против 7 библиотек русского NLP (20 000 уникальных 7-словных запросов)</title>",
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{W}" height="{H}" role="img" aria-label="Сравнение производительности и точности rulemma 0.4.1 с 7 библиотеками">',
+        "<title>Бенчмарк rulemma 0.4.1 против 7 библиотек русского NLP (20 000 уникальных 7-словных запросов)</title>",
         f'<rect width="{W}" height="{H}" rx="14" fill="{t["bg"]}" stroke="{t["border"]}" stroke-width="1"/>',
         f'<text x="28" y="34" font-family="{FONT}" font-size="17.5" font-weight="700" fill="{t["ink"]}">Бенчмарк 8 библиотек: батч из Python (20k запросов)</text>',
         f'<text x="28" y="60" font-family="{FONT}" font-size="11.5" fill="{t["muted"]}">Отдельный процесс на библиотеку · 20 000 уникальных 7-словных запросов · Ryzen 9 5950X · Python 3.12 · Go 1.23</text>',
         f'<rect data-pill="1" x="712" y="15" width="224" height="26" rx="13" fill="{t["green_soft"]}" stroke="{t["green"]}" stroke-opacity="0.35"/>',
-        f'<text x="824" y="32" text-anchor="middle" font-family="{FONT}" font-size="11.5" font-weight="700" fill="{t["green"]}">1M запросов: 1.47 с (682k/с)</text>',
+        f'<text x="824" y="32" text-anchor="middle" font-family="{FONT}" font-size="11.5" font-weight="700" fill="{t["green"]}">1M запросов: 1.00 с (998k/с)</text>',
     ]
 
     # Table headers
@@ -317,7 +317,7 @@ def render_benchmark(theme_name: str, t: dict[str, str], results: dict) -> str:
     ru = models["rulemma"]
     out.append(
         f'<text x="28" y="{fy}" font-family="{FONT}" font-size="10.5" fill="{t["muted"]}">'
-        f'*База RSS rulemma 0.4.0 после загрузки: {ru["load_rss_mb"]:.1f} МБ (ниже pymorphy3 {models["pymorphy3_cached"]["load_rss_mb"]:.1f} МБ); '
+        f'*База RSS rulemma 0.4.1 после загрузки: {ru["load_rss_mb"]:.1f} МБ (ниже pymorphy3 {models["pymorphy3_cached"]["load_rss_mb"]:.1f} МБ); '
         f'†pymystem3: только Python-обёртка без дочернего C++ процесса mystem.</text>'
     )
     out.append("</svg>")
@@ -362,7 +362,7 @@ def render_pipeline(theme_name: str, t: dict[str, str]) -> str:
             t["accent_soft"],
             [
                 ("1. overrides.tsv", "469 правил (приоритет)"),
-                ("2. compactStrMap", "214 196 форм · maphash"),
+                ("2. compactStrMap", "214 274 форм · maphash"),
                 ("3. OOV fallback", "проверка по словарю"),
             ],
         ),
@@ -420,8 +420,8 @@ def render_pipeline(theme_name: str, t: dict[str, str]) -> str:
     by, bh = 250, 48
     targets = [
         ("Go stdlib (нативно)", "59 мс старт · 15.6 МБ RSS · 3.6 мкс/запр", t["blue"]),
-        ("Python ctypes / CGO", "682k запр/с · 37.1 МБ RSS · без GIL", t["accent"]),
-        ("CLI & WebAssembly", "TSV до 1.6M/с · WASM 1.09 МБ gzip", t["green"]),
+        ("Python ctypes / CGO", "998k запр/с · 37.2 МБ RSS · без GIL", t["accent"]),
+        ("CLI & WebAssembly", "TSV до 1.6M/с · WASM 1.10 МБ gzip", t["green"]),
     ]
     tw = 294
     tgap = 15

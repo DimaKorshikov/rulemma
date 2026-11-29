@@ -262,6 +262,102 @@ COMPOUND_TOPONYM_FORMS: dict[str, str] = {
     "соль-илецку": "соль-илецк",
     "соль-илецком": "соль-илецк",
     "соль-илецке": "соль-илецк",
+    # Нарьян-Мар
+    "нарьян-мар": "нарьян-мар",
+    "нарьян-мара": "нарьян-мар",
+    "нарьян-мару": "нарьян-мар",
+    "нарьян-маром": "нарьян-мар",
+    "нарьян-маре": "нарьян-мар",
+    # Николаевск-на-Амуре
+    "николаевск-на-амуре": "николаевск-на-амуре",
+    "николаевска-на-амуре": "николаевск-на-амуре",
+    "николаевску-на-амуре": "николаевск-на-амуре",
+    "николаевском-на-амуре": "николаевск-на-амуре",
+    "николаевске-на-амуре": "николаевск-на-амуре",
+    # Камень-на-Оби
+    "камень-на-оби": "камень-на-оби",
+    "камня-на-оби": "камень-на-оби",
+    "камню-на-оби": "камень-на-оби",
+    "камнем-на-оби": "камень-на-оби",
+    "камне-на-оби": "камень-на-оби",
+    # Усть-Катав
+    "усть-катав": "усть-катав",
+    "усть-катава": "усть-катав",
+    "усть-катаву": "усть-катав",
+    "усть-катавом": "усть-катав",
+    "усть-катаве": "усть-катав",
+    # Усть-Кут
+    "усть-кут": "усть-кут",
+    "усть-кута": "усть-кут",
+    "усть-куту": "усть-кут",
+    "усть-кутом": "усть-кут",
+    "усть-куте": "усть-кут",
+    # Усть-Лабинск
+    "усть-лабинск": "усть-лабинск",
+    "усть-лабинска": "усть-лабинск",
+    "усть-лабинску": "усть-лабинск",
+    "усть-лабинском": "усть-лабинск",
+    "усть-лабинске": "усть-лабинск",
+    # Усть-Джегута
+    "усть-джегута": "усть-джегута",
+    "усть-джегуты": "усть-джегута",
+    "усть-джегуте": "усть-джегута",
+    "усть-джегуту": "усть-джегута",
+    "усть-джегутой": "усть-джегута",
+    # Гаврилов-Ям
+    "гаврилов-ям": "гаврилов-ям",
+    "гаврилов-яма": "гаврилов-ям",
+    "гаврилов-яму": "гаврилов-ям",
+    "гаврилов-ямом": "гаврилов-ям",
+    "гаврилов-яме": "гаврилов-ям",
+    # Южно-Сухокумск
+    "южно-сухокумск": "южно-сухокумск",
+    "южно-сухокумска": "южно-сухокумск",
+    "южно-сухокумску": "южно-сухокумск",
+    "южно-сухокумском": "южно-сухокумск",
+    "южно-сухокумске": "южно-сухокумск",
+    # Александровск-Сахалинский
+    "александровск-сахалинский": "александровск-сахалинский",
+    "александровска-сахалинского": "александровск-сахалинский",
+    "александровску-сахалинскому": "александровск-сахалинский",
+    "александровском-сахалинским": "александровск-сахалинский",
+    "александровске-сахалинском": "александровск-сахалинский",
+    # Петровск-Забайкальский
+    "петровск-забайкальский": "петровск-забайкальский",
+    "петровска-забайкальского": "петровск-забайкальский",
+    "петровску-забайкальскому": "петровск-забайкальский",
+    "петровском-забайкальским": "петровск-забайкальский",
+    "петровске-забайкальском": "петровск-забайкальский",
+    # Анжеро-Судженск
+    "анжеро-судженск": "анжеро-судженск",
+    "анжеро-судженска": "анжеро-судженск",
+    "анжеро-судженску": "анжеро-судженск",
+    "анжеро-судженском": "анжеро-судженск",
+    "анжеро-судженске": "анжеро-судженск",
+    # Железногорск-Илимский
+    "железногорск-илимский": "железногорск-илимский",
+    "железногорска-илимского": "железногорск-илимский",
+    "железногорску-илимскому": "железногорск-илимский",
+    "железногорском-илимским": "железногорск-илимский",
+    "железногорске-илимском": "железногорск-илимский",
+    # Спас-Деменск
+    "спас-деменск": "спас-деменск",
+    "спас-деменска": "спас-деменск",
+    "спас-деменску": "спас-деменск",
+    "спас-деменском": "спас-деменск",
+    "спас-деменске": "спас-деменск",
+    # Спас-Клепики
+    "спас-клепики": "спас-клепики",
+    "спас-клепиков": "спас-клепики",
+    "спас-клепикам": "спас-клепики",
+    "спас-клепиками": "спас-клепики",
+    "спас-клепиках": "спас-клепики",
+    # Северо-Курильск
+    "северо-курильск": "северо-курильск",
+    "северо-курильска": "северо-курильск",
+    "северо-курильску": "северо-курильск",
+    "северо-курильском": "северо-курильск",
+    "северо-курильске": "северо-курильск",
 }
 
 COMMON_VERB_ALLOW = {
@@ -643,6 +739,7 @@ PF_INAN = 1 << 5
 PF_PLTM = 1 << 6
 PF_SGTM = 1 << 7
 PF_FIXD = 1 << 8
+PF_SUBX = 1 << 9  # substantivized adjective (can act as modifier before a noun or as standalone noun)
 
 
 def _prtf_masc_lemma(parse) -> str:
@@ -896,12 +993,29 @@ def build_paradigms(
                 if adj_p is None:
                     adj_p = p
 
-        # Prefer common NOUN over proper NOUN; if top known parse is ADJF/PRTF and no common noun exists (or ADJF dominates), use ADJ
+        # Prefer full 26-slot adjective paradigm whenever a declinable -ый/-ий/-ой ADJF/PRTF exists alongside
+        # a substantivized NOUN (e.g. рабочий, угловой, пожарный, старший, взрослый, ученый, запасной, назальный),
+        # tagging PF_SUBX so standalone noun usage ("3 рабочих", "5 взрослых") and noun-phrase agreement
+        # ("рабочего дня", "рабочей недели", "угловой полки") both work cleanly.
+        # Non-adjectival nouns with indeclinable/possessive ADJF homonyms (бордо, модерн, танин) stay kind='N'.
         chosen = None
         kind = ""
+        is_subx = False
+        subx_anim = False
+        subx_inan = False
         if noun_p is not None and adj_p is not None:
-            # e.g. "ванная" / "мороженое" (substantivized noun) vs "зеленый"
-            if known[0].tag.POS in ("ADJF", "PRTF") and known[0].score > noun_p.score * 1.2:
+            is_decl_adj = (
+                "Fixd" not in adj_p.tag
+                and "Poss" not in adj_p.tag
+                and lm.endswith(("ый", "ий", "ой"))
+            )
+            if is_decl_adj:
+                chosen, kind = adj_p, "A"
+                if known[0].tag.POS == "NOUN":
+                    is_subx = True
+                    subx_anim = "anim" in noun_p.tag
+                    subx_inan = "inan" in noun_p.tag
+            elif known[0].tag.POS in ("ADJF", "PRTF") and known[0].score > noun_p.score * 1.2:
                 chosen, kind = adj_p, "A"
             else:
                 chosen, kind = noun_p, "N"
@@ -924,6 +1038,19 @@ def build_paradigms(
             is_pltm = ("Pltm" in chosen.tag) or (lm in STRICT_PLTM_LEMMAS)
             is_sgtm = ("Sgtm" in chosen.tag) and not is_pltm
             is_fixd = "Fixd" in chosen.tag
+            # Tag feminine/neuter substantivized adjectives kept as NOUN lemmas (ванная, столовая, мороженое,
+            # животное, пирожное) so InflectPhrase/AgreeNumber can inflect them as modifiers before a matching noun
+            # ("ванной комнаты", "3 столовые ложки") and use adjectival plural for standalone 2..4 ("3 ванные").
+            if (
+                not is_fixd
+                and not is_pltm
+                and lm.endswith(("ая", "яя", "ое", "ее"))
+                and any(
+                    p.tag.POS in ("ADJF", "PRTF") and "Fixd" not in p.tag
+                    for p in known
+                )
+            ):
+                wflags |= PF_SUBX
             if is_pltm:
                 wflags |= PF_PLTM
             if is_sgtm:
@@ -958,6 +1085,12 @@ def build_paradigms(
             # 24: masc,sing,accs,anim
             # 25: plur,accs,anim
             wflags = PF_ADJ
+            if is_subx:
+                wflags |= PF_SUBX | (GENDER_CODES["masc"] << 2)
+                if subx_anim:
+                    wflags |= PF_ANIM
+                elif subx_inan:
+                    wflags |= PF_INAN
             if "Fixd" in chosen.tag:
                 wflags |= PF_FIXD
                 words_list.append((lm, 0, wflags))
@@ -1177,7 +1310,35 @@ def main() -> None:
         del clean_lemmas[w]
     stats["drop_oov_fragment"] = len(fragments)
 
-    # (c) Ensure every known canonical target lemma (e.g. выдача from выдачи->выдача) is self-present in clean_lemmas
+    # (c) Repair OOV fake feminine Name hallucinations on plural/oblique forms of attested masculine nouns
+    #     (e.g. ретиноиды/ретиноидами -> ретиноида => ретиноид, антациды -> антацид, варисторы -> варистор,
+    #      маффины -> маффин, мультистайлеры -> мультистайлер): when the predicted feminine Name lemma
+    #     is NOT itself attested as a self-lemma in clean_lemmas, while base = lm[:-1] IS an attested
+    #     masculine lemma (directly or via base+"ов" -> base).
+    oov_femn_name_fixed = 0
+    for w in sorted(clean_lemmas):
+        if w in protected or "-" in w or oc_known(w):
+            continue
+        lm = clean_lemmas[w]
+        if lm == w or not lm.endswith("а") or len(lm) < 5:
+            continue
+        if clean_lemmas.get(lm) == lm:
+            continue
+        base = lm[:-1]
+        if base[-1] not in CONSONANTS or not w.startswith(base):
+            continue
+        if w[len(base):] not in ("ы", "ами", "ам", "ах", "е", "ом", "у"):
+            continue
+        if not (clean_lemmas.get(base) == base or clean_lemmas.get(base + "ов") == base):
+            continue
+        ps = morph.parse(w)
+        if ps and not is_in_opencorpora(ps[0]) and "Name" in ps[0].tag and "femn" in ps[0].tag and norm_yo(ps[0].normal_form) == lm:
+            clean_lemmas[w] = base
+            clean_lemmas.setdefault(base, base)
+            oov_femn_name_fixed += 1
+    stats["fix_oov_fake_femn_name"] = oov_femn_name_fixed
+
+    # (d) Ensure every known canonical target lemma (e.g. выдача from выдачи->выдача) is self-present in clean_lemmas
     #     so dictionary-verified suffix fallback & paradigm inference can match its unseen oblique forms (выдачей->выдача).
     added_canon = 0
     for target in sorted(set(clean_lemmas.values())):

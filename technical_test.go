@@ -27,6 +27,20 @@ func TestNormalizeHomoglyphs(t *testing.T) {
 		{"молоко 100%", "молоко 100%"},
 		{"Samsung Galaxy S24", "Samsung Galaxy S24"},
 		{"Кабель 5cм intеl рrо", "Кабель 5см intel pro"},
+		// v0.4.1: Russian GOST/SanPiN Roman-numeral + lowercase Cyrillic subindex designations must stay untouched
+		{"Iа", "Iа"},
+		{"Iб", "Iб"},
+		{"IIа", "IIа"},
+		{"IIб", "IIб"},
+		{"IIIа", "IIIа"},
+		{"IVа", "IVа"},
+		{"Vа", "Vа"},
+		{"IIа, IIб, Iа, Iб", "IIа, IIб, Iа, Iб"},
+		{"Категории работ Iа, Iб, IIа, IIб, III по СанПиН", "Категории работ Iа, Iб, IIа, IIб, III по СанПиН"},
+		// Real homoglyph bugs starting with I/V/X must still be repaired
+		{"Intеl", "Intel"},
+		{"Vоlt", "Volt"},
+		{"VА", "VA"},
 	}
 	for _, tc := range cases {
 		got := rulemma.NormalizeHomoglyphs(tc[0])
@@ -199,10 +213,21 @@ func TestPrepositionBindingsAndGuards(t *testing.T) {
 		t.Errorf("KeepWords over custom StopWords got %q, want %q", got, "а класс")
 	}
 
-	// v0.3.1: LemmatizeAllWithOptions matches LemmatizeString + KeyWithOptions (lemma/semantic)
+	// v0.4.1: LemmatizeAllWithOptions with profile="technical" preserves atomic technical tokens across all 3 columns
 	txt, lk, sk := lem.LemmatizeAllWithOptions("зимние ботинки б/у", rulemma.KeyOptions{Profile: "technical"})
-	if txt != "зимний ботинок б у" || lk != "б/у ботинок зимний" || sk != "б/у ботинок зима" {
-		t.Errorf("LemmatizeAllWithOptions got (%q, %q, %q)", txt, lk, sk)
+	if txt != "зимний ботинок б/у" || lk != "б/у ботинок зимний" || sk != "б/у ботинок зима" {
+		t.Errorf("LemmatizeAllWithOptions(б/у) got (%q, %q, %q)", txt, lk, sk)
+	}
+	txt2, lk2, sk2 := lem.LemmatizeAllWithOptions("ст 185.1 тк рф", rulemma.KeyOptions{Profile: "technical"})
+	if txt2 != "ст 185.1 тк рф" || lk2 != "185.1 рф ст тк" || sk2 != "185.1 рф ст тк" {
+		t.Errorf("LemmatizeAllWithOptions(185.1) got (%q, %q, %q)", txt2, lk2, sk2)
+	}
+	txt3, lk3, sk3 := lem.LemmatizeAllWithOptions("ст 72.1 тк рф", rulemma.KeyOptions{Profile: "technical"})
+	if txt3 != "ст 72.1 тк рф" || lk3 != "72.1 рф ст тк" || sk3 != "72.1 рф ст тк" {
+		t.Errorf("LemmatizeAllWithOptions(72.1) got (%q, %q, %q)", txt3, lk3, sk3)
+	}
+	if got := lem.LemmatizeWithOptions("бензопила 2,6 л.с. и плитка 100×100 см", rulemma.TechnicalTokenizerOptions()); got != "бензопила 2.6 л.с. и плитка 100x100 см" {
+		t.Errorf("LemmatizeWithOptions got %q", got)
 	}
 }
 

@@ -36,7 +36,7 @@ class TestRuLemmaPython(unittest.TestCase):
 
     def test_backend_version_and_abi(self) -> None:
         self.assertEqual(self.lem.backend, "native")
-        self.assertEqual(__version__, "0.4.0")
+        self.assertEqual(__version__, "0.4.1")
         self.assertEqual(self.lem.abi_version, 1)
         self.assertEqual(self.lem.library_version, __version__)
         st = self.lem.stats()
@@ -548,13 +548,105 @@ class TestRuLemmaPython(unittest.TestCase):
             samples, profile="technical", compact_codes=True, preserve_prep_bindings=True
         )
         self.assertEqual(res_nat[0][1], "5 qrevo roborock л робот-пылесос")
-        self.assertEqual(res_nat[1], ("зимний ботинок б у", "б/у ботинок зимний", "б/у ботинок зима"))
+        self.assertEqual(res_nat[1], ("зимний ботинок б/у", "б/у ботинок зимний", "б/у ботинок зима"))
         self.assertEqual(res_nat[2][2], "без_сахар кофе молоко")
         with RuLemma(workers=2, prefer_native=False) as cli_lem:
             res_cli = cli_lem.lemmatize_all(
                 samples, profile="technical", compact_codes=True, preserve_prep_bindings=True
             )
             self.assertEqual(res_cli, res_nat)
+
+    def test_v041_inflect_agree_technical_homoglyphs_and_dict(self) -> None:
+        # 1. Dual-POS substantivizable adjectives (-ый/-ий/-ой) + feminine/neuter PF_SUBX modifiers
+        for phrase, case, want in [
+            ("рабочий день", "gent", "рабочего дня"),
+            ("рабочий день", "accs", "рабочий день"),
+            ("рабочая неделя", "gent", "рабочей недели"),
+            ("угловая полка", "gent", "угловой полки"),
+            ("пожарная сигнализация", "gent", "пожарной сигнализации"),
+            ("назальный раствор", "gent", "назального раствора"),
+            ("щелевая насадка", "gent", "щелевой насадки"),
+            ("рулевая рейка", "gent", "рулевой рейки"),
+            ("старший специалист", "gent", "старшего специалиста"),
+            ("ванная комната", "gent", "ванной комнаты"),
+            ("столовая ложка", "gent", "столовой ложки"),
+            ("мороженое мясо", "gent", "мороженого мяса"),
+            ("набережная реки", "loct", "набережной реки"),
+            ("уборка ванных", "ablt", "уборкой ванных"),
+        ]:
+            self.assertEqual(self.lem.inflect_phrase(phrase, case), (want, True), f"inflect_phrase({phrase!r}, {case!r})")
+
+        # 2. Suppletive counting forms & multi-word ADJF+NOUN agreement
+        for n, phrase, want in [
+            (1, "год", "1 год"),
+            (3, "год", "3 года"),
+            (18, "год", "18 лет"),
+            (40, "год", "40 лет"),
+            (1.5, "год", "1.5 года"),
+            (5, "человек", "5 человек"),
+            (215, "человек", "215 человек"),
+            (3, "молодой человек", "3 молодых человека"),
+            (5, "молодой человек", "5 молодых людей"),
+            (3, "рабочий день", "3 рабочих дня"),
+            (5, "рабочий день", "5 рабочих дней"),
+            (14, "календарный день", "14 календарных дней"),
+            (90, "календарный день", "90 календарных дней"),
+            (3, "федеральный закон", "3 федеральных закона"),
+            (11, "федеральный закон", "11 федеральных законов"),
+            (1, "трудовой функция", "1 трудовая функция"),
+            (3, "трудовой функция", "3 трудовые функции"),
+            (8, "трудовой функция", "8 трудовых функций"),
+            (18, "академический час", "18 академических часов"),
+            (4, "типовой программа", "4 типовые программы"),
+            (28, "учебный час", "28 учебных часов"),
+            (14, "кредитный организация", "14 кредитных организаций"),
+            (6, "государственный реестр", "6 государственных реестров"),
+            (12, "календарный месяц", "12 календарных месяцев"),
+            (32, "страховой тариф", "32 страховых тарифа"),
+            (30, "пенсионный коэффициент", "30 пенсионных коэффициентов"),
+            (6, "черный билет", "6 черных билетов"),
+            (2, "повторный исследование", "2 повторных исследования"),
+            (5, "классический этап", "5 классических этапов"),
+            (8, "сидячий место", "8 сидячих мест"),
+            (2, "актуальный фотография", "2 актуальные фотографии"),
+            (5, "учебный год", "5 учебных лет"),
+            (3, "рабочий", "3 рабочих"),
+            (3, "ванная комната", "3 ванные комнаты"),
+            (5, "столовая ложка", "5 столовых ложек"),
+        ]:
+            self.assertEqual(self.lem.agree_number(n, phrase), want, f"agree_number({n!r}, {phrase!r})")
+
+        # 3. Technical lemmatize_all preserves decimal numbers in lemmatized column (native vs CLI parity)
+        tech_samples = ["ст 185.1 тк рф", "ст 72.1 тк рф", "бензопила 2,6 л.с."]
+        nat_res = self.lem.lemmatize_all(tech_samples, profile="technical")
+        self.assertEqual(nat_res[0], ("ст 185.1 тк рф", "185.1 рф ст тк", "185.1 рф ст тк"))
+        self.assertEqual(nat_res[1], ("ст 72.1 тк рф", "72.1 рф ст тк", "72.1 рф ст тк"))
+        self.assertEqual(nat_res[2][0], "бензопила 2.6 л.с.")
+        with RuLemma(workers=2, prefer_native=False) as cli_lem:
+            self.assertEqual(cli_lem.lemmatize_all(tech_samples, profile="technical"), nat_res)
+
+        # 4. Homoglyphs preserve Roman numeral + Cyrillic subindex (GOST/SanPiN) in native and pure-Python
+        for raw, want in [
+            ("Iа", "Iа"),
+            ("IIа", "IIа"),
+            ("IIа, IIб, Iа, Iб", "IIа, IIб, Iа, Iб"),
+            ("IIIа, IVа, Vа", "IIIа, IVа, Vа"),
+            ("Intеl 5cм", "Intel 5см"),
+        ]:
+            self.assertEqual(self.lem.normalize_homoglyphs(raw), want)
+            self.assertEqual(normalize_homoglyphs(raw), want)
+
+        # 5. Dictionary fixes: OOV fake feminine Name & hyphenated Russian cities
+        self.assertEqual(self.lem.word("ретиноиды"), "ретиноид")
+        self.assertEqual(self.lem.word("ретиноидами"), "ретиноид")
+        self.assertEqual(self.lem.word("антациды"), "антацид")
+        self.assertEqual(self.lem.word("варисторы"), "варистор")
+        self.assertEqual(self.lem.word("мультистайлеры"), "мультистайлер")
+        self.assertEqual(self.lem.word("нарьян-мар"), "нарьян-мар")
+        self.assertEqual(self.lem.word("нарьян-маре"), "нарьян-мар")
+        self.assertEqual(self.lem.word("николаевске-на-амуре"), "николаевск-на-амуре")
+        self.assertEqual(self.lem.word("камне-на-оби"), "камень-на-оби")
+        self.assertEqual(self.lem.word("усть-катаве"), "усть-катав")
 
     def test_batch_and_latency(self) -> None:
         batch = ["зимние кроссовки найк", "кроссовки на зиму найк", "спрей от комаров детский", "кофемашина хуавей"] * 2500

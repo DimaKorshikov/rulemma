@@ -33,7 +33,7 @@
 <text x="285" y="165" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="9.5" fill="#6E7470">469 правил (приоритет)</text>
 <circle cx="276" cy="177" r="2.3" fill="#C46542"/>
 <text x="285" y="180" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.8" font-weight="600" fill="#2E3538">2. compactStrMap</text>
-<text x="285" y="193" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="9.5" fill="#6E7470">214 196 форм · maphash</text>
+<text x="285" y="193" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="9.5" fill="#6E7470">214 274 форм · maphash</text>
 <circle cx="276" cy="205" r="2.3" fill="#C46542"/>
 <text x="285" y="208" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.8" font-weight="600" fill="#2E3538">3. OOV fallback</text>
 <text x="285" y="221" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="9.5" fill="#6E7470">проверка по словарю</text>
@@ -78,9 +78,9 @@
 <rect x="333" y="250" width="294" height="48" rx="9" fill="#FFFDF9" stroke="#E5DEC9" stroke-width="1"/>
 <rect x="333" y="259" width="3.5" height="30" rx="2" fill="#C46542"/>
 <text x="347" y="271" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700" fill="#C46542">Python ctypes / CGO</text>
-<text x="347" y="288" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="9.8" fill="#6E7470">682k запр/с · 37.1 МБ RSS · без GIL</text>
+<text x="347" y="288" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="9.8" fill="#6E7470">998k запр/с · 37.2 МБ RSS · без GIL</text>
 <rect x="642" y="250" width="294" height="48" rx="9" fill="#FFFDF9" stroke="#E5DEC9" stroke-width="1"/>
 <rect x="642" y="259" width="3.5" height="30" rx="2" fill="#4F7D63"/>
 <text x="656" y="271" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700" fill="#4F7D63">CLI &amp; WebAssembly</text>
-<text x="656" y="288" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="9.8" fill="#6E7470">TSV до 1.6M/с · WASM 1.09 МБ gzip</text>
+<text x="656" y="288" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="9.8" fill="#6E7470">TSV до 1.6M/с · WASM 1.10 МБ gzip</text>
 </svg>

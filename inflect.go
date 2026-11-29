@@ -25,6 +25,7 @@ const (
 	pfPltm uint16 = 1 << 6
 	pfSgtm uint16 = 1 << 7
 	pfFixd uint16 = 1 << 8
+	pfSubx uint16 = 1 << 9
 )
 
 type paradigmDef struct {
@@ -334,7 +335,8 @@ func (l *Lemmatizer) Inflect(word, targetCase, targetNumber string) (string, boo
 		if effNum == "" {
 			effNum = "sing"
 		}
-		return l.InflectAdj(trimmed, targetCase, gender, effNum, false)
+		anim := (gender == "masc" || effNum == "plur") && ref.flags&pfSubx != 0 && ref.flags&pfAnim != 0
+		return l.InflectAdj(trimmed, targetCase, gender, effNum, anim)
 	}
 	return trimmed, false
 }
@@ -418,6 +420,168 @@ var phraseTailStopPreps = map[string]struct{}{
 	"против": {}, "после": {}, "около": {},
 }
 
+type phraseTokMeta struct {
+	orig      string
+	low       string
+	lemma     string
+	ref       paradigmRef
+	hasP      bool
+	isAdj     bool
+	isN       bool
+	isSubxMod bool // feminine/neuter substantivized noun acting as adjective before a nominative head noun
+}
+
+// analyzePhraseSpan identifies the active Russian noun-phrase span ([Adj/Part*] + HeadNoun + [post-Adj*])
+// stopping before prepositional tails, dependent second nouns, and trailing brands/SKU codes.
+func (l *Lemmatizer) analyzePhraseSpan(fields []string, ps *paradigmStore) (metas []phraseTokMeta, headIdx int, activeEnd int) {
+	metas = make([]phraseTokMeta, len(fields))
+	headIdx = -1
+	activeEnd = len(fields)
+	lastSubxAdjIdx := -1
+	hasNonCyr := false
+
+	for i, f := range fields {
+		low := normYo(strings.ToLower(f))
+		if i > 0 {
+			if _, isPrep := phraseTailStopPreps[low]; isPrep {
+				activeEnd = i
+				break
+			}
+		}
+		if !isPureCyrillicWord(f) {
+			if headIdx >= 0 {
+				activeEnd = i
+				break
+			}
+			// Leading or embedded non-Cyrillic brand/code before noun (e.g. "Nike зимние кроссовки", "черный 3D принтер")
+			hasNonCyr = true
+			metas[i] = phraseTokMeta{orig: f, low: low}
+			continue
+		}
+		lm := l.Word(low)
+		ref, hasP := ps.getWord(lm)
+		m := phraseTokMeta{
+			orig:  f,
+			low:   low,
+			lemma: lm,
+			ref:   ref,
+			hasP:  hasP,
+			isAdj: hasP && (ref.flags&pfKindMask == pfKindAdj),
+			isN:   hasP && (ref.flags&pfKindMask == pfKindNoun),
+		}
+		metas[i] = m
+
+		if m.isAdj && m.ref.flags&pfSubx != 0 {
+			// Only candidate as masculine substantivized head when input form is not explicitly femn/neut
+			// (prevents "рабочая" / "взрослая" / "красная BMW" from flipping to masculine).
+			isMascOrPlur := true
+			if bits, ok := l.morphBits(m.low); ok {
+				gIdx := int((bits & morphGenderMask) >> morphGenderShift)
+				if gIdx == 2 || gIdx == 3 { // femn or neut
+					isMascOrPlur = false
+				}
+			}
+			if isMascOrPlur {
+				lastSubxAdjIdx = i
+			}
+		}
+
+		if headIdx < 0 && m.isN {
+			headIdx = i
+		} else if headIdx >= 0 && m.isN {
+			prev := metas[headIdx]
+			prevGen := prev.ref.flags & pfGenderMask
+			curGen := m.ref.flags & pfGenderMask
+			// Case 1: substantivized femn/neut adjective stored as NOUN before a matching nominative noun
+			// ("ванная комната", "ванные комнаты", "столовая ложка", "мороженое мясо").
+			// Strictly require number agreement so dependent gent,sing nouns ("набережная реки",
+			// "столовая школы", "будущее государства") stay uninflected tails!
+			if prev.ref.flags&pfSubx != 0 && m.ref.flags&pfSubx == 0 && prevGen != 0 && prevGen == curGen {
+				prevNum := 1
+				if pBits, ok := l.morphBits(prev.low); ok {
+					prevNum = int((pBits & morphNumberMask) >> morphNumberShift)
+				}
+				if prevNum == 2 {
+					if mBits, ok := l.morphBits(m.low); ok {
+						mNum := int((mBits & morphNumberMask) >> morphNumberShift)
+						mCases := uint8((mBits & morphCasesMask) >> morphCasesShift)
+						if (mNum == 2 || mNum == 3) && mCases&caseBitNomn != 0 {
+							metas[headIdx].isSubxMod = true
+							metas[headIdx].isN = false
+							headIdx = i
+							continue
+						}
+					}
+				} else if m.low == m.lemma {
+					metas[headIdx].isSubxMod = true
+					metas[headIdx].isN = false
+					headIdx = i
+					continue
+				}
+			}
+			// Case 2: postposed substantivized femn/neut adjective after head noun ("комната ванная", "комнаты ванные").
+			// Strictly require nominative + number match so dependent genitive plurals ("лечение животных",
+			// "уборка ванных") remain uninflected tails!
+			if prev.ref.flags&pfSubx == 0 && m.ref.flags&pfSubx != 0 && prevGen != 0 && prevGen == curGen {
+				pNum := 0
+				if pBits, ok2 := l.morphBits(prev.low); ok2 {
+					pNum = int((pBits & morphNumberMask) >> morphNumberShift)
+				}
+				if m.low == m.lemma && pNum != 2 {
+					metas[i].isSubxMod = true
+					metas[i].isN = false
+					continue
+				}
+				if mBits, ok := l.morphBits(m.low); ok {
+					mNum := int((mBits & morphNumberMask) >> morphNumberShift)
+					mCases := uint8((mBits & morphCasesMask) >> morphCasesShift)
+					if mNum == 2 && mCases&caseBitNomn != 0 && (pNum == 2 || pNum == 3) {
+						metas[i].isSubxMod = true
+						metas[i].isN = false
+						continue
+					}
+				}
+			}
+			// A second noun after head noun (e.g. "фильтр воды", "ремонт телефонов", "набережная реки") starts dependent tail.
+			activeEnd = i
+			break
+		} else if headIdx >= 0 && m.isAdj {
+			// Postposed adjective after head noun ("ножницы портновские", "комнаты ванные") must agree
+			// in number and case with head; oblique substantivized forms ("уборка ванных",
+			// "обучение взрослых", "набор рабочих", "осмотр больного") start a dependent tail.
+			if mBits, ok := l.morphBits(m.low); ok {
+				mNum := int((mBits & morphNumberMask) >> morphNumberShift)
+				mCases := uint8((mBits & morphCasesMask) >> morphCasesShift)
+				prev := metas[headIdx]
+				pBits, hasPBits := l.morphBits(prev.low)
+				pNum := 0
+				var pCases uint8
+				if hasPBits {
+					pNum = int((pBits & morphNumberMask) >> morphNumberShift)
+					pCases = uint8((pBits & morphCasesMask) >> morphCasesShift)
+				}
+				if pNum != 0 && mNum != 0 && pNum != 3 && mNum != 3 && pNum != mNum {
+					activeEnd = i
+					break
+				}
+				if mCases != 0 && mCases&caseBitNomn == 0 {
+					if prev.low == prev.lemma || !hasPBits || pCases&mCases == 0 || (pNum == 3 && mNum == 2) {
+						activeEnd = i
+						break
+					}
+				}
+			}
+		}
+	}
+
+	// If no pure noun was found and the active span has no non-Cyrillic brand tokens,
+	// fall back to a masculine substantivized adjective as head (e.g. "рабочий", "молодой ученый", "старший рабочий").
+	if headIdx < 0 && lastSubxAdjIdx >= 0 && !hasNonCyr {
+		headIdx = lastSubxAdjIdx
+	}
+	return metas, headIdx, activeEnd
+}
+
 // InflectPhrase inflects a short Russian noun phrase ([Adj/Part*] + Noun [+ brand/SKU / prep tail])
 // into targetCase and optional targetNumber ("sing", "plur", or "" to preserve head noun's number).
 // Brands, Latin words, numeric SKU codes, prepositional tails, and dependent genitive nouns stay intact.
@@ -428,6 +592,7 @@ var phraseTailStopPreps = map[string]struct{}{
 //   - InflectPhrase("зимние кроссовки Nike Air", "gent", "") -> "зимних кроссовок Nike Air"
 //   - InflectPhrase("ножницы портновские", "datv", "")       -> "ножницам портновским"
 //   - InflectPhrase("чехол для телефона", "gent", "")        -> "чехла для телефона"
+//   - InflectPhrase("рабочий день", "gent", "")              -> "рабочего дня"
 func (l *Lemmatizer) InflectPhrase(phrase, targetCase, targetNumber string) (string, bool) {
 	fields := strings.Fields(phrase)
 	if len(fields) == 0 {
@@ -444,59 +609,7 @@ func (l *Lemmatizer) InflectPhrase(phrase, targetCase, targetNumber string) (str
 		return phrase, false
 	}
 
-	// Determine the active noun-phrase span before any preposition tail or Latin/numeric SKU tail.
-	type tokMeta struct {
-		orig  string
-		low   string
-		lemma string
-		ref   paradigmRef
-		hasP  bool
-		isAdj bool
-		isN   bool
-	}
-
-	metas := make([]tokMeta, len(fields))
-	headIdx := -1
-	activeEnd := len(fields)
-
-	for i, f := range fields {
-		low := normYo(strings.ToLower(f))
-		if i > 0 {
-			if _, isPrep := phraseTailStopPreps[low]; isPrep {
-				activeEnd = i
-				break
-			}
-		}
-		if !isPureCyrillicWord(f) {
-			if headIdx >= 0 {
-				activeEnd = i
-				break
-			}
-			// Leading non-Cyrillic brand before noun (e.g. "Nike зимние кроссовки")
-			metas[i] = tokMeta{orig: f, low: low}
-			continue
-		}
-		lm := l.Word(low)
-		ref, hasP := ps.getWord(lm)
-		m := tokMeta{
-			orig:  f,
-			low:   low,
-			lemma: lm,
-			ref:   ref,
-			hasP:  hasP,
-			isAdj: hasP && (ref.flags&pfKindMask == pfKindAdj),
-			isN:   hasP && (ref.flags&pfKindMask == pfKindNoun),
-		}
-		metas[i] = m
-
-		if headIdx < 0 && m.isN {
-			headIdx = i
-		} else if headIdx >= 0 && m.isN {
-			// A second noun after head noun (e.g. "фильтр воды", "ремонт телефонов") starts dependent tail.
-			activeEnd = i
-			break
-		}
-	}
+	metas, headIdx, activeEnd := l.analyzePhraseSpan(fields, ps)
 
 	if headIdx < 0 {
 		// No head noun found: try inflecting pure Cyrillic adjectives/words before tail.
@@ -504,11 +617,35 @@ func (l *Lemmatizer) InflectPhrase(phrase, targetCase, targetNumber string) (str
 		out := make([]string, len(fields))
 		copy(out, fields)
 		for i := 0; i < activeEnd; i++ {
-			if metas[i].hasP {
-				if inf, ok := l.Inflect(fields[i], targetCase, targetNumber); ok {
+			if !metas[i].hasP {
+				continue
+			}
+			if metas[i].isAdj {
+				gender := "masc"
+				effNum := parseNumberNorm(targetNumber)
+				if bits, has := l.morphBits(metas[i].low); has {
+					gIdx := int((bits & morphGenderMask) >> morphGenderShift)
+					if gIdx > 0 && gIdx < len(genderNames) {
+						gender = genderNames[gIdx]
+					}
+					if effNum == "" {
+						if int((bits&morphNumberMask)>>morphNumberShift) == 2 {
+							effNum = "plur"
+						} else {
+							effNum = "sing"
+						}
+					}
+				}
+				if effNum == "" {
+					effNum = "sing"
+				}
+				if inf, ok := l.InflectAdj(fields[i], targetCase, gender, effNum, false); ok {
 					out[i] = inf
 					changed = true
 				}
+			} else if inf, ok := l.Inflect(fields[i], targetCase, targetNumber); ok {
+				out[i] = inf
+				changed = true
 			}
 		}
 		return strings.Join(out, " "), changed
@@ -520,8 +657,25 @@ func (l *Lemmatizer) InflectPhrase(phrase, targetCase, targetNumber string) (str
 	if head.ref.flags&pfPltm != 0 {
 		effNum = "plur"
 	} else if effNum == "" {
-		if bits, has := l.morphBits(head.low); has && int((bits&morphNumberMask)>>morphNumberShift) == 2 {
-			effNum = "plur"
+		if bits, has := l.morphBits(head.low); has {
+			nCode := int((bits & morphNumberMask) >> morphNumberShift)
+			if nCode == 2 {
+				effNum = "plur"
+			} else if nCode == 3 {
+				// Ambiguous head form (e.g. "комнаты", "машины": gent,sing == nomn,plur):
+				// disambiguate using an unambiguous plural modifier ("ванные комнаты", "новые машины").
+				effNum = "sing"
+				for i := 0; i < activeEnd; i++ {
+					if i != headIdx && (metas[i].isAdj || metas[i].isSubxMod) {
+						if mb, ok := l.morphBits(metas[i].low); ok && int((mb&morphNumberMask)>>morphNumberShift) == 2 {
+							effNum = "plur"
+							break
+						}
+					}
+				}
+			} else {
+				effNum = "sing"
+			}
 		} else {
 			effNum = "sing"
 		}
@@ -541,7 +695,12 @@ func (l *Lemmatizer) InflectPhrase(phrase, targetCase, targetNumber string) (str
 	copy(out, fields)
 	anyOK := false
 
-	if infHead, ok := l.Inflect(head.orig, targetCase, effNum); ok {
+	if head.isAdj {
+		if infHead, ok := l.InflectAdj(head.orig, targetCase, headGender, effNum, headAnim); ok {
+			out[headIdx] = infHead
+			anyOK = true
+		}
+	} else if infHead, ok := l.Inflect(head.orig, targetCase, effNum); ok {
 		out[headIdx] = infHead
 		anyOK = true
 	}
@@ -553,6 +712,11 @@ func (l *Lemmatizer) InflectPhrase(phrase, targetCase, targetNumber string) (str
 		if metas[i].isAdj {
 			if infAdj, ok := l.InflectAdj(metas[i].orig, targetCase, headGender, effNum, headAnim); ok {
 				out[i] = infAdj
+				anyOK = true
+			}
+		} else if metas[i].isSubxMod {
+			if infMod, ok := l.Inflect(metas[i].orig, targetCase, effNum); ok {
+				out[i] = infMod
 				anyOK = true
 			}
 		}
@@ -629,48 +793,182 @@ func formatAgreementNumber(n float64) string {
 	return strconv.FormatFloat(n, 'f', -1, 64)
 }
 
-// AgreeNumber formats a Russian quantity + agreed noun (e.g. "21 товар", "2 товара", "5 товаров",
-// "1.5 товара", "5 ножниц"). Handles Pltm, Sgtm, and Fixd nouns safely.
-func (l *Lemmatizer) AgreeNumber(n float64, word string) string {
+func agreementBucket(n float64) string {
+	abs := math.Abs(n)
+	if math.Abs(abs-math.Trunc(abs)) > 1e-9 {
+		return "frac"
+	}
+	iv := int64(math.Round(abs))
+	mod100 := iv % 100
+	if mod100 >= 11 && mod100 <= 14 {
+		return "five"
+	}
+	switch iv % 10 {
+	case 1:
+		return "one"
+	case 2, 3, 4:
+		return "two"
+	default:
+		return "five"
+	}
+}
+
+func (l *Lemmatizer) agreeHeadForm(head phraseTokMeta, headGender, bucket string, hasModifiers bool) string {
+	flags := head.ref.flags
+	if flags&pfFixd != 0 {
+		return head.orig
+	}
+
+	var targetCase, targetNum string
+	switch bucket {
+	case "one":
+		if flags&pfPltm != 0 {
+			targetCase, targetNum = "nomn", "plur"
+		} else {
+			targetCase, targetNum = "nomn", "sing"
+		}
+	case "frac":
+		if flags&pfPltm != 0 {
+			targetCase, targetNum = "gent", "plur"
+		} else {
+			targetCase, targetNum = "gent", "sing"
+		}
+	case "two":
+		if flags&pfPltm != 0 {
+			targetCase, targetNum = "gent", "plur"
+		} else if flags&pfSubx != 0 {
+			// Substantivized adjectives take plural agreement with 2..4:
+			// femn -> nomn,plur ("2 ванные", "3 столовые"); masc/neut -> gent,plur ("3 рабочих", "2 животных").
+			if headGender == "femn" {
+				targetCase, targetNum = "nomn", "plur"
+			} else {
+				targetCase, targetNum = "gent", "plur"
+			}
+		} else {
+			targetCase, targetNum = "gent", "sing"
+		}
+	default: // "five"
+		if flags&pfSgtm != 0 {
+			targetCase, targetNum = "gent", "sing"
+		} else {
+			// Suppletive Russian counting forms for genitive plural after numerals (0, 5..20, 25..30...).
+			switch head.lemma {
+			case "год":
+				return matchCasing(head.orig, "лет")
+			case "человек":
+				if !hasModifiers {
+					return matchCasing(head.orig, "человек")
+				}
+			}
+			targetCase, targetNum = "gent", "plur"
+		}
+	}
+
+	if head.isAdj {
+		if inf, ok := l.InflectAdj(head.orig, targetCase, headGender, targetNum, flags&pfAnim != 0); ok && inf != "" {
+			return inf
+		}
+		return head.orig
+	}
+	if inf, ok := l.Inflect(head.orig, targetCase, targetNum); ok && inf != "" {
+		return inf
+	}
+	return head.orig
+}
+
+// AgreeNumber formats a Russian quantity + agreed noun or short noun phrase
+// (e.g. "21 товар", "2 товара", "5 товаров", "1.5 товара", "18 лет", "18 человек",
+// "3 рабочих дня", "14 календарных дней", "3 трудовые функции", "5 ножниц").
+// Handles suppletive counting forms, ADJF+NOUN phrases, Pltm, Sgtm, Fixd, and trailing brands/prepositional tails.
+func (l *Lemmatizer) AgreeNumber(n float64, phrase string) string {
 	numStr := formatAgreementNumber(n)
-	trimmed := strings.TrimSpace(word)
+	trimmed := strings.TrimSpace(phrase)
 	if trimmed == "" {
 		return numStr
 	}
-
-	low := normYo(strings.ToLower(trimmed))
-	lm := l.Word(low)
 	ps := l.getParadigmStore()
-	ref, found := ps.getWord(lm)
-	if !found || ref.flags&pfKindMask != pfKindNoun || ref.flags&pfFixd != 0 {
+	if ps == nil || ps.words.Len() == 0 {
 		return numStr + " " + trimmed
 	}
 
-	var one, two, five string
-	if ref.flags&pfPltm != 0 {
-		// Pluralia tantum (ножницы, духи, сутки): 1/21 ножницы, 2..4/5 ножниц
-		one, _ = l.Inflect(trimmed, "nomn", "plur")
-		two, _ = l.Inflect(trimmed, "gent", "plur")
-		five = two
-	} else if ref.flags&pfSgtm != 0 {
-		one, _ = l.Inflect(trimmed, "nomn", "sing")
-		two, _ = l.Inflect(trimmed, "gent", "sing")
-		five = two
-	} else {
-		one, _ = l.Inflect(trimmed, "nomn", "sing")
-		two, _ = l.Inflect(trimmed, "gent", "sing")
-		five, _ = l.Inflect(trimmed, "gent", "plur")
+	fields := strings.Fields(trimmed)
+	metas, headIdx, activeEnd := l.analyzePhraseSpan(fields, ps)
+	if headIdx < 0 {
+		return numStr + " " + trimmed
 	}
-	if one == "" {
-		one = trimmed
+
+	head := metas[headIdx]
+	gIdx := int((head.ref.flags & pfGenderMask) >> pfGenderShift)
+	headGender := ""
+	if gIdx > 0 && gIdx < len(genderNames) {
+		headGender = genderNames[gIdx]
 	}
-	if two == "" {
-		two = one
+	headAnim := head.ref.flags&pfAnim != 0
+
+	hasModifiers := false
+	for i := 0; i < activeEnd; i++ {
+		if i != headIdx && (metas[i].isAdj || metas[i].isSubxMod) {
+			hasModifiers = true
+			break
+		}
 	}
-	if five == "" {
-		five = two
+
+	bucket := agreementBucket(n)
+
+	out := make([]string, len(fields))
+	copy(out, fields)
+	out[headIdx] = l.agreeHeadForm(head, headGender, bucket, hasModifiers)
+
+	if hasModifiers {
+		var adjCase, adjNum string
+		switch bucket {
+		case "one":
+			if head.ref.flags&pfPltm != 0 {
+				adjCase, adjNum = "nomn", "plur"
+			} else {
+				adjCase, adjNum = "nomn", "sing"
+			}
+		case "frac":
+			if head.ref.flags&pfPltm != 0 {
+				adjCase, adjNum = "gent", "plur"
+			} else {
+				adjCase, adjNum = "gent", "sing"
+			}
+		case "two":
+			if head.ref.flags&pfPltm != 0 {
+				adjCase, adjNum = "gent", "plur"
+			} else if head.ref.flags&pfSgtm != 0 {
+				adjCase, adjNum = "gent", "sing"
+			} else if headGender == "femn" {
+				adjCase, adjNum = "nomn", "plur"
+			} else {
+				adjCase, adjNum = "gent", "plur"
+			}
+		default: // "five"
+			if head.ref.flags&pfSgtm != 0 {
+				adjCase, adjNum = "gent", "sing"
+			} else {
+				adjCase, adjNum = "gent", "plur"
+			}
+		}
+
+		for i := 0; i < activeEnd; i++ {
+			if i == headIdx {
+				continue
+			}
+			if metas[i].isAdj {
+				if infAdj, ok := l.InflectAdj(metas[i].orig, adjCase, headGender, adjNum, headAnim); ok && infAdj != "" {
+					out[i] = infAdj
+				}
+			} else if metas[i].isSubxMod {
+				if infMod, ok := l.Inflect(metas[i].orig, adjCase, adjNum); ok && infMod != "" {
+					out[i] = infMod
+				}
+			}
+		}
 	}
-	return numStr + " " + PluralizeForm(n, one, two, five)
+
+	return numStr + " " + strings.Join(out, " ")
 }
 
 func isRusConsonant(r rune) bool {

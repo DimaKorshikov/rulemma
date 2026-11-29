@@ -57,7 +57,25 @@ def _is_lat(ch: str) -> bool:
     return ("a" <= ch <= "z") or ("A" <= ch <= "Z")
 
 
+_ROMAN_NUMERALS_UPPER = frozenset({
+    "I", "II", "III", "IV", "V",
+    "VI", "VII", "VIII", "IX", "X",
+    "XI", "XII", "XIII", "XIV", "XV",
+    "XVI", "XVII", "XVIII", "XIX", "XX",
+})
+
+
+def _is_lower_cyr(ch: str) -> bool:
+    return ("а" <= ch <= "я") or ch == "ё"
+
+
+def _is_roman_cyr_subindex(tok: str) -> bool:
+    return len(tok) >= 2 and _is_lower_cyr(tok[-1]) and tok[:-1] in _ROMAN_NUMERALS_UPPER
+
+
 def _fix_token_homoglyphs(tok: str) -> str:
+    if _is_roman_cyr_subindex(tok):
+        return tok
     has_cyr = has_lat = False
     uniq_cyr = uniq_lat = total_cyr = total_lat = 0
     for ch in tok:

@@ -143,6 +143,28 @@ func TestCLIVersionInfoLemmatizeAndTSV(t *testing.T) {
 		t.Errorf("CLI technical profile unexpected output: %q", gotLines)
 	}
 
+	// 7b. v0.4.1 technical profile preserves atomic tokens in --mode text and --mode all
+	cmd = exec.Command(bin, "lemmatize", "--data", dataDir, "--mode", "all", "--profile", "technical")
+	cmd.Stdin = strings.NewReader("ст 185.1 тк рф\nзимние ботинки б/у\n")
+	out, err = cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("lemmatize --mode all --profile technical failed: %v\n%s", err, out)
+	}
+	allLines := strings.Split(strings.TrimSpace(string(out)), "\n")
+	if len(allLines) != 2 || allLines[0] != "ст 185.1 тк рф\t185.1 рф ст тк\t185.1 рф ст тк" || allLines[1] != "зимний ботинок б/у\tб/у ботинок зимний\tб/у ботинок зима" {
+		t.Errorf("CLI --mode all --profile technical unexpected output: %q", allLines)
+	}
+
+	cmd = exec.Command(bin, "lemmatize", "--data", dataDir, "--mode", "text", "--profile", "technical")
+	cmd.Stdin = strings.NewReader("ст 72.1 тк рф\n")
+	out, err = cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("lemmatize --mode text --profile technical failed: %v\n%s", err, out)
+	}
+	if got := strings.TrimSpace(string(out)); got != "ст 72.1 тк рф" {
+		t.Errorf("CLI --mode text --profile technical got %q, want %q", got, "ст 72.1 тк рф")
+	}
+
 	// 8. v0.3 analyze & inflect subcommands
 	out, err = exec.Command(bin, "analyze", "--data", dataDir, "пил").CombinedOutput()
 	if err != nil {

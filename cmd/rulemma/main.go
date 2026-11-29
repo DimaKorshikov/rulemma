@@ -228,15 +228,14 @@ func transformLine(lem *rulemma.Lemmatizer, line, mode string, stop map[string]s
 			o.Semantic = true
 			return lem.KeyWithOptions(line, o)
 		case "both":
-			o := *keyOpts
-			o.Semantic = false
-			return lem.LemmatizeString(line) + "\t" + lem.KeyWithOptions(line, o)
+			txt, key, _ := lem.LemmatizeAllWithOptions(line, *keyOpts)
+			return txt + "\t" + key
 		case "all":
-			o1 := *keyOpts
-			o1.Semantic = false
-			o2 := *keyOpts
-			o2.Semantic = true
-			return lem.LemmatizeString(line) + "\t" + lem.KeyWithOptions(line, o1) + "\t" + lem.KeyWithOptions(line, o2)
+			txt, key, sem := lem.LemmatizeAllWithOptions(line, *keyOpts)
+			return txt + "\t" + key + "\t" + sem
+		case "text":
+			txt, _, _ := lem.LemmatizeAllWithOptions(line, *keyOpts)
+			return txt
 		}
 	}
 	switch mode {

@@ -102,9 +102,36 @@ func isLatLetter(r rune) bool {
 	return (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z')
 }
 
+var romanNumeralsUpper = map[string]struct{}{
+	"I": {}, "II": {}, "III": {}, "IV": {}, "V": {},
+	"VI": {}, "VII": {}, "VIII": {}, "IX": {}, "X": {},
+	"XI": {}, "XII": {}, "XIII": {}, "XIV": {}, "XV": {},
+	"XVI": {}, "XVII": {}, "XVIII": {}, "XIX": {}, "XX": {},
+}
+
+func isLowerCyrLetter(r rune) bool {
+	return (r >= 'а' && r <= 'я') || r == 'ё'
+}
+
+// isRomanCyrSubindex reports whether tok is a standard Russian GOST/SanPiN designation
+// consisting of an uppercase Roman numeral (I..XX) followed by a single lowercase Cyrillic
+// subindex letter (e.g. "Iа", "Iб", "IIа", "IIб", "IIIа", "IVа").
+// Such tokens intentionally mix Latin Roman digits with Cyrillic letters and must not be rewritten.
+func isRomanCyrSubindex(tok string) bool {
+	lastRune, sz := utf8.DecodeLastRuneInString(tok)
+	if sz <= 0 || len(tok) <= sz || !isLowerCyrLetter(lastRune) {
+		return false
+	}
+	_, ok := romanNumeralsUpper[tok[:len(tok)-sz]]
+	return ok
+}
+
 // normalizeTokenHomoglyphs fixes mixed Cyrillic+Latin homoglyphs inside a single word token.
-// Pure Cyrillic and pure Latin tokens are returned unchanged.
+// Pure Cyrillic, pure Latin, and Roman-numeral + Cyrillic subindex designations ("Iа", "IIа") are returned unchanged.
 func normalizeTokenHomoglyphs(tok string) string {
+	if isRomanCyrSubindex(tok) {
+		return tok
+	}
 	var hasCyr, hasLat bool
 	var uniqCyr, uniqLat int
 	var totalCyr, totalLat int
@@ -721,12 +748,58 @@ func firstRune(s string) rune {
 	return r
 }
 
-// KeyWithOptions builds a canonical sorted, deduplicated lemma or semantic key using opt-in v0.3 profiles.
-// When opts.Profile == "" or "default" and no v0.3 flags are enabled, it delegates directly to
-// LemmaKeyWithStop / SemanticKeyWithStop for 100% backward compatibility with v0.2 keys.
+// LemmatizeWithOptions lemmatizes text using TokenizeTechnical with the given TokenizerOptions,
+// preserving atomic technical tokens (decimals like "185.1", dimensions "100x100", "б/у", "m.2", "18+").
+func (l *Lemmatizer) LemmatizeWithOptions(text string, opts TokenizerOptions) string {
+	toks := TokenizeTechnical(text, opts)
+	return l.lemmatizeTechTokens(toks)
+}
+
+func (l *Lemmatizer) resolveTechTokens(text string, opts KeyOptions) ([]TechToken, bool) {
+	useTech := strings.EqualFold(opts.Profile, "technical") ||
+		opts.Tokenizer.NormalizeHomoglyphs ||
+		opts.Tokenizer.SplitHyphens ||
+		opts.Tokenizer.SplitNumberUnit ||
+		opts.Tokenizer.CompactCodes
+	if !useTech {
+		return nil, false
+	}
+	tokOpts := opts.Tokenizer
+	if strings.EqualFold(opts.Profile, "technical") {
+		if !opts.Tokenizer.NormalizeHomoglyphs {
+			tokOpts.NormalizeHomoglyphs = true
+		}
+		if !opts.Tokenizer.SplitNumberUnit {
+			tokOpts.SplitNumberUnit = true
+		}
+	}
+	return TokenizeTechnical(text, tokOpts), true
+}
+
+func (l *Lemmatizer) lemmatizeTechTokens(toks []TechToken) string {
+	if len(toks) == 0 {
+		return ""
+	}
+	out := make([]string, 0, len(toks))
+	for _, tk := range toks {
+		if tk.Text == "" {
+			continue
+		}
+		if tk.IsTech {
+			out = append(out, tk.Text)
+			continue
+		}
+		if lm := l.Word(tk.Text); lm != "" {
+			out = append(out, lm)
+		}
+	}
+	return strings.Join(out, " ")
+}
+
 // LemmatizeAllWithOptions returns (lemmatized_text, lemma_key, semantic_key) using opt-in v0.3 key options
-// (technical profile, preposition bindings, keep_words, compact_codes...). The lemmatized text column is
-// identical to LemmatizeString. With zero-value options it is equivalent to LemmatizeAllWithStop.
+// (technical profile, preposition bindings, keep_words, compact_codes...). When Profile == "technical" or any
+// tokenizer option is enabled, lemmatized_text preserves atomic technical tokens (e.g. "185.1", "б/у", "100x100")
+// consistently with lemma_key and semantic_key. With zero-value options it is equivalent to LemmatizeAllWithStop.
 func (l *Lemmatizer) LemmatizeAllWithOptions(text string, opts KeyOptions) (lemText, lemmaKey, semanticKey string) {
 	if !keyOptionsActive(opts) {
 		stop := opts.StopWords
@@ -735,11 +808,27 @@ func (l *Lemmatizer) LemmatizeAllWithOptions(text string, opts KeyOptions) (lemT
 		}
 		return l.LemmatizeAllWithStop(text, stop)
 	}
+	stop := opts.StopWords
+	if stop == nil {
+		stop = DefaultKeyStopWords
+	}
+	toks, useTech := l.resolveTechTokens(text, opts)
+	if !useTech {
+		plain := Tokenize(text)
+		toks = make([]TechToken, len(plain))
+		for i, t := range plain {
+			toks[i] = TechToken{Text: t, Orig: t}
+		}
+	}
+	if len(toks) == 0 {
+		return "", "", ""
+	}
+	lemText = l.lemmatizeTechTokens(toks)
 	o1 := opts
 	o1.Semantic = false
 	o2 := opts
 	o2.Semantic = true
-	return l.LemmatizeString(text), l.KeyWithOptions(text, o1), l.KeyWithOptions(text, o2)
+	return lemText, l.keyFromTokens(toks, o1, stop), l.keyFromTokens(toks, o2, stop)
 }
 
 func keyOptionsActive(opts KeyOptions) bool {
@@ -752,17 +841,16 @@ func keyOptionsActive(opts KeyOptions) bool {
 		len(opts.KeepWords) > 0 || len(opts.ExcludeAdjToNoun) > 0
 }
 
+// KeyWithOptions builds a canonical sorted, deduplicated lemma or semantic key using opt-in v0.3 profiles.
+// When opts.Profile == "" or "default" and no v0.3 flags are enabled, it delegates directly to
+// LemmaKeyWithStop / SemanticKeyWithStop for 100% backward compatibility with v0.2 keys.
 func (l *Lemmatizer) KeyWithOptions(text string, opts KeyOptions) string {
 	stop := opts.StopWords
 	if stop == nil {
 		stop = DefaultKeyStopWords
 	}
 
-	useTech := strings.EqualFold(opts.Profile, "technical") ||
-		opts.Tokenizer.NormalizeHomoglyphs ||
-		opts.Tokenizer.SplitHyphens ||
-		opts.Tokenizer.SplitNumberUnit ||
-		opts.Tokenizer.CompactCodes
+	toks, useTech := l.resolveTechTokens(text, opts)
 	hasKeyMods := opts.PreservePrepBindings || opts.BindPurposePrep ||
 		len(opts.KeepWords) > 0 || len(opts.ExcludeAdjToNoun) > 0
 
@@ -773,20 +861,7 @@ func (l *Lemmatizer) KeyWithOptions(text string, opts KeyOptions) string {
 		return l.LemmaKeyWithStop(text, stop)
 	}
 
-	tokOpts := opts.Tokenizer
-	if strings.EqualFold(opts.Profile, "technical") {
-		if !opts.Tokenizer.NormalizeHomoglyphs {
-			tokOpts.NormalizeHomoglyphs = true
-		}
-		if !opts.Tokenizer.SplitNumberUnit {
-			tokOpts.SplitNumberUnit = true
-		}
-	}
-
-	var toks []TechToken
-	if useTech {
-		toks = TokenizeTechnical(text, tokOpts)
-	} else {
+	if !useTech {
 		plain := Tokenize(text)
 		toks = make([]TechToken, len(plain))
 		for i, t := range plain {
@@ -796,7 +871,10 @@ func (l *Lemmatizer) KeyWithOptions(text string, opts KeyOptions) string {
 	if len(toks) == 0 {
 		return ""
 	}
+	return l.keyFromTokens(toks, opts, stop)
+}
 
+func (l *Lemmatizer) keyFromTokens(toks []TechToken, opts KeyOptions, stop map[string]struct{}) string {
 	// Build canonical terms with optional preposition bindings & head/adj guards.
 	seen := make(map[string]struct{}, len(toks))
 	keys := make([]string, 0, len(toks))
