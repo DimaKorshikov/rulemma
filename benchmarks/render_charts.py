@@ -231,8 +231,20 @@ def render_version_evolution(theme_name: str, t: dict[str, str]) -> str:
 
 def render_benchmark(theme_name: str, t: dict[str, str], results: dict) -> str:
     models = {m["key"]: m for m in results["models"]}
+    ru_model = models["rulemma"]
+    ru_label = str(ru_model.get("model") or "rulemma (Go CGO)")
+    # Extract clean short label "rulemma X.Y.Z" from model name
+    ru_short = " ".join(ru_label.split()[:2]) if ru_label.startswith("rulemma ") else "rulemma"
+    scale_rows = results.get("scaling") or []
+    scale_1m = next((r for r in scale_rows if int(r.get("n", 0)) >= 1_000_000), None)
+    if scale_1m:
+        s1_sec = float(scale_1m["sem_s"])
+        s1_k = int(round(float(scale_1m["sem_qps"]) / 1000.0))
+        pill_1m = f"1M запросов: {s1_sec:.2f} с ({s1_k}k/с)"
+    else:
+        pill_1m = f"Батч: {int(round(ru_model['batch_qps'] / 1000.0))}k запр/с"
     order = [
-        ("rulemma", "rulemma 0.4.1 (Go CGO)", True),
+        ("rulemma", f"{ru_short} (Go CGO)", True),
         ("pymorphy3_cached", "pymorphy3 (lru_cache 200k)", False),
         ("simplemma", "simplemma (ru)", False),
         ("snowball", "SnowballStemmer (стеммер)", False),
@@ -245,13 +257,13 @@ def render_benchmark(theme_name: str, t: dict[str, str], results: dict) -> str:
 
     W, H = 960, 446
     out: list[str] = [
-        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{W}" height="{H}" role="img" aria-label="Сравнение производительности и точности rulemma 0.4.1 с 7 библиотеками">',
-        "<title>Бенчмарк rulemma 0.4.1 против 7 библиотек русского NLP (20 000 уникальных 7-словных запросов)</title>",
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{W}" height="{H}" role="img" aria-label="Сравнение производительности и точности {esc(ru_short)} с 7 библиотеками">',
+        f"<title>Бенчмарк {esc(ru_short)} против 7 библиотек русского NLP (20 000 уникальных 7-словных запросов)</title>",
         f'<rect width="{W}" height="{H}" rx="14" fill="{t["bg"]}" stroke="{t["border"]}" stroke-width="1"/>',
         f'<text x="28" y="34" font-family="{FONT}" font-size="17.5" font-weight="700" fill="{t["ink"]}">Бенчмарк 8 библиотек: батч из Python (20k запросов)</text>',
         f'<text x="28" y="60" font-family="{FONT}" font-size="11.5" fill="{t["muted"]}">Отдельный процесс на библиотеку · 20 000 уникальных 7-словных запросов · Ryzen 9 5950X · Python 3.12 · Go 1.23</text>',
         f'<rect data-pill="1" x="712" y="15" width="224" height="26" rx="13" fill="{t["green_soft"]}" stroke="{t["green"]}" stroke-opacity="0.35"/>',
-        f'<text x="824" y="32" text-anchor="middle" font-family="{FONT}" font-size="11.5" font-weight="700" fill="{t["green"]}">1M запросов: 1.00 с (998k/с)</text>',
+        f'<text x="824" y="32" text-anchor="middle" font-family="{FONT}" font-size="11.5" font-weight="700" fill="{t["green"]}">{esc(pill_1m)}</text>',
     ]
 
     # Table headers
@@ -317,7 +329,7 @@ def render_benchmark(theme_name: str, t: dict[str, str], results: dict) -> str:
     ru = models["rulemma"]
     out.append(
         f'<text x="28" y="{fy}" font-family="{FONT}" font-size="10.5" fill="{t["muted"]}">'
-        f'*База RSS rulemma 0.4.1 после загрузки: {ru["load_rss_mb"]:.1f} МБ (ниже pymorphy3 {models["pymorphy3_cached"]["load_rss_mb"]:.1f} МБ); '
+        f'*База RSS {esc(ru_short)} после загрузки: {ru["load_rss_mb"]:.1f} МБ (ниже pymorphy3 {models["pymorphy3_cached"]["load_rss_mb"]:.1f} МБ); '
         f'†pymystem3: только Python-обёртка без дочернего C++ процесса mystem.</text>'
     )
     out.append("</svg>")

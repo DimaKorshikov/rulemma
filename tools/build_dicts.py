@@ -112,6 +112,30 @@ CORE_EXTRA_WORDS: tuple[str, ...] = (
     "шлепанец", "учредительный", "самолигирующий", "перекрашивать",
     "чешка", "колготки", "санки", "хлопья", "чипсы", "джоггер",
     "кофемашина", "мфу",
+    # v0.4.2: Core SI / IT measurement units (CLDR Russian coverage)
+    "миллисекунда", "микросекунда", "наносекунда",
+    "килобайт", "мегабайт", "терабайт", "петабайт",
+    "килобит", "мегабит", "терабит",
+    "килогерц", "мегагерц", "гигагерц",
+    "килокалория", "килоджоуль", "электронвольт",
+    "дециметр", "нанометр", "пикометр",
+    "микрограмм", "дальтон",
+    "гигаватт", "мегаватт", "милливатт",
+    "миллибар", "гектопаскаль", "килопаскаль", "мегапаскаль",
+    "мегалитр", "гектолитр", "децилитр", "сантилитр", "бушель",
+    "стерадиан", "беккерель", "зиверт", "вебер", "фарад", "тесла", "грей",
+    # v0.4.2: General Russian words & verbs guarding against suffix-fallback false positives
+    "деньги", "денег", "деньгам", "деньгами", "деньгах",
+    "счастье", "счастья", "счастью", "счастьем",
+    "азы", "якобы", "крайне", "вправе", "полтора", "полутора", "погибла", "самих",
+    "горком", "отчим", "каление", "шалава", "асана", "мнемоника",
+    "бабенка", "деревянка", "карга", "трефа", "парафраза", "абелия", "дина",
+    "берите", "делайте", "кладем", "делим", "крутим", "наполним",
+    "видите", "видим", "посмотрим", "посмотрите", "покажу", "расскажу",
+    "начнем", "получилось", "получается", "допустим", "подписывайтесь",
+    "нажимаем", "попробуем", "ставим",
+    "поэтому", "соответственно", "кстати", "немножко", "собственно", "вполне", "причем", "ведь",
+    "нашли", "пришли", "зашли", "пошли", "ушли", "вышли", "сошли", "нашла", "нашло",
 )
 
 # Common Russian product types missing or lacking gender/number in raw types.json.
@@ -358,6 +382,87 @@ COMPOUND_TOPONYM_FORMS: dict[str, str] = {
     "северо-курильску": "северо-курильск",
     "северо-курильском": "северо-курильск",
     "северо-курильске": "северо-курильск",
+    # v0.4.2: Major Russian & world hyphenated cities audited against news geography
+    # Усть-Луга
+    "усть-луга": "усть-луга",
+    "усть-луги": "усть-луга",
+    "усть-луге": "усть-луга",
+    "усть-лугу": "усть-луга",
+    "усть-лугой": "усть-луга",
+    # Усолье-Сибирское
+    "усолье-сибирское": "усолье-сибирское",
+    "усолья-сибирского": "усолье-сибирское",
+    "усолью-сибирскому": "усолье-сибирское",
+    "усольем-сибирским": "усолье-сибирское",
+    "усолье-сибирском": "усолье-сибирское",
+    # Южно-Курильск
+    "южно-курильск": "южно-курильск",
+    "южно-курильска": "южно-курильск",
+    "южно-курильску": "южно-курильск",
+    "южно-курильском": "южно-курильск",
+    "южно-курильске": "южно-курильск",
+    # Ново-Огарево
+    "ново-огарево": "ново-огарево",
+    "ново-огарева": "ново-огарево",
+    "ново-огареву": "ново-огарево",
+    "ново-огаревом": "ново-огарево",
+    "ново-огареве": "ново-огарево",
+    # Ново-Переделкино
+    "ново-переделкино": "ново-переделкино",
+    "ново-переделкина": "ново-переделкино",
+    "ново-переделкину": "ново-переделкино",
+    "ново-переделкином": "ново-переделкино",
+    "ново-переделкине": "ново-переделкино",
+    # Мари-Турек
+    "мари-турек": "мари-турек",
+    "мари-турека": "мари-турек",
+    "мари-туреку": "мари-турек",
+    "мари-туреком": "мари-турек",
+    "мари-туреке": "мари-турек",
+    # Тарко-Сале (indeclinable)
+    "тарко-сале": "тарко-сале",
+    # Сан-Паулу (indeclinable)
+    "сан-паулу": "сан-паулу",
+    # Сен-Тропе (indeclinable)
+    "сен-тропе": "сен-тропе",
+    # Санта-Фе (indeclinable)
+    "санта-фе": "санта-фе",
+    # Нови-Сад
+    "нови-сад": "нови-сад",
+    "нови-сада": "нови-сад",
+    "нови-саду": "нови-сад",
+    "нови-садом": "нови-сад",
+    "нови-саде": "нови-сад",
+    # Франкфурт-на-Майне
+    "франкфурт-на-майне": "франкфурт-на-майне",
+    "франкфурта-на-майне": "франкфурт-на-майне",
+    "франкфурту-на-майне": "франкфурт-на-майне",
+    "франкфуртом-на-майне": "франкфурт-на-майне",
+    "франкфурте-на-майне": "франкфурт-на-майне",
+    # Дар-эс-Салам
+    "дар-эс-салам": "дар-эс-салам",
+    "дар-эс-салама": "дар-эс-салам",
+    "дар-эс-саламу": "дар-эс-салам",
+    "дар-эс-саламом": "дар-эс-салам",
+    "дар-эс-саламе": "дар-эс-салам",
+    # Санта-Барбара
+    "санта-барбара": "санта-барбара",
+    "санта-барбары": "санта-барбара",
+    "санта-барбаре": "санта-барбара",
+    "санта-барбару": "санта-барбара",
+    "санта-барбарой": "санта-барбара",
+    # Санта-Крус
+    "санта-крус": "санта-крус",
+    "санта-круса": "санта-крус",
+    "санта-крусу": "санта-крус",
+    "санта-крусом": "санта-крус",
+    "санта-крусе": "санта-крус",
+    # Шарм-эш-Шейх
+    "шарм-эш-шейх": "шарм-эш-шейх",
+    "шарм-эш-шейха": "шарм-эш-шейх",
+    "шарм-эш-шейху": "шарм-эш-шейх",
+    "шарм-эш-шейхом": "шарм-эш-шейх",
+    "шарм-эш-шейхе": "шарм-эш-шейх",
 }
 
 COMMON_VERB_ALLOW = {
@@ -529,11 +634,12 @@ def smart_lemmatize(
                 stats["fix_oov_propn"] += 1
                 return wn
 
-        # 1d. Never hallucinate genitive plural adding -а/-я/-ин, fleeting-vowel femn -а, -и -> -ь, or stripping -а
+        # 1d. Never hallucinate genitive plural adding -а/-я/-о/-ин, fleeting-vowel femn -а, -и -> -ь, or stripping -а
         if "gent" in top.tag or "plur" in top.tag:
             if wn[-1] in (CONSONANTS | {"ь"}) and (
                 top_nf == wn + "а"
                 or top_nf == wn + "я"
+                or top_nf == wn + "о"
                 or top_nf == wn + "ин"
                 or ("femn" in top.tag and top_nf.endswith(("а", "я")) and len(wn) >= 4)
             ):
@@ -549,10 +655,39 @@ def smart_lemmatize(
                 stats["fix_oov_strip_a"] += 1
                 return wn
 
-        # 1e. OOV ending in -о/-у/-э/-ю should stay as-is
+        # 1e. OOV ending in -о/-у/-э/-ю should stay as-is; also block +о on any consonant-final OOV
         if wn[-1] in ("о", "у", "э", "ю"):
             stats["fix_oov_indecl"] += 1
             return wn
+        if top_nf == wn + "о" and wn[-1] in (CONSONANTS | {"ь"}):
+            stats["fix_oov_fake_add_o"] += 1
+            return wn
+
+        # 1f. Preserve OOV -ье spellings (бюстье, картье, гарнье, котосчастье) instead of archaic -ие
+        if wn.endswith("ье") and top_nf == wn[:-2] + "ие":
+            stats["fix_oov_nye_spelling"] += 1
+            return wn
+
+        # 1g. Guard against fake -я -> -й (азийская->азийскай, юнландия->юнландий, карнавалия->карнавалий)
+        if wn.endswith(("ская", "цкая")) and top_nf == wn[:-1] + "й":
+            stats["fix_oov_ya_to_y"] += 1
+            return wn[:-2] + "ий"
+        if wn.endswith(("ия", "ея", "ая", "оя", "уя")) and top_nf == wn[:-1] + "й":
+            stats["fix_oov_ya_to_y"] += 1
+            return wn
+
+        # 1h. Guard against fake consonant+и -> -я (айвори->айворя, тиксфли->тиксфля, активити->активитя),
+        #     while keeping productive -ии -> -ия (алоказии->алоказия, альстремерии->альстремерия).
+        if wn.endswith("и") and not wn.endswith("ии") and top_nf == wn[:-1] + "я":
+            stats["fix_oov_i_to_ya"] += 1
+            return wn
+
+        # 1i. Guard against fake instrumental -ом stripping on compound -дом/-лом/-ком/-пром/-дром/-атом/-хром/-стром
+        #     (агродом->агрод, аллергодом->аллергод, вилсаком->вилсак, гайколом->гайкол, бергстром->бергстр).
+        if wn.endswith(("дом", "лом", "ком", "пром", "дром", "атом", "хром", "стром")) and top_nf == wn[:-2]:
+            if not any(is_in_opencorpora(p) for p in morph.parse(top_nf)):
+                stats["fix_oov_compound_om"] += 1
+                return wn
 
         stats["oov_regular_inflect"] += 1
         return top_nf
@@ -621,10 +756,30 @@ def smart_lemmatize(
                 stats["fix_known_vs_gent"] += 1
                 return wn
 
-    # Preserve -нье/-тье/-лье/-дье spelling variants (печенье, варенье, сиденье, платье)
+    # Preserve -ье spelling variants for both nominative and oblique forms when -ье is attested in OpenCorpora
+    # (печенье/печенья, варенье/варенья/вареньем, счастье/счастья/счастью, веселья, воскресеньем, сиденье, платье)
     if wn.endswith(("нье", "тье", "лье", "дье", "вье", "жье", "чье")) and top_nf == wn[:-2] + "ие":
         stats["fix_nye_spelling"] += 1
         return wn
+    if top_nf.endswith("ие") and len(top_nf) >= 5 and wn.startswith(top_nf[:-2] + "ь"):
+        alt_ye = top_nf[:-2] + "ье"
+        if any(is_in_opencorpora(p) and p.tag.POS == "NOUN" for p in morph.parse(alt_ye)):
+            stats["fix_nye_spelling"] += 1
+            return alt_ye
+
+    # 2g (v0.4.2): Prefer indicative VERB over tied imperative VERB (нашли->найти not наслать,
+    # пришли->прийти not прислать, зашли->зайти not заслать, пошли->пойти not послать).
+    if top.tag.POS == "VERB" and "impr" in top.tag:
+        indc_verbs = [
+            p for p in parses
+            if is_in_opencorpora(p)
+            and p.tag.POS == "VERB"
+            and "indc" in p.tag
+            and p.score >= top.score * 0.85
+        ]
+        if indc_verbs:
+            stats["fix_known_impr_vs_indc"] += 1
+            return norm_yo(indc_verbs[0].normal_form)
 
     # Rules 2d / 2e / 2f (v0.2.2, ANY word length): oblique/plural common NOUN vs ADJS, VERB(impr)/GRND, and PropN
     common_nouns = [
@@ -725,8 +880,49 @@ STRICT_PLTM_LEMMAS: frozenset[str] = frozenset({
     "грабли", "вилы", "ворота", "деньги", "сутки", "обои", "шахматы",
     "шашки", "качели", "перила", "чернила", "дрожжи", "макароны",
     "консервы", "переговоры", "финансы", "каникулы", "сумерки", "хлопоты",
-    "сланцы", "берцы", "угги", "лосины", "тайтсы",
+    "сланцы", "берцы", "угги", "лосины", "тайтсы", "азы",
 })
+
+# Explicit 12-slot noun paradigms (sing nomn..loct, plur nomn..loct) for standard SI/IT units
+# that are missing from OpenCorpora or shadowed by archaic/surname homonyms (тесло, фарада, Грей).
+EXTRA_NOUN_PARADIGMS: dict[str, tuple[str, tuple[str, ...]]] = {
+    "петабайт": ("masc", (
+        "петабайт", "петабайта", "петабайту", "петабайт", "петабайтом", "петабайте",
+        "петабайты", "петабайт", "петабайтам", "петабайты", "петабайтами", "петабайтах",
+    )),
+    "электронвольт": ("masc", (
+        "электронвольт", "электронвольта", "электронвольту", "электронвольт", "электронвольтом", "электронвольте",
+        "электронвольты", "электронвольт", "электронвольтам", "электронвольты", "электронвольтами", "электронвольтах",
+    )),
+    "зиверт": ("masc", (
+        "зиверт", "зиверта", "зиверту", "зиверт", "зивертом", "зиверте",
+        "зиверты", "зиверт", "зивертам", "зиверты", "зивертами", "зивертах",
+    )),
+    "вебер": ("masc", (
+        "вебер", "вебера", "веберу", "вебер", "вебером", "вебере",
+        "веберы", "веберов", "веберам", "веберы", "веберами", "веберах",
+    )),
+    "дальтон": ("masc", (
+        "дальтон", "дальтона", "дальтону", "дальтон", "дальтоном", "дальтоне",
+        "дальтоны", "дальтонов", "дальтонам", "дальтоны", "дальтонами", "дальтонах",
+    )),
+    "тесла": ("femn", (
+        "тесла", "теслы", "тесле", "теслу", "теслой", "тесле",
+        "теслы", "тесл", "теслам", "теслы", "теслами", "теслах",
+    )),
+    "фарад": ("masc", (
+        "фарад", "фарада", "фараду", "фарад", "фарадом", "фараде",
+        "фарады", "фарад", "фарадам", "фарады", "фарадами", "фарадах",
+    )),
+    "грей": ("masc", (
+        "грей", "грея", "грею", "грей", "греем", "грее",
+        "греи", "греев", "греям", "греи", "греями", "греях",
+    )),
+    "пикометр": ("masc", (
+        "пикометр", "пикометра", "пикометру", "пикометр", "пикометром", "пикометре",
+        "пикометры", "пикометров", "пикометрам", "пикометры", "пикометрами", "пикометрах",
+    )),
+}
 
 # One-letter Russian service words guaranteed to carry accurate POS in morph.tsv.gz.
 SINGLE_LETTER_WORDS: tuple[str, ...] = ("в", "с", "к", "о", "у", "а", "и", "я")
@@ -963,6 +1159,18 @@ def build_paradigms(
     oy_rev = {v: k for k, v in PREFER_OY_ADJS.items()}
 
     for lm in sorted(cand_lemmas):
+        if lm in EXTRA_NOUN_PARADIGMS:
+            gen_str, forms_tuple = EXTRA_NOUN_PARADIGMS[lm]
+            g_code = GENDER_CODES.get(gen_str, 0)
+            wflags = PF_NOUN | (g_code << 2) | PF_INAN
+            forms = list(forms_tuple)
+            lcp = _lcp_len([lm] + forms)
+            strip = len(lm) - lcp
+            endings = [f[lcp:] if f else "-" for f in forms]
+            pid = intern_paradigm("N", strip, ",".join(endings))
+            words_list.append((lm, pid, wflags))
+            continue
+
         parses = morph.parse(lm)
         known = [p for p in parses if is_in_opencorpora(p)]
         if not known and lm in oy_rev:
@@ -980,10 +1188,16 @@ def build_paradigms(
         noun_p = None
         noun_propn = None
         adj_p = None
+        pltm_base_aliases = {"деньги": "деньга", "азы": "аз"}
         for p in known:
             p_pos = str(p.tag.POS or "")
             p_lem = _parse_cand_lemma(p)
-            if p_pos == "NOUN" and (p_lem == lm or (lm in STRICT_PLTM_LEMMAS and norm_yo(p.normal_form) == lm)):
+            pltm_alias = pltm_base_aliases.get(lm)
+            if p_pos == "NOUN" and (
+                p_lem == lm
+                or (lm in STRICT_PLTM_LEMMAS and norm_yo(p.normal_form) == lm)
+                or (pltm_alias is not None and norm_yo(p.normal_form) == pltm_alias)
+            ):
                 is_propn = any(g in p.tag for g in ("Name", "Surn", "Patr", "Geox"))
                 if not is_propn and noun_p is None:
                     noun_p = p
@@ -1134,7 +1348,9 @@ def build_paradigms(
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--extra-words-tsv", type=Path, default=None, help="Optional TSV (word\\tdemand) to expand vocab coverage")
+    parser.add_argument("--common-words-tsv", type=Path, default=None, help="Optional TSV of frequent general-Russian OpenCorpora words (strictly verified against OpenCorpora)")
     parser.add_argument("--max-extra", type=int, default=120000)
+    parser.add_argument("--max-common", type=int, default=5000)
     args = parser.parse_args()
 
     t0 = time.monotonic()
@@ -1221,6 +1437,21 @@ def main() -> None:
                 vocab.add(w)
                 extra_added += 1
 
+    common_added = 0
+    if args.common_words_tsv and args.common_words_tsv.exists():
+        for line in args.common_words_tsv.read_text(encoding="utf-8").splitlines():
+            if common_added >= args.max_common:
+                break
+            w = line.split("\t")[0].strip().lower()
+            if not CYR_WORD_RE.fullmatch(w) or w in vocab:
+                continue
+            ps = morph.parse(w)
+            if ps and is_in_opencorpora(ps[0]) and not any(
+                g in ps[0].tag for g in ("Name", "Surn", "Patr", "Geox", "Abbr", "Infr", "Slng", "Arch", "Erro", "Dist")
+            ):
+                vocab.add(w)
+                common_added += 1
+
     # Always include core Russian base lemmas & override keys (including 1-letter & unit abbreviations)
     for w in CORE_EXTRA_WORDS:
         if CYR_WORD_RE.fullmatch(w):
@@ -1229,7 +1460,7 @@ def main() -> None:
         if CYR_OVERRIDE_RE.fullmatch(w):
             vocab.add(w)
 
-    print(f"[build] Clean Cyrillic vocab={len(vocab):,} (extra_added={extra_added:,}, skipped_non_cyr={skipped_non_cyr:,})", flush=True)
+    print(f"[build] Clean Cyrillic vocab={len(vocab):,} (extra_added={extra_added:,}, common_added={common_added:,}, skipped_non_cyr={skipped_non_cyr:,})", flush=True)
 
     stats: Counter = Counter()
     changed_samples: list[tuple[str, str, str]] = []
@@ -1310,19 +1541,20 @@ def main() -> None:
         del clean_lemmas[w]
     stats["drop_oov_fragment"] = len(fragments)
 
-    # (c) Repair OOV fake feminine Name hallucinations on plural/oblique forms of attested masculine nouns
-    #     (e.g. ретиноиды/ретиноидами -> ретиноида => ретиноид, антациды -> антацид, варисторы -> варистор,
-    #      маффины -> маффин, мультистайлеры -> мультистайлер): when the predicted feminine Name lemma
-    #     is NOT itself attested as a self-lemma in clean_lemmas, while base = lm[:-1] IS an attested
-    #     masculine lemma (directly or via base+"ов" -> base).
+    # (c) Repair OOV fake feminine -а hallucinations on plural/oblique forms of attested masculine nouns
+    #     (e.g. ретиноиды->ретиноид, автобаферы->автобафер, аквашузы->аквашуз, гейнеры->гейнер,
+    #      гидролаты->гидролат, гриндерсы->гриндерс, маффины->маффин): when the predicted feminine -а lemma
+    #     is NOT itself attested as a self-lemma in clean_lemmas or OpenCorpora, while base = lm[:-1] IS
+    #     an attested masculine lemma (directly or via base+"ов" -> base).
+    hard_protected = set(overrides) | set(CORE_EXTRA_WORDS) | set(COMPOUND_TOPONYM_FORMS)
     oov_femn_name_fixed = 0
     for w in sorted(clean_lemmas):
-        if w in protected or "-" in w or oc_known(w):
+        if w in hard_protected or "-" in w or oc_known(w):
             continue
         lm = clean_lemmas[w]
         if lm == w or not lm.endswith("а") or len(lm) < 5:
             continue
-        if clean_lemmas.get(lm) == lm:
+        if clean_lemmas.get(lm) == lm or oc_known(lm):
             continue
         base = lm[:-1]
         if base[-1] not in CONSONANTS or not w.startswith(base):
@@ -1332,11 +1564,25 @@ def main() -> None:
         if not (clean_lemmas.get(base) == base or clean_lemmas.get(base + "ов") == base):
             continue
         ps = morph.parse(w)
-        if ps and not is_in_opencorpora(ps[0]) and "Name" in ps[0].tag and "femn" in ps[0].tag and norm_yo(ps[0].normal_form) == lm:
+        if ps and not is_in_opencorpora(ps[0]) and "femn" in ps[0].tag and norm_yo(ps[0].normal_form) == lm:
             clean_lemmas[w] = base
             clean_lemmas.setdefault(base, base)
             oov_femn_name_fixed += 1
     stats["fix_oov_fake_femn_name"] = oov_femn_name_fixed
+
+    # (c2) Guard OOV surnames & unattested nouns ending in -ов (абдульманов->абдульман, авторханов->авторхан,
+    #      арлазоров->арлазор, батрутдинов->батрутдин): when stripping -ов yields a stem that is neither
+    #      known to OpenCorpora nor attested as a self-lemma in clean_lemmas, keep the original token intact.
+    oov_unatt_ov_fixed = 0
+    for w in sorted(clean_lemmas):
+        if w in protected or "-" in w or oc_known(w):
+            continue
+        lm = clean_lemmas[w]
+        if lm != w and w.endswith("ов") and lm == w[:-2]:
+            if clean_lemmas.get(lm) != lm and not oc_known(lm):
+                clean_lemmas[w] = w
+                oov_unatt_ov_fixed += 1
+    stats["fix_oov_unattested_ov"] = oov_unatt_ov_fixed
 
     # (d) Ensure every known canonical target lemma (e.g. выдача from выдачи->выдача) is self-present in clean_lemmas
     #     so dictionary-verified suffix fallback & paradigm inference can match its unseen oblique forms (выдачей->выдача).

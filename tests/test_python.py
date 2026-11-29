@@ -36,7 +36,7 @@ class TestRuLemmaPython(unittest.TestCase):
 
     def test_backend_version_and_abi(self) -> None:
         self.assertEqual(self.lem.backend, "native")
-        self.assertEqual(__version__, "0.4.1")
+        self.assertEqual(__version__, "0.4.2")
         self.assertEqual(self.lem.abi_version, 1)
         self.assertEqual(self.lem.library_version, __version__)
         st = self.lem.stats()
@@ -242,10 +242,10 @@ class TestRuLemmaPython(unittest.TestCase):
         # lookup_word & is_known
         self.assertEqual(self.lem.lookup_word("духи"), ("духи", "override"))
         self.assertEqual(self.lem.lookup_word("кроссовки"), ("кроссовок", "dict"))
-        self.assertEqual(self.lem.lookup_word("судебного"), ("судебный", "rule"))
+        self.assertEqual(self.lem.lookup_word("приоритетного"), ("приоритетный", "rule"))
         self.assertEqual(self.lem.lookup_word("abrakadabra123"), ("abrakadabra123", "oov"))
         self.assertTrue(self.lem.is_known("кроссовки"))
-        self.assertFalse(self.lem.is_known("судебного"))
+        self.assertFalse(self.lem.is_known("приоритетного"))
 
         # lemmatize_all parity (native vs CLI, default & custom stopwords)
         items = ["зимние ботинки найк", "шоколад без сахара", ""]
@@ -647,6 +647,144 @@ class TestRuLemmaPython(unittest.TestCase):
         self.assertEqual(self.lem.word("николаевске-на-амуре"), "николаевск-на-амуре")
         self.assertEqual(self.lem.word("камне-на-оби"), "камень-на-оби")
         self.assertEqual(self.lem.word("усть-катаве"), "усть-катав")
+
+    def test_v042_audit_fixes_and_contrastive_pairs(self) -> None:
+        # 1. Hyphenated adverbs & linking -о/-е prefixoids + fallbackSuffix guards
+        for w, want in [
+            ("во-первых", "во-первых"),
+            ("во-вторых", "во-вторых"),
+            ("в-третьих", "в-третьих"),
+            ("по-моему", "по-моему"),
+            ("по-другому", "по-другому"),
+            ("по-разному", "по-разному"),
+            ("по-любому", "по-любому"),
+            ("по-русски", "по-русски"),
+            ("южно-курильск", "южно-курильск"),
+            ("южно-корейский", "южно-корейский"),
+            ("южно-корейского", "южно-корейский"),
+            ("ново-александровск", "ново-александровск"),
+            ("ново-огарево", "ново-огарево"),
+            ("красно-белые", "красно-белый"),
+            ("кисло-сладкие", "кисло-сладкий"),
+            ("деньги", "деньги"),
+            ("денег", "деньги"),
+            ("счастья", "счастье"),
+            ("варенья", "варенье"),
+            ("веселья", "веселье"),
+            ("воскресеньем", "воскресенье"),
+            ("бюстье", "бюстье"),
+            ("нашли", "найти"),
+            ("пришли", "прийти"),
+            ("зашли", "зайти"),
+            ("пошли", "пойти"),
+            ("якобы", "якобы"),
+            ("крайне", "крайне"),
+            ("вправе", "вправе"),
+            ("полутора", "полтора"),
+            ("погибла", "погибнуть"),
+            ("берите", "брать"),
+            ("делайте", "делать"),
+            ("кладем", "класть"),
+            ("делим", "делимый"),
+            ("крутим", "крутить"),
+            ("наполним", "наполнить"),
+            ("автобаферы", "автобафер"),
+            ("аквашузы", "аквашуз"),
+            ("гейнеры", "гейнер"),
+            ("гидролаты", "гидролат"),
+            ("гриндерсы", "гриндерс"),
+            ("агродом", "агродом"),
+            ("авторханов", "авторханов"),
+            ("усть-луга", "усть-луга"),
+            ("сан-паулу", "сан-паулу"),
+            ("усолье-сибирское", "усолье-сибирское"),
+            ("нови-сад", "нови-сад"),
+            ("франкфурт-на-майне", "франкфурт-на-майне"),
+            ("дар-эс-салам", "дар-эс-салам"),
+        ]:
+            self.assertEqual(self.lem.word(w), want, f"v042 word({w!r})")
+
+        # 2. CLDR 49 SI/IT units, counting genitive plural & hyphenated units
+        for n, unit, want in [
+            (2, "мегабайт", "2 мегабайта"),
+            (5, "мегабайт", "5 мегабайт"),
+            (5, "терабайт", "5 терабайт"),
+            (2, "петабайт", "2 петабайта"),
+            (5, "петабайт", "5 петабайт"),
+            (2, "миллисекунда", "2 миллисекунды"),
+            (5, "миллисекунда", "5 миллисекунд"),
+            (5, "гигагерц", "5 гигагерц"),
+            (5, "килопаскаль", "5 килопаскалей"),
+            (5, "радиан", "5 радиан"),
+            (5, "карат", "5 карат"),
+            (5, "люмен", "5 люмен"),
+            (5, "сименс", "5 сименс"),
+            (5, "миллиграмм", "5 миллиграмм"),
+            (2, "пикометр", "2 пикометра"),
+            (5, "пикометр", "5 пикометров"),
+            (1, "тесла", "1 тесла"),
+            (2, "тесла", "2 теслы"),
+            (5, "тесла", "5 тесл"),
+            (1, "фарад", "1 фарад"),
+            (2, "фарад", "2 фарада"),
+            (5, "фарад", "5 фарад"),
+            (5, "грей", "5 греев"),
+            (2, "киловатт-час", "2 киловатт-часа"),
+            (5, "киловатт-час", "5 киловатт-часов"),
+            (2, "ньютон-метр", "2 ньютон-метра"),
+            (5, "ньютон-метр", "5 ньютон-метров"),
+            (5, "фунт-сила", "5 фунт-сил"),
+            (2, "килограмм-сила", "2 килограмм-силы"),
+        ]:
+            self.assertEqual(self.lem.agree_number(n, unit), want, f"agree_number({n}, {unit!r})")
+
+        # 3. UniMorph agreed inflection fixes
+        for word, case, want in [
+            ("горком", "gent", "горкома"),
+            ("отчим", "datv", "отчиму"),
+            ("каление", "gent", "каления"),
+            ("деньги", "gent", "денег"),
+            ("азы", "gent", "азов"),
+            ("мнемоника", "datv", "мнемонике"),
+            ("парафраза", "gent", "парафразы"),
+        ]:
+            self.assertEqual(self.lem.inflect(word, case), (want, True), f"inflect({word!r}, {case!r})")
+
+        # 4. 50 contrastive pairs golden check
+        pairs_path = GOLDEN_DIR / "golden_contrastive_pairs.tsv"
+        equiv, diff = [], []
+        for line in pairs_path.read_text(encoding="utf-8").splitlines():
+            s = line.strip()
+            if not s or s.startswith("#"):
+                continue
+            label, _cat, a, b = s.split("\t")[:4]
+            (equiv if label == "equiv" else diff).append((a, b))
+        self.assertEqual(len(equiv), 25)
+        self.assertEqual(len(diff), 25)
+
+        fp_sem = sum(1 for a, b in diff if self.lem.semantic_key(a) == self.lem.semantic_key(b))
+        fp_bind = sum(
+            1
+            for a, b in diff
+            if self.lem.key(a, semantic=True, profile="technical", split_hyphens=True, compact_codes=True, preserve_prep_bindings=True)
+            == self.lem.key(b, semantic=True, profile="technical", split_hyphens=True, compact_codes=True, preserve_prep_bindings=True)
+        )
+        fp_strict = sum(
+            1
+            for a, b in diff
+            if self.lem.key(a, semantic=True, profile="technical", split_hyphens=True, compact_codes=True, preserve_prep_bindings=True, bind_purpose_prep=True)
+            == self.lem.key(b, semantic=True, profile="technical", split_hyphens=True, compact_codes=True, preserve_prep_bindings=True, bind_purpose_prep=True)
+        )
+        tp_tech = sum(
+            1
+            for a, b in equiv
+            if self.lem.key(a, semantic=True, profile="technical", split_hyphens=True, compact_codes=True)
+            == self.lem.key(b, semantic=True, profile="technical", split_hyphens=True, compact_codes=True)
+        )
+        self.assertGreaterEqual(tp_tech, 20)
+        self.assertLess(fp_bind, fp_sem)
+        self.assertLess(fp_strict, fp_bind)
+        self.assertLessEqual(fp_strict, 8)
 
     def test_batch_and_latency(self) -> None:
         batch = ["зимние кроссовки найк", "кроссовки на зиму найк", "спрей от комаров детский", "кофемашина хуавей"] * 2500

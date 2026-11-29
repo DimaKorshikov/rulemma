@@ -328,7 +328,7 @@ func TestLookupWordAndLemmatizeAll(t *testing.T) {
 	}{
 		{"духи", "духи", SourceOverride},
 		{"кроссовки", "кроссовок", SourceDict},
-		{"судебного", "судебный", SourceRule},
+		{"приоритетного", "приоритетный", SourceRule},
 		{"интернет-магазинов", "интернет-магазин", SourceRule},
 		{"abrakadabra123", "abrakadabra123", SourceOOV},
 	}
@@ -468,5 +468,57 @@ func TestGoldenEcommerce(t *testing.T) {
 	}
 	if count < 100 {
 		t.Errorf("expected >=100 golden ecommerce cases, got %d", count)
+	}
+}
+
+func TestV042HyphenAdverbsPrefixoidsAndFallback(t *testing.T) {
+	lem := loadTestLem(t)
+	cases := [][2]string{
+		// Indeclinable hyphenated adverbs
+		{"во-первых", "во-первых"},
+		{"во-вторых", "во-вторых"},
+		{"в-третьих", "в-третьих"},
+		{"по-моему", "по-моему"},
+		{"по-другому", "по-другому"},
+		{"по-разному", "по-разному"},
+		{"по-любому", "по-любому"},
+		{"по-русски", "по-русски"},
+		// Linking -о/-е prefixoids before hyphen (do not turn into adjectives)
+		{"южно-курильск", "южно-курильск"},
+		{"южно-корейский", "южно-корейский"},
+		{"южно-корейского", "южно-корейский"},
+		{"ново-александровск", "ново-александровск"},
+		{"ново-огарево", "ново-огарево"},
+		{"красно-белые", "красно-белый"},
+		{"кисло-сладкие", "кисло-сладкий"},
+		// Compound declinable nouns still inflect both parts cleanly
+		{"кресла-качалки", "кресло-качалка"},
+		{"роботов-пылесосов", "робот-пылесос"},
+		// Soft/sibilant fallbackSuffix & fleeting-vowel consonant guards
+		{"наполним", "наполнить"},
+		{"крутим", "крутить"},
+		{"делим", "делимый"},     // ADJS/PRTS in OpenCorpora (never fake 'делий')
+		{"выскочим", "выскочим"}, // unseen -им verb must not turn into fake -ый/-ой adj
+		{"шалава", "шалава"},     // tryFleeting must not insert 'е' after vowel 'а' (-> шалаев)
+		{"крайне", "крайне"},
+		{"вправе", "вправе"},
+		{"якобы", "якобы"},
+		{"погибла", "погибнуть"},
+		{"полутора", "полтора"},
+		{"осколком", "осколок"}, // true fleeting vowel between consonants preserved
+		// General Russian & OOV guards
+		{"деньги", "деньги"},
+		{"денег", "деньги"},
+		{"счастья", "счастье"},
+		{"нашли", "найти"},
+		{"пришли", "прийти"},
+		{"автобаферы", "автобафер"},
+		{"агродом", "агродом"},
+		{"авторханов", "авторханов"},
+	}
+	for _, tc := range cases {
+		if got := lem.Word(tc[0]); got != tc[1] {
+			t.Errorf("Word(%q) = %q, want %q", tc[0], got, tc[1])
+		}
 	}
 }

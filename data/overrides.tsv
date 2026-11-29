@@ -489,3 +489,19 @@
 тайтсами	тайтсы	ins pl of тайтсы
 тайтсах	тайтсы	loc pl of тайтсы
 это	это	particle/pronoun это (pymorphy NPRO/PRCL), not neut of этот
+# v0.4.2: general Russian & SI-unit homonym fixes from UD / CLDR 49 / UniMorph audits
+деньги	деньги	pluralia tantum деньги (modern Russian norm, not archaic coin деньга)
+денег	деньги	gen pl of деньги
+деньгам	деньги	dat pl of деньги
+деньгами	деньги	ins pl of деньги
+деньгах	деньги	loc pl of деньги
+азы	азы	pluralia tantum азы (basics, not archaic letter аз)
+тесла	тесла	SI unit / proper term тесла (not woodworking adze тесло)
+фарад	фарад	SI unit masc фарад (not archaic femn фарада)
+жиль	жиль	proper name / loanword (not imperative of жилить)
+мерло	мерло	wine grape merlot (not past neut of мереть)
+абелия	абелия	plant abelia (not genitive of masc name Абелий)
+мнемоника	мнемоника	mnemonics noun (not genitive of мнемоник)
+парафраза	парафраза	paraphrase femn noun (not genitive of парафраз)
+асана	асана	yoga pose asana (not genitive of masc name Асан)
+дина	дина	CGS force unit dyne (not genitive of masc name Дин)

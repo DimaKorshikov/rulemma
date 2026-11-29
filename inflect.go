@@ -84,7 +84,7 @@ func loadParadigmsFS(fsys fs.FS) ([]paradigmDef, *compactU32Map, error) {
 
 	// Index 0 is reserved for Fixd / indeclinable words.
 	defs := make([]paradigmDef, 1, 400)
-	words := newCompactU32Map(45000, 750*1024)
+	words := newCompactU32Map(46000, 820*1024)
 
 	sc := bufio.NewScanner(rc)
 	sc.Buffer(make([]byte, 64*1024), 1024*1024)
@@ -851,7 +851,7 @@ func (l *Lemmatizer) agreeHeadForm(head phraseTokMeta, headGender, bucket string
 		if flags&pfSgtm != 0 {
 			targetCase, targetNum = "gent", "sing"
 		} else {
-			// Suppletive Russian counting forms for genitive plural after numerals (0, 5..20, 25..30...).
+			// Suppletive & zero-ending counting forms for genitive plural after numerals (0, 5..20, 25..30...).
 			switch head.lemma {
 			case "год":
 				return matchCasing(head.orig, "лет")
@@ -859,6 +859,13 @@ func (l *Lemmatizer) agreeHeadForm(head phraseTokMeta, headGender, bucket string
 				if !hasModifiers {
 					return matchCasing(head.orig, "человек")
 				}
+			case "радиан", "стерадиан", "карат", "люмен", "кулон", "сименс", "зиверт",
+				"электронвольт", "миллиграмм", "микрограмм",
+				"мегабайт", "терабайт", "килобайт", "петабайт",
+				"мегабит", "терабит", "килобит",
+				"гигагерц", "мегагерц", "килогерц",
+				"гигаватт", "мегаватт", "милливатт", "миллибар":
+				return matchCasing(head.orig, head.lemma)
 			}
 			targetCase, targetNum = "gent", "plur"
 		}
@@ -894,6 +901,25 @@ func (l *Lemmatizer) AgreeNumber(n float64, phrase string) string {
 	fields := strings.Fields(trimmed)
 	metas, headIdx, activeEnd := l.analyzePhraseSpan(fields, ps)
 	if headIdx < 0 {
+		// Support hyphenated compound SI/technical units with an invariable first part
+		// (e.g. "киловатт-час" -> "5 киловатт-часов", "ньютон-метр" -> "2 ньютон-метра",
+		//  "фунт-сила" -> "5 фунт-сил", "килограмм-сила" -> "2 килограмм-силы").
+		if len(fields) == 1 && strings.Count(fields[0], "-") == 1 {
+			parts := strings.SplitN(fields[0], "-", 2)
+			left, right := parts[0], parts[1]
+			if isPureCyrillicWord(left) && isPureCyrillicWord(right) {
+				switch normYo(strings.ToLower(left)) {
+				case "киловатт", "мегаватт", "гигаватт", "ватт",
+					"ампер", "миллиампер", "вольт", "ньютон",
+					"фунт", "килограмм", "тонна", "тонно",
+					"человеко", "машино", "нормо", "койко", "пассажиро":
+					agreedRight := l.AgreeNumber(n, right)
+					if idx := strings.IndexByte(agreedRight, ' '); idx >= 0 {
+						return numStr + " " + left + "-" + agreedRight[idx+1:]
+					}
+				}
+			}
+		}
 		return numStr + " " + trimmed
 	}
 

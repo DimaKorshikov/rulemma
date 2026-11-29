@@ -535,16 +535,40 @@ func (l *Lemmatizer) LookupWord(word string) (string, string) {
 			return lm, SourceDict
 		}
 	}
-	// Hyphenated compound word: lemmatize parts independently (e.g. "роботов-пылесосов" -> "робот-пылесос").
+	// Hyphenated compound word: protect indeclinable Russian hyphenated adverbs ("по-моему",
+	// "по-другому", "по-русски", "во-первых", "во-вторых", "в-третьих") and keep linking -о/-е
+	// prefixoids ("южно-курильск", "ново-огарево", "красно-белый") from turning into adjectives,
+	// while lemmatizing inflected compound parts ("роботов-пылесосов" -> "робот-пылесос").
 	if strings.ContainsRune(wn, '-') {
 		parts := strings.Split(wn, "-")
+		if len(parts) == 2 {
+			p0, p1 := parts[0], parts[1]
+			if p0 == "по" && utf8.RuneCountInString(p1) >= 4 &&
+				(strings.HasSuffix(p1, "ому") || strings.HasSuffix(p1, "ему") ||
+					strings.HasSuffix(p1, "ски") || strings.HasSuffix(p1, "цки") ||
+					strings.HasSuffix(p1, "ьи")) {
+				return wn, SourceOOV
+			}
+			if (p0 == "во" || p0 == "в") &&
+				(strings.HasSuffix(p1, "ых") || strings.HasSuffix(p1, "их")) &&
+				utf8.RuneCountInString(p1) >= 5 {
+				return wn, SourceOOV
+			}
+		}
 		changed := false
+		lastIdx := len(parts) - 1
 		for i, p := range parts {
 			if p == "" {
 				continue
 			}
 			lp, _ := l.LookupWord(p)
 			if lp != p {
+				// Linking -о/-е prefixoid before hyphen (южно-, ново-, восточно-, красно-, верхне-):
+				// do not lemmatize it into a full masculine adjective (южный-курильск, новый-огарево).
+				if i < lastIdx && (strings.HasSuffix(p, "о") || strings.HasSuffix(p, "е")) &&
+					(strings.HasSuffix(lp, "ый") || strings.HasSuffix(lp, "ий") || strings.HasSuffix(lp, "ой")) {
+					continue
+				}
 				parts[i] = lp
 				changed = true
 			}
@@ -584,16 +608,21 @@ func (l *Lemmatizer) tryCanon(cands ...string) (string, bool) {
 }
 
 // tryFleeting restores a Russian fleeting vowel ('о'/'е') before the final stem consonant
-// (e.g. осколк -> осколок, шлепанц -> шлепанец, противн -> противень) ONLY when the candidate
-// is a verified canonical lemma in l.lemmas.
+// (e.g. осколк -> осколок, шлепанц -> шлепанец, противн -> противень) ONLY when the last two
+// runes are true consonants (never after a vowel/й/ь/ъ, preventing шалава->шалаев, крайне->крайон)
+// and the candidate is a verified canonical lemma in l.lemmas.
 func (l *Lemmatizer) tryFleeting(stem string) (string, bool) {
 	runes := []rune(stem)
 	n := len(runes)
 	if n < 4 {
 		return "", false
 	}
+	prevR, lastR := runes[n-2], runes[n-1]
+	if !isRusConsonant(prevR) || !isRusConsonant(lastR) || prevR == 'й' || lastR == 'й' {
+		return "", false
+	}
 	prefix := string(runes[:n-1])
-	last := string(runes[n-1])
+	last := string(lastR)
 	return l.tryCanon(
 		prefix+"о"+last,
 		prefix+"е"+last,
@@ -670,8 +699,20 @@ func (l *Lemmatizer) fallbackSuffix(w string) (string, bool) {
 		if strings.HasSuffix(w, suf) {
 			stem := strings.TrimSuffix(w, suf)
 			if utf8.RuneCountInString(stem) >= 3 {
-				if lm, ok := l.tryCanon(stem+"ий", stem+"ой", stem+"ый"); ok {
-					return lm, true
+				// Soft/sibilant/velar adjective endings never belong to hard -ый adjectives
+				// (prevents 2nd-conjugation verbs like наполним->наполный), and take -ой ONLY
+				// after velars/sibilants г, к, х, ж, ш, ч, щ (большим->большой, сухим->сухой;
+				// prevents крутим->крутой).
+				lastR, _ := utf8.DecodeLastRuneInString(stem)
+				switch lastR {
+				case 'г', 'к', 'х', 'ж', 'ш', 'ч', 'щ':
+					if lm, ok := l.tryCanon(stem+"ий", stem+"ой"); ok {
+						return lm, true
+					}
+				default:
+					if lm, ok := l.tryCanon(stem + "ий"); ok {
+						return lm, true
+					}
 				}
 				// Superlative adjectives mapped to base degree in l.lemmas (e.g. высший->высокий, лучшего->хороший)
 				if strings.HasSuffix(stem, "ш") {

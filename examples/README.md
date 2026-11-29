@@ -3,7 +3,7 @@
 В папке собраны два формата примеров:
 
 1. **Jupyter-тетрадки с облачным HTTP API `rulemma.ru`** ([`notebooks/`](notebooks/README.md)) — запускаются в Google Colab или локальном Jupyter без установки Go и без сборки `librulemma.so`. Бесплатный API-ключ выпускается в личном кабинете [rulemma.ru/account/](https://rulemma.ru/account/) (базовые примеры работают и без ключа через песочницу `/v1/sandbox/test`).
-2. **Локальные примеры (`01..13`)** на Go, Python CGO и CLI — не требуют сети и сторонних зависимостей, автоматически проверяются в CI (`make test-examples`).
+2. **Локальные примеры (`01..14`)** на Go, Python CGO и CLI — не требуют сети и сторонних зависимостей, автоматически проверяются в CI (`make test-examples`).
 
 ---
 
@@ -22,7 +22,7 @@
 
 ---
 
-## Локальные примеры (`01..13`, без сети)
+## Локальные примеры (`01..14`, без сети)
 
 Перед запуском локальных примеров из корня репозитория выполните `make build`.
 
@@ -41,3 +41,4 @@
 | [`11_seo_title_builder`](11_seo_title_builder/) | Python + Go | Согласование прилагательных/причастий и сборка SEO-названий (`BuildSEOName`) |
 | [`12_tfidf_with_rulemma`](12_tfidf_with_rulemma/) | Python | Подготовка корпуса через `lemmatize_batch` и расчёт TF-IDF (с рецептом для `scikit-learn`) |
 | [`13_technical_morph_inflect`](13_technical_morph_inflect/) | Python | Профиль технических токенов (`v0.3`), связки предлогов, морфоанализ (`analyze`/`prep_governs`) и склонение (`inflect_phrase`/`agree_number`) |
+| [`14_contrastive_key_modes`](14_contrastive_key_modes/) | Python | Сравнение 6 режимов ключей на 50 контрастных парах (recall vs ложные склейки, выбор режима для поиска и авто-склейки) |

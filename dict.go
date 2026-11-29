@@ -142,7 +142,7 @@ func loadLemmasFS(fsys fs.FS, label string) (*compactStrMap, error) {
 		return out, nil
 	}
 
-	out := newCompactStrMap(215000, 4200*1024)
+	out := newCompactStrMap(222000, 4700*1024)
 	sc := bufio.NewScanner(rc)
 	sc.Buffer(make([]byte, 64*1024), 1024*1024)
 	var scratchK, scratchV []byte

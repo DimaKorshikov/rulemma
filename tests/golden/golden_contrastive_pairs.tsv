@@ -1,0 +1,53 @@
+# Contrastive pairs benchmark for rulemma key-building modes (50 author-written Russian pairs)
+# Columns: label	category	query_a	query_b
+# label: equiv (same search intent) | diff (different meaning; false merge is an error)
+equiv	morph	купить зимние кроссовки найк	кроссовки найки зимний
+equiv	morph	стиральные машины автомат	машина стиральная автомат
+equiv	morph	чехлы для айфонов 15	чехол на айфон 15
+equiv	morph	роботы-пылесосы с базой	робот-пылесос с базой
+equiv	morph	черный кофе в зернах	кофе в зернах черный
+equiv	morph	увлажняющий крем для рук	крем для рук увлажняющий
+equiv	morph	беспроводные наушники вкладыши	наушник беспроводной вкладыш
+equiv	morph	мужские кожаные ремни	ремень мужской кожаный
+equiv	adj_noun	зимние шины r16	шины на зиму r16
+equiv	adj_noun	кухонный нож стальной	нож для кухни из стали
+equiv	adj_noun	детские ботинки кожаные	ботинки детские из кожи
+equiv	adj_noun	велосипедный насос ручной	насос для велосипеда ручной
+equiv	adj_noun	автомобильный компрессор 12в	компрессор для автомобиля 12 в
+equiv	adj_noun	туристический рюкзак 40л	рюкзак для туризма 40 л
+equiv	adj_noun	детский крем для лица	крем для лица для детей
+equiv	tech_units	термос 0,5 л стальной	термос 0.5л стальной
+equiv	tech_units	винт м4 5 мм	винт м4 5мм
+equiv	tech_units	масло моторное 5w-30 4л	моторное масло 5w30 4 л
+equiv	tech_units	флешка usb-c 128 гб	usb c флешка 128гб
+equiv	tech_units	ноутбук ssd m.2 512гб	ноутбук m.2 ssd 512 гб
+equiv	tech_units	смартфон 8/256 гб	смартфон 8/256гб
+equiv	tech_units	лампа светодиодная e27 12вт	светодиодная лампа е27 12 вт
+equiv	homoglyphs	кабель hdmi 5cм	кабель hdmi 5 см
+equiv	homoglyphs	смартфон sаmsung a55	смартфон samsung a55
+equiv	homoglyphs	процессор intеl i5	процессор intel i5
+diff	negation_prep	кофе без сахара с молоком	кофе с сахаром без молока
+diff	negation_prep	шампунь без сульфатов с кератином	шампунь с сульфатами без кератина
+diff	negation_prep	крем без запаха с пантенолом	крем с запахом без пантенола
+diff	negation_prep	молоко без лактозы	молоко с лактозой
+diff	negation_prep	чай без кофеина	чай с кофеином
+diff	negation_prep	куртка без капюшона с карманами	куртка с капюшоном без карманов
+diff	negation_prep	наушники без провода с микрофоном	наушники с проводом без микрофона
+diff	purpose_vs_material	пластиковые окна	пластик для окон
+diff	purpose_vs_material	стеклянный стол	стекло для стола
+diff	purpose_vs_material	металлические двери	металл для дверей
+diff	purpose_vs_material	деревянный дом	дерево для дома
+diff	purpose_vs_material	кожаная сумка	кожа для сумки
+diff	purpose_vs_material	бумажные пакеты	бумага для пакетов
+diff	purpose_vs_material	силиконовый чехол	силикон для чехла
+diff	tech_numbers	бензопила 2,6 л.с.	бензопила 6,2 л.с.
+diff	tech_numbers	плитка 100х100 см	плитка 100 см
+diff	tech_numbers	сверло 3.5 мм	сверло 5.3 мм
+diff	tech_numbers	телевизор 55 дюймов 4к	телевизор 45 дюймов 5к
+diff	tech_numbers	аккумулятор 12в 7ач	аккумулятор 7в 12ач
+diff	tech_numbers	ноутбук б/у 16 гб	ноутбук новый 16 гб
+diff	direction_order	поезд из омска в томск	поезд из томска в омск
+diff	direction_order	перевод с английского на русский	перевод с русского на английский
+diff	direction_order	переходник с usb на hdmi	переходник с hdmi на usb
+diff	direction_order	доставка из москвы в казань	доставка из казани в москву
+diff	direction_order	зеркальный пластик	пластиковое зеркало
