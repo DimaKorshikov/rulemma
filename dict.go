@@ -22,7 +22,7 @@ type GramInfo struct {
 type Options struct {
 	// DisableSuffixFallback turns off heuristic suffix stripping for unseen Cyrillic OOV words.
 	DisableSuffixFallback bool
-	// ExtraOverridesPath optionally loads an additional user TSV override file (word\tlemma) on top of data/overrides.tsv.
+	// ExtraOverridesPath optionally loads an additional user TSV/TSV.GZ override file (word\tlemma) on top of data/overrides.tsv.
 	ExtraOverridesPath string
 	// PreloadAll eagerly loads optional v0.3 morphology (morph/alt_lemmas) and inflection (paradigms) tables
 	// during Load instead of lazy on-first-use loading.
@@ -183,7 +183,7 @@ func applyOverridesReader(lemmas *compactStrMap, overrides map[string]struct{}, 
 		if len(parts) < 2 {
 			continue
 		}
-		w := strings.ToLower(strings.TrimSpace(parts[0]))
+		w := normYo(strings.ToLower(strings.TrimSpace(parts[0])))
 		l := normYo(strings.ToLower(strings.TrimSpace(parts[1])))
 		if w == "" || l == "" {
 			continue
@@ -191,12 +191,6 @@ func applyOverridesReader(lemmas *compactStrMap, overrides map[string]struct{}, 
 		lemmas.putString(w, l, false)
 		if overrides != nil {
 			overrides[w] = struct{}{}
-		}
-		if wn := normYo(w); wn != w {
-			lemmas.putString(wn, l, false)
-			if overrides != nil {
-				overrides[wn] = struct{}{}
-			}
 		}
 		n++
 	}
@@ -219,6 +213,39 @@ func applyOverridesFS(lemmas *compactStrMap, overrides map[string]struct{}, fsys
 	}
 	defer rc.Close()
 	return applyOverridesReader(lemmas, overrides, rc)
+}
+
+func readOverridesMapReader(dst map[string]string, r io.Reader) (int, error) {
+	n := 0
+	sc := bufio.NewScanner(r)
+	sc.Buffer(make([]byte, 32*1024), 512*1024)
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if line == "" || line[0] == '#' {
+			continue
+		}
+		parts := strings.Split(line, "\t")
+		if len(parts) < 2 {
+			continue
+		}
+		w := normYo(strings.ToLower(strings.TrimSpace(parts[0])))
+		l := normYo(strings.ToLower(strings.TrimSpace(parts[1])))
+		if w == "" || l == "" {
+			continue
+		}
+		dst[w] = l
+		n++
+	}
+	return n, sc.Err()
+}
+
+func readOverridesMapFile(dst map[string]string, path string) (int, error) {
+	rc, err := openMaybeGzip(path)
+	if err != nil {
+		return 0, err
+	}
+	defer rc.Close()
+	return readOverridesMapReader(dst, rc)
 }
 
 func loadAdjFormsFS(fsys fs.FS) (*adjFormsTable, error) {

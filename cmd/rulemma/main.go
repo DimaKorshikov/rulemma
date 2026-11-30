@@ -94,9 +94,19 @@ Usage:
   rulemma inflect   [--data DIR] [--overrides FILE] --case gent [--number sing|plur] [PHRASE ...]`)
 }
 
-func mustLoad(dataDir, overrides string) (*rulemma.Lemmatizer, time.Duration) {
+type multiFlag []string
+
+func (m *multiFlag) String() string { return strings.Join(*m, ",") }
+func (m *multiFlag) Set(v string) error {
+	if v != "" {
+		*m = append(*m, v)
+	}
+	return nil
+}
+
+func mustLoad(dataDir string, overrides []string) (*rulemma.Lemmatizer, time.Duration) {
 	t0 := time.Now()
-	lem, err := rulemma.LoadWithOptions(dataDir, rulemma.Options{ExtraOverridesPath: overrides})
+	lem, err := rulemma.LoadWithOverrides(dataDir, overrides...)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error loading dictionaries from %s: %v\n", dataDir, err)
 		os.Exit(1)
@@ -153,10 +163,11 @@ func mustLoadStopWords(spec string) map[string]struct{} {
 func cmdInfo(args []string) {
 	fs := flag.NewFlagSet("info", flag.ExitOnError)
 	dataDir := fs.String("data", defaultDataDir(), "Path to data directory")
-	overrides := fs.String("overrides", "", "Optional extra overrides TSV")
+	var overrides multiFlag
+	fs.Var(&overrides, "overrides", "Optional extra overrides TSV/TSV.GZ (repeatable)")
 	fs.Parse(args)
 
-	lem, dur := mustLoad(*dataDir, *overrides)
+	lem, dur := mustLoad(*dataDir, overrides)
 	lem.Preload()
 	st := lem.Stats()
 	fmt.Printf("version:   %s (abi=%d)\ndata_dir:  %s\nlemmas:    %d\ntypes:     %d\nadj_forms: %d\nadj_noun:  %d\noverrides: %d\nmorph:     %d\nalt_lem:   %d\nparadigms: %d (%d lemmas)\nload_time: %v\n",
@@ -368,7 +379,8 @@ func processChunks(r io.Reader, w io.Writer, workers int, fn func(string) string
 func cmdLemmatize(args []string) {
 	fs := flag.NewFlagSet("lemmatize", flag.ExitOnError)
 	dataDir := fs.String("data", defaultDataDir(), "Path to data directory")
-	overrides := fs.String("overrides", "", "Optional extra overrides TSV")
+	var overrides multiFlag
+	fs.Var(&overrides, "overrides", "Optional extra overrides TSV/TSV.GZ (repeatable)")
 	mode := fs.String("mode", "text", "Output mode: text | key | semkey | both | all | norm")
 	stopwords := fs.String("stopwords", "", "Custom stopwords: file path, 'none', or comma-separated list (default: built-in)")
 	keepYo := fs.Bool("keep-yo", false, "Preserve 'ё' in --mode norm")
@@ -383,7 +395,7 @@ func cmdLemmatize(args []string) {
 	}
 	var lem *rulemma.Lemmatizer
 	if *mode != "norm" {
-		lem, _ = mustLoad(*dataDir, *overrides)
+		lem, _ = mustLoad(*dataDir, overrides)
 	}
 	_, err := processChunks(os.Stdin, os.Stdout, *workers, func(s string) string {
 		return transformLine(lem, s, *mode, stop, *keepYo, keyOptsPtr)
@@ -404,7 +416,8 @@ func cmdTSV(args []string) {
 	keepYo := fs.Bool("keep-yo", false, "Preserve 'ё' in --mode norm")
 	header := fs.Bool("header", false, "Input TSV has a header row")
 	dataDir := fs.String("data", defaultDataDir(), "Path to data directory")
-	overrides := fs.String("overrides", "", "Optional extra overrides TSV")
+	var overrides multiFlag
+	fs.Var(&overrides, "overrides", "Optional extra overrides TSV/TSV.GZ (repeatable)")
 	workers := fs.Int("workers", runtime.NumCPU(), "Worker goroutines")
 	kf := registerKeyFlags(fs)
 	fs.Parse(args)
@@ -421,7 +434,7 @@ func cmdTSV(args []string) {
 	var lem *rulemma.Lemmatizer
 	var loadDur time.Duration
 	if *mode != "norm" {
-		lem, loadDur = mustLoad(*dataDir, *overrides)
+		lem, loadDur = mustLoad(*dataDir, overrides)
 	}
 
 	inF, err := os.Open(*inPath)
@@ -473,7 +486,8 @@ func cmdBench(args []string) {
 	fs := flag.NewFlagSet("bench", flag.ExitOnError)
 	inPath := fs.String("in", "", "Input newline-separated queries file")
 	dataDir := fs.String("data", defaultDataDir(), "Path to data directory")
-	overrides := fs.String("overrides", "", "Optional extra overrides TSV")
+	var overrides multiFlag
+	fs.Var(&overrides, "overrides", "Optional extra overrides TSV/TSV.GZ (repeatable)")
 	stopwords := fs.String("stopwords", "", "Custom stopwords: file path, 'none', or comma-separated list (default: built-in)")
 	workers := fs.Int("workers", runtime.NumCPU(), "Worker goroutines")
 	mode := fs.String("mode", "both", "Mode: text | key | semkey | both | all | norm")
@@ -489,7 +503,7 @@ func cmdBench(args []string) {
 	if ko, ok := kf.toKeyOptions(stop); ok {
 		keyOptsPtr = &ko
 	}
-	lem, loadDur := mustLoad(*dataDir, *overrides)
+	lem, loadDur := mustLoad(*dataDir, overrides)
 	st := lem.Stats()
 
 	f, err := os.Open(*inPath)
@@ -579,7 +593,8 @@ func cmdSEOName(args []string) {
 	outPath := fs.String("out", "", "Output CSV")
 	maxLen := fs.Int("max-len", 100, "Max SEO name length in runes")
 	dataDir := fs.String("data", defaultDataDir(), "Path to data directory")
-	overrides := fs.String("overrides", "", "Optional extra overrides TSV")
+	var overrides multiFlag
+	fs.Var(&overrides, "overrides", "Optional extra overrides TSV/TSV.GZ (repeatable)")
 	workers := fs.Int("workers", runtime.NumCPU(), "Worker goroutines")
 	fs.Parse(args)
 
@@ -587,7 +602,7 @@ func cmdSEOName(args []string) {
 		fmt.Fprintln(os.Stderr, "seoname requires --in and --out")
 		os.Exit(1)
 	}
-	lem, _ := mustLoad(*dataDir, *overrides)
+	lem, _ := mustLoad(*dataDir, overrides)
 
 	f, err := os.Open(*inPath)
 	if err != nil {
@@ -676,10 +691,11 @@ func cmdSEOName(args []string) {
 func cmdAnalyze(args []string) {
 	fs := flag.NewFlagSet("analyze", flag.ExitOnError)
 	dataDir := fs.String("data", defaultDataDir(), "Path to data directory")
-	overrides := fs.String("overrides", "", "Optional extra overrides TSV")
+	var overrides multiFlag
+	fs.Var(&overrides, "overrides", "Optional extra overrides TSV/TSV.GZ (repeatable)")
 	fs.Parse(args)
 
-	lem, _ := mustLoad(*dataDir, *overrides)
+	lem, _ := mustLoad(*dataDir, overrides)
 	printWord := func(w string) {
 		info := lem.Analyze(w)
 		b, _ := json.Marshal(info)
@@ -703,12 +719,13 @@ func cmdAnalyze(args []string) {
 func cmdInflect(args []string) {
 	fs := flag.NewFlagSet("inflect", flag.ExitOnError)
 	dataDir := fs.String("data", defaultDataDir(), "Path to data directory")
-	overrides := fs.String("overrides", "", "Optional extra overrides TSV")
+	var overrides multiFlag
+	fs.Var(&overrides, "overrides", "Optional extra overrides TSV/TSV.GZ (repeatable)")
 	targetCase := fs.String("case", "gent", "Target case: nomn | gent | datv | accs | ablt | loct")
 	targetNum := fs.String("number", "", "Optional target number: sing | plur")
 	fs.Parse(args)
 
-	lem, _ := mustLoad(*dataDir, *overrides)
+	lem, _ := mustLoad(*dataDir, overrides)
 	processOne := func(s string) {
 		res, _ := lem.InflectPhrase(s, *targetCase, *targetNum)
 		fmt.Println(res)

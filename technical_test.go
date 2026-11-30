@@ -1,6 +1,7 @@
 package rulemma_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/DimaKorshikov/rulemma"
@@ -245,6 +246,37 @@ func TestDefaultKeyBackwardCompatibility(t *testing.T) {
 		}
 		if a, b := lem.SemanticKey(s), lem.KeyWithOptions(s, rulemma.KeyOptions{Semantic: true}); a != b {
 			t.Errorf("default SemanticKey drift on %q: %q vs %q", s, a, b)
+		}
+	}
+}
+
+func TestV044SlashAndAttachedUnits(t *testing.T) {
+	lem := mustLoadTest(t)
+	opts := rulemma.TechnicalTokenizerOptions()
+
+	a := rulemma.TokenizeTechnical("смартфон 8/256гб 4шт 1м2 40а 12в 5мм", opts)
+	b := rulemma.TokenizeTechnical("смартфон 8/256 гб 4 шт 1 м2 40 а 12 в 5 мм", opts)
+	if len(a) != len(b) {
+		t.Fatalf("token count mismatch: %+v vs %+v", a, b)
+	}
+	for i := range a {
+		if a[i].Text != b[i].Text {
+			t.Errorf("token[%d] = %q, want %q", i, a[i].Text, b[i].Text)
+		}
+	}
+
+	// Keys for "смартфон 8/256гб" and "смартфон 8/256 гб" must match under technical profile
+	k1 := lem.KeyWithOptions("смартфон 8/256гб", rulemma.KeyOptions{Profile: "technical", Tokenizer: opts})
+	k2 := lem.KeyWithOptions("смартфон 8/256 гб", rulemma.KeyOptions{Profile: "technical", Tokenizer: opts})
+	if k1 != k2 || !strings.Contains(k1, "8/256") || !strings.Contains(k1, "гб") {
+		t.Errorf("8/256гб key mismatch: %q vs %q", k1, k2)
+	}
+
+	// Model codes and non-units must NOT be split
+	for _, code := range []string{"m.2", "4k", "3d", "1с", "с2000", "м6"} {
+		toks := rulemma.TokenizeTechnical(code, opts)
+		if len(toks) != 1 || toks[0].Text != code {
+			t.Errorf("code %q was wrongly split: %+v", code, toks)
 		}
 	}
 }

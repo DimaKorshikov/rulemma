@@ -6,6 +6,7 @@ bypassing Python's GIL for high-throughput query and catalog processing.
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import math
 import os
@@ -14,7 +15,7 @@ import shutil
 import subprocess
 import tempfile
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any, Iterable, Mapping, Sequence
 
 from ._native import NativeLib, find_shared_library
 
@@ -211,6 +212,20 @@ def _find_data_dir(explicit: str | Path | None = None) -> Path:
     return pkg_dir.parents[1] / "data"
 
 
+def _normalize_overrides_arg(overrides: str | Path | Sequence[str | Path] | None) -> tuple[str, ...]:
+    if overrides is None:
+        return ()
+    if isinstance(overrides, (str, Path)):
+        s = os.fspath(overrides)
+        return (s,) if s else ()
+    out: list[str] = []
+    for item in overrides:
+        s = os.fspath(item)
+        if s:
+            out.append(s)
+    return tuple(out)
+
+
 class RuLemma:
     """Fast, concurrent Russian & e-commerce lemmatizer backed by Go."""
 
@@ -218,7 +233,7 @@ class RuLemma:
         self,
         *,
         data_dir: str | Path | None = None,
-        overrides: str | Path | None = None,
+        overrides: str | Path | Sequence[str | Path] | None = None,
         workers: int | None = None,
         lib_path: str | Path | None = None,
         binary: str | Path | None = None,
@@ -227,11 +242,14 @@ class RuLemma:
         strict_version: bool = False,
     ) -> None:
         self.data_dir = str(_find_data_dir(data_dir))
-        self.overrides = str(overrides) if overrides else ""
+        self.overrides_paths: tuple[str, ...] = _normalize_overrides_arg(overrides)
+        self.overrides = self.overrides_paths[0] if len(self.overrides_paths) == 1 else ("\n".join(self.overrides_paths) if self.overrides_paths else "")
+        self._override_layers: tuple[tuple[str, Any], ...] = tuple(("file", p) for p in self.overrides_paths)
         self.workers = workers or os.cpu_count() or 4
 
         self._native: NativeLib | None = None
         self._handle: int = 0
+        self._closed: bool = False
         self.binary: str | None = None
         self._manifest: dict[str, Any] | None = None
 
@@ -246,7 +264,7 @@ class RuLemma:
             so_path = find_shared_library(lib_path)
             if so_path is not None:
                 self._native = NativeLib(so_path)
-                self._handle = self._native.load(self.data_dir, self.overrides)
+                self._handle = self._native.load(self.data_dir, self.overrides_paths)
 
         repo_root = Path(__file__).resolve().parents[2]
         if binary is not None:
@@ -337,6 +355,7 @@ class RuLemma:
         if self._native is not None and self._handle:
             self._native.free(self._handle)
             self._handle = 0
+        self._closed = True
 
     def __enter__(self) -> "RuLemma":
         return self
@@ -354,6 +373,102 @@ class RuLemma:
         if self._native is not None:
             return self._native.stats(self._handle)
         raise RuntimeError("stats() requires native backend (librulemma.so)")
+
+    def with_overrides(self, *overrides: str | Path | Sequence[str | Path]) -> "RuLemma":
+        """Return a lightweight zero-copy RuLemma view sharing base dictionary arenas
+        with one or more additional TSV/TSV.GZ override files layered on top.
+
+        Accepts either unpacked paths (`base.with_overrides(p1, p2)`) or a single sequence
+        (`base.with_overrides([p1, p2])`).
+        """
+        flat: list[str] = []
+        for item in overrides:
+            flat.extend(_normalize_overrides_arg(item))
+        new_paths = tuple(flat)
+        combined = self.overrides_paths + new_paths
+        new_layers = self._override_layers + tuple(("file", p) for p in new_paths)
+        if self._native is not None:
+            if self._closed or not self._handle:
+                raise RuntimeError("cannot create overlay from closed RuLemma instance")
+            child_handle = self._native.with_overrides(self._handle, new_paths)
+            child = self.__class__.__new__(self.__class__)
+            child.data_dir = self.data_dir
+            child.overrides_paths = combined
+            child.overrides = combined[0] if len(combined) == 1 else ("\n".join(combined) if combined else "")
+            child._override_layers = new_layers
+            child.workers = self.workers
+            child._native = self._native
+            child._handle = child_handle
+            child._closed = False
+            child.binary = self.binary
+            child._manifest = self._manifest
+            return child
+        return RuLemma(
+            data_dir=self.data_dir,
+            overrides=combined,
+            workers=self.workers,
+            binary=self.binary,
+            prefer_native=False,
+        )
+
+    def with_overrides_map(self, entries: Mapping[str, str]) -> "RuLemma":
+        """Return a lightweight zero-copy RuLemma view sharing base dictionary arenas
+        with an in-memory mapping of word -> lemma overrides layered on top.
+        """
+        if self._native is None:
+            raise RuntimeError("with_overrides_map() requires native backend (librulemma.so)")
+        if self._closed or not self._handle:
+            raise RuntimeError("cannot create overlay from closed RuLemma instance")
+        validated: dict[str, str] = {}
+        for k, v in entries.items():
+            if not isinstance(k, str) or not isinstance(v, str):
+                raise TypeError("override keys and values must be str")
+            if "\x00" in k or "\x00" in v:
+                raise ValueError("override keys and values must not contain NUL byte")
+            validated[k] = v
+        child_handle = self._native.with_overrides_map(self._handle, validated)
+        child = self.__class__.__new__(self.__class__)
+        child.data_dir = self.data_dir
+        child.overrides_paths = self.overrides_paths
+        child.overrides = self.overrides
+        child._override_layers = self._override_layers + (("map", validated),)
+        child.workers = self.workers
+        child._native = self._native
+        child._handle = child_handle
+        child._closed = False
+        child.binary = self.binary
+        child._manifest = self._manifest
+        return child
+
+    @contextlib.contextmanager
+    def _materialize_override_paths(self) -> Iterable[list[str]]:
+        """Yield ordered TSV override file paths for CLI commands, materializing any
+        in-memory `with_overrides_map()` layers into temporary files in exact layer order.
+        """
+        has_maps = any(kind == "map" for kind, _ in self._override_layers)
+        if not has_maps:
+            yield [str(val) for _, val in self._override_layers]
+            return
+        with tempfile.TemporaryDirectory(prefix="rulemma_ov_") as tmpdir:
+            paths: list[str] = []
+            for idx, (kind, val) in enumerate(self._override_layers):
+                if kind == "file":
+                    paths.append(str(val))
+                else:
+                    p = Path(tmpdir) / f"layer_{idx}.tsv"
+                    lines: list[str] = []
+                    for k in sorted(val):
+                        v = val[k]
+                        ks = k.strip()
+                        vs = v.strip()
+                        if not ks or not vs:
+                            continue
+                        if any(ch in ks or ch in vs for ch in ("\t", "\n", "\r", "\x00")):
+                            raise ValueError("in-memory override keys/values for CLI TSV streaming must not contain tabs or newlines")
+                        lines.append(f"{ks}\t{vs}\n")
+                    p.write_text("".join(lines), encoding="utf-8")
+                    paths.append(str(p))
+            yield paths
 
     # --- Single-item microsecond API ---
 
@@ -682,48 +797,49 @@ class RuLemma:
             return []
         clean = [str(t).replace("\n", " ").replace("\r", " ") for t in texts]
         payload = ("\n".join(clean) + "\n").encode("utf-8")
-        cmd = [self.binary, "lemmatize", "--data", self.data_dir, "--workers", str(self.workers), "--mode", mode]
-        if self.overrides:
-            cmd.extend(["--overrides", self.overrides])
-        if keep_yo:
-            cmd.append("--keep-yo")
-        if profile and profile != "default":
-            cmd.extend(["--profile", profile])
-        if split_hyphens:
-            cmd.append("--split-hyphens")
-        if compact_codes:
-            cmd.append("--compact-codes")
-        if bind_preps:
-            cmd.append("--bind-preps")
-        if bind_purpose:
-            cmd.append("--bind-purpose")
-        if keep_words:
-            kw = ",".join(str(w).strip() for w in keep_words if str(w).strip())
-            if kw:
-                cmd.extend(["--keep-words", kw])
-        if exclude_adj_to_noun:
-            ex = ",".join(str(w).strip() for w in exclude_adj_to_noun if str(w).strip())
-            if ex:
-                cmd.extend(["--exclude-adj-to-noun", ex])
+        with self._materialize_override_paths() as ov_paths:
+            cmd = [self.binary, "lemmatize", "--data", self.data_dir, "--workers", str(self.workers), "--mode", mode]
+            for ov_path in ov_paths:
+                cmd.extend(["--overrides", ov_path])
+            if keep_yo:
+                cmd.append("--keep-yo")
+            if profile and profile != "default":
+                cmd.extend(["--profile", profile])
+            if split_hyphens:
+                cmd.append("--split-hyphens")
+            if compact_codes:
+                cmd.append("--compact-codes")
+            if bind_preps:
+                cmd.append("--bind-preps")
+            if bind_purpose:
+                cmd.append("--bind-purpose")
+            if keep_words:
+                kw = ",".join(str(w).strip() for w in keep_words if str(w).strip())
+                if kw:
+                    cmd.extend(["--keep-words", kw])
+            if exclude_adj_to_noun:
+                ex = ",".join(str(w).strip() for w in exclude_adj_to_noun if str(w).strip())
+                if ex:
+                    cmd.extend(["--exclude-adj-to-noun", ex])
 
-        tmp_stop: Path | None = None
-        try:
-            if stopwords is not None:
-                sw_list = [str(w).strip() for w in stopwords if str(w).strip()]
-                if not sw_list:
-                    cmd.extend(["--stopwords", "none"])
-                else:
-                    with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".txt", delete=False) as tf:
-                        tf.write("\n".join(sw_list) + "\n")
-                        tmp_stop = Path(tf.name)
-                    cmd.extend(["--stopwords", str(tmp_stop)])
-            proc = subprocess.run(cmd, input=payload, capture_output=True, check=True)
-        finally:
-            if tmp_stop is not None:
-                try:
-                    tmp_stop.unlink()
-                except OSError:
-                    pass
+            tmp_stop: Path | None = None
+            try:
+                if stopwords is not None:
+                    sw_list = [str(w).strip() for w in stopwords if str(w).strip()]
+                    if not sw_list:
+                        cmd.extend(["--stopwords", "none"])
+                    else:
+                        with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".txt", delete=False) as tf:
+                            tf.write("\n".join(sw_list) + "\n")
+                            tmp_stop = Path(tf.name)
+                        cmd.extend(["--stopwords", str(tmp_stop)])
+                proc = subprocess.run(cmd, input=payload, capture_output=True, check=True)
+            finally:
+                if tmp_stop is not None:
+                    try:
+                        tmp_stop.unlink()
+                    except OSError:
+                        pass
 
         out = proc.stdout.decode("utf-8").splitlines()
         if len(out) != len(clean):
@@ -918,24 +1034,25 @@ class RuLemma:
         """Stream a large TSV file directly through Go CLI workers (millions of rows/sec)."""
         if not self.binary:
             raise FileNotFoundError("lemmatize_tsv requires the rulemma CLI binary (make build-cli)")
-        cmd = [
-            self.binary, "tsv",
-            "--data", self.data_dir,
-            "--workers", str(self.workers),
-            "--in", str(in_path),
-            "--out", str(out_path),
-            "--col", str(col),
-            "--mode", mode,
-        ]
-        if self.overrides:
-            cmd.extend(["--overrides", self.overrides])
-        if stopwords is not None:
-            cmd.extend(["--stopwords", str(stopwords)])
-        if keep_yo:
-            cmd.append("--keep-yo")
-        if profile and profile != "default":
-            cmd.extend(["--profile", profile])
-        if header:
-            cmd.append("--header")
-        proc = subprocess.run(cmd, capture_output=True, text=True, check=True)
-        return proc.stderr.strip()
+        with self._materialize_override_paths() as ov_paths:
+            cmd = [
+                self.binary, "tsv",
+                "--data", self.data_dir,
+                "--workers", str(self.workers),
+                "--in", str(in_path),
+                "--out", str(out_path),
+                "--col", str(col),
+                "--mode", mode,
+            ]
+            for ov_path in ov_paths:
+                cmd.extend(["--overrides", ov_path])
+            if stopwords is not None:
+                cmd.extend(["--stopwords", str(stopwords)])
+            if keep_yo:
+                cmd.append("--keep-yo")
+            if profile and profile != "default":
+                cmd.extend(["--profile", profile])
+            if header:
+                cmd.append("--header")
+            proc = subprocess.run(cmd, capture_output=True, text=True, check=True)
+            return proc.stderr.strip()

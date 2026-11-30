@@ -16,22 +16,28 @@ package main
 import "C"
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
 	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"unicode/utf8"
 	"unsafe"
 
 	"github.com/DimaKorshikov/rulemma"
 )
 
 var (
-	handlesMu sync.RWMutex
-	handles   = map[int64]*rulemma.Lemmatizer{}
-	nextID    int64
-	lastErrMu sync.Mutex
-	lastErr   string
+	handlesMu        sync.RWMutex
+	handles          = map[int64]*rulemma.Lemmatizer{}
+	nextID           int64
+	lastErrMu        sync.Mutex
+	lastErr          string
+	errInvalidHandle = errors.New("invalid rulemma handle")
 )
 
 func setErr(err error) {
@@ -72,6 +78,10 @@ func rulemma_version() *C.char {
 	return C.CString(rulemma.Version)
 }
 
+// rulemma_last_error returns the last error message recorded by the C-ABI.
+// Note: the error slot is mutex-protected but process-global; concurrent failing calls
+// from multiple threads may overwrite the stored message before another thread reads it.
+//
 //export rulemma_last_error
 func rulemma_last_error() *C.char {
 	lastErrMu.Lock()
@@ -85,6 +95,189 @@ func rulemma_free_str(p *C.char) {
 	if p != nil {
 		C.free(unsafe.Pointer(p))
 	}
+}
+
+func parseHex4(s string) (uint16, bool) {
+	if len(s) < 4 {
+		return 0, false
+	}
+	var v uint16
+	for i := 0; i < 4; i++ {
+		c := s[i]
+		var d uint16
+		switch {
+		case c >= '0' && c <= '9':
+			d = uint16(c - '0')
+		case c >= 'a' && c <= 'f':
+			d = uint16(c-'a') + 10
+		case c >= 'A' && c <= 'F':
+			d = uint16(c-'A') + 10
+		default:
+			return 0, false
+		}
+		v = (v << 4) | d
+	}
+	return v, true
+}
+
+// hasLoneJSONSurrogate reports whether raw JSON text contains an unpaired UTF-16 surrogate
+// escape (\uD800..\uDFFF) inside a JSON string literal.
+func hasLoneJSONSurrogate(s string) bool {
+	inStr := false
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !inStr {
+			if c == '"' {
+				inStr = true
+			}
+			continue
+		}
+		if c == '"' {
+			inStr = false
+			continue
+		}
+		if c == '\\' {
+			if i+1 >= len(s) {
+				return false
+			}
+			if s[i+1] == 'u' && i+6 <= len(s) {
+				code, ok := parseHex4(s[i+2 : i+6])
+				if ok {
+					if code >= 0xD800 && code <= 0xDBFF {
+						if i+12 <= len(s) && s[i+6] == '\\' && s[i+7] == 'u' {
+							low, ok2 := parseHex4(s[i+8 : i+12])
+							if ok2 && low >= 0xDC00 && low <= 0xDFFF {
+								i += 11
+								continue
+							}
+						}
+						return true
+					}
+					if code >= 0xDC00 && code <= 0xDFFF {
+						return true
+					}
+					i += 5
+					continue
+				}
+			}
+			i++
+		}
+	}
+	return false
+}
+
+func parseOverridesPathsC(overridesSpec *C.char) ([]string, error) {
+	if overridesSpec == nil {
+		return nil, nil
+	}
+	raw := C.GoString(overridesSpec)
+	if raw == "" {
+		return nil, nil
+	}
+	if !utf8.ValidString(raw) {
+		return nil, errors.New("invalid UTF-8 in overrides paths")
+	}
+	trimmed := strings.TrimSpace(raw)
+	if strings.HasPrefix(trimmed, "[") {
+		if hasLoneJSONSurrogate(trimmed) {
+			return nil, errors.New("lone UTF-16 surrogate in overrides paths JSON")
+		}
+		dec := json.NewDecoder(bytes.NewReader([]byte(trimmed)))
+		var rawElems []json.RawMessage
+		if err := dec.Decode(&rawElems); err != nil {
+			return nil, fmt.Errorf("invalid overrides paths JSON array: %w", err)
+		}
+		var trailing any
+		if err := dec.Decode(&trailing); err != io.EOF {
+			return nil, errors.New("unexpected trailing data in overrides paths JSON")
+		}
+		paths := make([]string, 0, len(rawElems))
+		for i, elem := range rawElems {
+			b := bytes.TrimSpace(elem)
+			if len(b) == 0 || b[0] != '"' {
+				return nil, fmt.Errorf("overrides paths[%d] must be a JSON string", i)
+			}
+			var p string
+			if err := json.Unmarshal(b, &p); err != nil {
+				return nil, fmt.Errorf("invalid overrides paths[%d]: %w", i, err)
+			}
+			if !utf8.ValidString(p) || strings.IndexByte(p, 0) >= 0 {
+				return nil, fmt.Errorf("overrides paths[%d] contains invalid UTF-8 or NUL byte", i)
+			}
+			if p != "" {
+				paths = append(paths, p)
+			}
+		}
+		return paths, nil
+	}
+	var paths []string
+	for _, line := range strings.Split(raw, "\n") {
+		if line != "" {
+			paths = append(paths, line)
+		}
+	}
+	return paths, nil
+}
+
+func parseOverridesJSONC(raw string) (map[string]string, error) {
+	if !utf8.ValidString(raw) {
+		return nil, errors.New("invalid UTF-8 in overrides JSON")
+	}
+	if hasLoneJSONSurrogate(raw) {
+		return nil, errors.New("lone UTF-16 surrogate in overrides JSON")
+	}
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || trimmed[0] != '{' {
+		return nil, errors.New("overrides JSON must be an object mapping strings to strings")
+	}
+	dec := json.NewDecoder(bytes.NewReader([]byte(trimmed)))
+	tok, err := dec.Token()
+	if err != nil {
+		return nil, fmt.Errorf("invalid overrides JSON: %w", err)
+	}
+	if d, ok := tok.(json.Delim); !ok || d != '{' {
+		return nil, errors.New("overrides JSON must be an object mapping strings to strings")
+	}
+	out := make(map[string]string)
+	for dec.More() {
+		kTok, err := dec.Token()
+		if err != nil {
+			return nil, fmt.Errorf("invalid overrides JSON key: %w", err)
+		}
+		k, ok := kTok.(string)
+		if !ok {
+			return nil, errors.New("override key must be a JSON string")
+		}
+		vTok, err := dec.Token()
+		if err != nil {
+			return nil, fmt.Errorf("invalid override value for %q: %w", k, err)
+		}
+		v, ok := vTok.(string)
+		if !ok {
+			return nil, fmt.Errorf("override value for %q must be a JSON string", k)
+		}
+		if !utf8.ValidString(k) || strings.IndexByte(k, 0) >= 0 {
+			return nil, errors.New("override key contains invalid UTF-8 or NUL byte")
+		}
+		if !utf8.ValidString(v) || strings.IndexByte(v, 0) >= 0 {
+			return nil, fmt.Errorf("override value for %q contains invalid UTF-8 or NUL byte", k)
+		}
+		if prev, dup := out[k]; dup && prev != v {
+			return nil, fmt.Errorf("duplicate override key %q with conflicting values", k)
+		}
+		out[k] = v
+	}
+	endTok, err := dec.Token()
+	if err != nil {
+		return nil, fmt.Errorf("invalid overrides JSON closing brace: %w", err)
+	}
+	if d, ok := endTok.(json.Delim); !ok || d != '}' {
+		return nil, errors.New("expected closing brace in overrides JSON")
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return nil, errors.New("unexpected trailing data in overrides JSON")
+	}
+	return out, nil
 }
 
 //export rulemma_load
@@ -103,6 +296,81 @@ func rulemma_load(dataDir *C.char, overridesPath *C.char) C.int64_t {
 	id := atomic.AddInt64(&nextID, 1)
 	handlesMu.Lock()
 	handles[id] = lem
+	handlesMu.Unlock()
+	return C.int64_t(id)
+}
+
+//export rulemma_load_ex
+func rulemma_load_ex(dataDir *C.char, overridesSpec *C.char) C.int64_t {
+	dir := C.GoString(dataDir)
+	paths, err := parseOverridesPathsC(overridesSpec)
+	if err != nil {
+		setErr(err)
+		return 0
+	}
+	lem, err := rulemma.LoadWithOverrides(dir, paths...)
+	if err != nil {
+		setErr(err)
+		return 0
+	}
+	setErr(nil)
+	id := atomic.AddInt64(&nextID, 1)
+	handlesMu.Lock()
+	handles[id] = lem
+	handlesMu.Unlock()
+	return C.int64_t(id)
+}
+
+//export rulemma_with_overrides
+func rulemma_with_overrides(h C.int64_t, overridesSpec *C.char) C.int64_t {
+	lem := getLem(int64(h))
+	if lem == nil {
+		setErr(errInvalidHandle)
+		return 0
+	}
+	paths, err := parseOverridesPathsC(overridesSpec)
+	if err != nil {
+		setErr(err)
+		return 0
+	}
+	child, err := lem.WithOverrides(paths...)
+	if err != nil {
+		setErr(err)
+		return 0
+	}
+	setErr(nil)
+	id := atomic.AddInt64(&nextID, 1)
+	handlesMu.Lock()
+	handles[id] = child
+	handlesMu.Unlock()
+	return C.int64_t(id)
+}
+
+//export rulemma_with_overrides_json
+func rulemma_with_overrides_json(h C.int64_t, entriesJSON *C.char) C.int64_t {
+	lem := getLem(int64(h))
+	if lem == nil {
+		setErr(errInvalidHandle)
+		return 0
+	}
+	var entries map[string]string
+	if entriesJSON != nil {
+		var err error
+		entries, err = parseOverridesJSONC(C.GoString(entriesJSON))
+		if err != nil {
+			setErr(err)
+			return 0
+		}
+	}
+	child, err := lem.WithOverridesMap(entries)
+	if err != nil {
+		setErr(err)
+		return 0
+	}
+	setErr(nil)
+	id := atomic.AddInt64(&nextID, 1)
+	handlesMu.Lock()
+	handles[id] = child
 	handlesMu.Unlock()
 	return C.int64_t(id)
 }

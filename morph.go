@@ -252,8 +252,11 @@ func parseAltCandidates(raw string) []Candidate {
 }
 
 func (l *Lemmatizer) lookupMorphBits(w string) (uint32, bool) {
+	if l == nil || l.shared == nil {
+		return 0, false
+	}
 	l.ensureMorph()
-	ms := l.morphStore.Load()
+	ms := l.shared.morphStore.Load()
 	if ms == nil || ms.morph == nil || ms.morph.Len() == 0 {
 		return 0, false
 	}
@@ -320,11 +323,13 @@ func (l *Lemmatizer) Analyze(word string) WordInfo {
 	info.HasNomnNoun = bits&morphFlagHasNomnNoun != 0
 
 	var rawAlt string
-	if ms := l.morphStore.Load(); ms != nil && ms.altLemmas != nil && ms.altLemmas.Len() > 0 {
-		if s, found := ms.altLemmas.Get(w); found {
-			rawAlt = s
-		} else if wn := normYo(w); wn != w {
-			rawAlt, _ = ms.altLemmas.Get(wn)
+	if l.shared != nil {
+		if ms := l.shared.morphStore.Load(); ms != nil && ms.altLemmas != nil && ms.altLemmas.Len() > 0 {
+			if s, found := ms.altLemmas.Get(w); found {
+				rawAlt = s
+			} else if wn := normYo(w); wn != w {
+				rawAlt, _ = ms.altLemmas.Get(wn)
+			}
 		}
 	}
 	if rawAlt != "" {

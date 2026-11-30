@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DATA_DIR = ROOT / "data"
 
 SCHEMA_VERSION = 1
-DEFAULT_DICT_VERSION = "2026.11.6"
+DEFAULT_DICT_VERSION = "2026.11.9"
 DEFAULT_ENGINE_MIN_VERSION = "0.3.0"
 
 DICT_FILES = {
@@ -94,9 +94,12 @@ def main() -> int:
             print(f"[manifest] FAIL: {out_path} does not exist", file=sys.stderr)
             return 1
         existing = json.loads(out_path.read_text(encoding="utf-8"))
-        for field in ("schema_version", "files", "counts", "sha256"):
+        for field in ("schema_version", "dict_version", "engine_min_version", "files", "counts", "sha256"):
             if existing.get(field) != manifest.get(field):
-                print(f"[manifest] FAIL: mismatch in {field}", file=sys.stderr)
+                print(
+                    f"[manifest] FAIL: mismatch in {field} (manifest={existing.get(field)!r} vs expected={manifest.get(field)!r})",
+                    file=sys.stderr,
+                )
                 return 1
         print(f"[manifest] OK: {out_path} verified ({manifest['counts']})")
         return 0

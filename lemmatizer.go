@@ -59,20 +59,28 @@ const (
 	SourceOOV      = "oov"
 )
 
+// sharedTables holds lazily loaded and optional dictionary tables shared across
+// a Lemmatizer and any zero-copy overlay views created via WithOverrides.
+type sharedTables struct {
+	fsys          fs.FS
+	types         atomic.Pointer[map[string]GramInfo]
+	adjForms      atomic.Pointer[adjFormsTable]
+	adjToNoun     atomic.Pointer[compactStrMap]
+	morphMu       sync.Mutex
+	morphTried    atomic.Bool
+	altTried      atomic.Bool
+	morphStore    atomic.Pointer[morphStore]
+	paradigmMu    sync.Mutex
+	paradigmTried atomic.Bool
+	paradigmStore atomic.Pointer[paradigmStore]
+}
+
 // Lemmatizer holds preloaded immutable dictionaries for fast concurrent Russian morphology.
 type Lemmatizer struct {
-	fsys           fs.FS
+	shared         *sharedTables
 	lemmas         *compactStrMap
 	overrides      map[string]struct{}
-	types          atomic.Pointer[map[string]GramInfo]
-	adjForms       atomic.Pointer[adjFormsTable]
-	adjToNoun      atomic.Pointer[compactStrMap]
-	morphMu        sync.Mutex
-	morphTried     atomic.Bool
-	morphStore     atomic.Pointer[morphStore]
-	paradigmMu     sync.Mutex
-	paradigmTried  atomic.Bool
-	paradigmStore  atomic.Pointer[paradigmStore]
+	overlay        map[string]string
 	manifest       *Manifest
 	suffixFallback bool
 	overridesCount int
@@ -106,6 +114,19 @@ func LoadWithOptions(dataDir string, opts Options) (*Lemmatizer, error) {
 		return nil, fmt.Errorf("data path %s is not a directory", dataDir)
 	}
 	return loadFS(os.DirFS(dataDir), dataDir, opts)
+}
+
+// LoadWithOverrides initializes a Lemmatizer from dataDir and layers one or more
+// TSV/TSV.GZ override files in order (later entries win) on top of data/overrides.tsv.
+func LoadWithOverrides(dataDir string, overridesPaths ...string) (*Lemmatizer, error) {
+	base, err := Load(dataDir)
+	if err != nil {
+		return nil, err
+	}
+	if len(overridesPaths) == 0 {
+		return base, nil
+	}
+	return base.WithOverrides(overridesPaths...)
 }
 
 // LoadFS initializes a Lemmatizer from an fs.FS (such as embed.FS, os.DirFS, or MemoryFS).
@@ -196,28 +217,128 @@ func loadFS(fsys fs.FS, label string, opts Options) (*Lemmatizer, error) {
 	}
 
 	manifest, _ := LoadManifestFS(fsys)
+	shared := &sharedTables{fsys: fsys}
+	if len(typesMap) > 0 {
+		tm := typesMap
+		shared.types.Store(&tm)
+	}
+	if adjForms != nil {
+		shared.adjForms.Store(adjForms)
+	}
+	if adjToNoun != nil {
+		shared.adjToNoun.Store(adjToNoun)
+	}
 	lem := &Lemmatizer{
-		fsys:           fsys,
+		shared:         shared,
 		lemmas:         lemmas,
 		overrides:      overrides,
 		manifest:       manifest,
 		suffixFallback: !opts.DisableSuffixFallback,
 		overridesCount: ovCnt,
 	}
-	if len(typesMap) > 0 {
-		tm := typesMap
-		lem.types.Store(&tm)
-	}
-	if adjForms != nil {
-		lem.adjForms.Store(adjForms)
-	}
-	if adjToNoun != nil {
-		lem.adjToNoun.Store(adjToNoun)
-	}
 	if opts.PreloadAll {
 		lem.Preload()
 	}
 	return lem, nil
+}
+
+// WithOverrides returns a lightweight zero-copy Lemmatizer sharing all base dictionary arenas
+// (lemmas, adj_forms, types, adj_noun, morph, paradigms) with the receiver, layered with one
+// or more TSV/TSV.GZ override files applied in order (later entries win).
+// Designed for multi-tenant servers holding dozens of domain override profiles at near-zero RAM.
+func (l *Lemmatizer) WithOverrides(paths ...string) (*Lemmatizer, error) {
+	if l == nil || l.shared == nil {
+		return nil, fmt.Errorf("cannot layer overrides onto nil or uninitialized Lemmatizer")
+	}
+	overlay := make(map[string]string, len(l.overlay)+64)
+	for k, v := range l.overlay {
+		overlay[k] = v
+	}
+	added := 0
+	for _, p := range paths {
+		if p == "" {
+			continue
+		}
+		n, err := readOverridesMapFile(overlay, p)
+		if err != nil {
+			return nil, fmt.Errorf("load overlay overrides %s: %w", p, err)
+		}
+		added += n
+	}
+	if len(overlay) == 0 {
+		overlay = nil
+	}
+	return &Lemmatizer{
+		shared:         l.shared,
+		lemmas:         l.lemmas,
+		overrides:      l.overrides,
+		overlay:        overlay,
+		manifest:       l.manifest,
+		suffixFallback: l.suffixFallback,
+		overridesCount: l.overridesCount + added,
+	}, nil
+}
+
+// WithOverridesMap returns a lightweight zero-copy Lemmatizer sharing all base dictionary arenas
+// with the receiver, layered with an immutable copy of entries (word -> lemma).
+// Keys are normalized deterministically (lowercase, trimmed, ё -> е). Returns an error if
+// any key/value contains invalid UTF-8 or embedded NUL bytes, or if two entries normalize to
+// the same key with conflicting lemmas.
+func (l *Lemmatizer) WithOverridesMap(entries map[string]string) (*Lemmatizer, error) {
+	if l == nil || l.shared == nil {
+		return nil, fmt.Errorf("cannot layer overrides onto nil or uninitialized Lemmatizer")
+	}
+	overlay := make(map[string]string, len(l.overlay)+len(entries))
+	for k, v := range l.overlay {
+		overlay[k] = v
+	}
+	rawKeys := make([]string, 0, len(entries))
+	for rawW := range entries {
+		rawKeys = append(rawKeys, rawW)
+	}
+	sort.Strings(rawKeys)
+
+	type normEntry struct {
+		rawKey string
+		lemma  string
+	}
+	seenNorm := make(map[string]normEntry, len(rawKeys))
+	added := 0
+	for _, rawW := range rawKeys {
+		rawL := entries[rawW]
+		if !utf8.ValidString(rawW) || !utf8.ValidString(rawL) {
+			return nil, fmt.Errorf("invalid UTF-8 in override entry")
+		}
+		if strings.IndexByte(rawW, 0) >= 0 || strings.IndexByte(rawL, 0) >= 0 {
+			return nil, fmt.Errorf("override entry must not contain NUL byte")
+		}
+		wn := normYo(strings.ToLower(strings.TrimSpace(rawW)))
+		lm := normYo(strings.ToLower(strings.TrimSpace(rawL)))
+		if wn == "" || lm == "" {
+			continue
+		}
+		if prev, exists := seenNorm[wn]; exists {
+			if prev.lemma != lm {
+				return nil, fmt.Errorf("conflicting overrides for normalized key %q (%q -> %q vs %q -> %q)", wn, prev.rawKey, prev.lemma, rawW, lm)
+			}
+			continue
+		}
+		seenNorm[wn] = normEntry{rawKey: rawW, lemma: lm}
+		overlay[wn] = lm
+		added++
+	}
+	if len(overlay) == 0 {
+		overlay = nil
+	}
+	return &Lemmatizer{
+		shared:         l.shared,
+		lemmas:         l.lemmas,
+		overrides:      l.overrides,
+		overlay:        overlay,
+		manifest:       l.manifest,
+		suffixFallback: l.suffixFallback,
+		overridesCount: l.overridesCount + added,
+	}, nil
 }
 
 // LoadTable loads or replaces an optional dictionary table from raw (plain or .gz) bytes
@@ -226,6 +347,9 @@ func loadFS(fsys fs.FS, label string, opts Options) (*Lemmatizer, error) {
 // Supported table names: adj_forms.tsv[.gz], types.tsv[.gz], adj_noun.tsv[.gz],
 // morph.tsv[.gz], alt_lemmas.tsv[.gz], paradigms.tsv[.gz].
 func (l *Lemmatizer) LoadTable(name string, data []byte) error {
+	if l == nil || l.shared == nil {
+		return fmt.Errorf("cannot load table onto nil or uninitialized Lemmatizer")
+	}
 	clean := path.Base(strings.TrimSpace(name))
 	mfs := NewMemoryFS(map[string][]byte{clean: data})
 
@@ -235,59 +359,59 @@ func (l *Lemmatizer) LoadTable(name string, data []byte) error {
 		if err != nil {
 			return err
 		}
-		l.adjForms.Store(t)
+		l.shared.adjForms.Store(t)
 		return nil
 	case "types.tsv.gz", "types.tsv", "types.json.gz", "types.json":
 		t, err := loadTypesFS(mfs)
 		if err != nil {
 			return err
 		}
-		l.types.Store(&t)
+		l.shared.types.Store(&t)
 		return nil
 	case "adj_noun.tsv.gz", "adj_noun.tsv":
 		t, err := loadAdjNounFS(mfs)
 		if err != nil {
 			return err
 		}
-		l.adjToNoun.Store(t)
+		l.shared.adjToNoun.Store(t)
 		return nil
 	case "morph.tsv.gz", "morph.tsv":
-		l.morphMu.Lock()
-		defer l.morphMu.Unlock()
+		l.shared.morphMu.Lock()
+		defer l.shared.morphMu.Unlock()
 		m, err := loadMorphFS(mfs)
 		if err != nil {
 			return err
 		}
 		var alt *compactStrMap
-		if cur := l.morphStore.Load(); cur != nil {
+		if cur := l.shared.morphStore.Load(); cur != nil {
 			alt = cur.altLemmas
 		}
-		l.morphStore.Store(&morphStore{morph: m, altLemmas: alt})
-		l.morphTried.Store(true)
+		l.shared.morphStore.Store(&morphStore{morph: m, altLemmas: alt})
+		l.shared.morphTried.Store(true)
 		return nil
 	case "alt_lemmas.tsv.gz", "alt_lemmas.tsv":
-		l.morphMu.Lock()
-		defer l.morphMu.Unlock()
+		l.shared.morphMu.Lock()
+		defer l.shared.morphMu.Unlock()
 		a, err := loadAltLemmasFS(mfs)
 		if err != nil {
 			return err
 		}
 		var m *compactU32Map
-		if cur := l.morphStore.Load(); cur != nil {
+		if cur := l.shared.morphStore.Load(); cur != nil {
 			m = cur.morph
 		}
-		l.morphStore.Store(&morphStore{morph: m, altLemmas: a})
-		l.morphTried.Store(true)
+		l.shared.morphStore.Store(&morphStore{morph: m, altLemmas: a})
+		l.shared.altTried.Store(true)
 		return nil
 	case "paradigms.tsv.gz", "paradigms.tsv":
-		l.paradigmMu.Lock()
-		defer l.paradigmMu.Unlock()
+		l.shared.paradigmMu.Lock()
+		defer l.shared.paradigmMu.Unlock()
 		defs, words, err := loadParadigmsFS(mfs)
 		if err != nil {
 			return err
 		}
-		l.paradigmStore.Store(&paradigmStore{defs: defs, words: words})
-		l.paradigmTried.Store(true)
+		l.shared.paradigmStore.Store(&paradigmStore{defs: defs, words: words})
+		l.shared.paradigmTried.Store(true)
 		return nil
 	default:
 		return fmt.Errorf("unsupported optional table %q", name)
@@ -295,53 +419,66 @@ func (l *Lemmatizer) LoadTable(name string, data []byte) error {
 }
 
 func (l *Lemmatizer) ensureMorph() {
-	if l.morphTried.Load() {
+	if l == nil || l.shared == nil {
 		return
 	}
-	l.morphMu.Lock()
-	defer l.morphMu.Unlock()
-	if l.morphTried.Load() {
+	if l.shared.morphTried.Load() && l.shared.altTried.Load() {
 		return
 	}
-	if l.fsys != nil {
+	l.shared.morphMu.Lock()
+	defer l.shared.morphMu.Unlock()
+	needMorph := !l.shared.morphTried.Load()
+	needAlt := !l.shared.altTried.Load()
+	if !needMorph && !needAlt {
+		return
+	}
+	if l.shared.fsys != nil {
 		var m *compactU32Map
 		var a *compactStrMap
-		if cur := l.morphStore.Load(); cur != nil {
+		if cur := l.shared.morphStore.Load(); cur != nil {
 			m = cur.morph
 			a = cur.altLemmas
 		}
-		if m == nil {
-			if loaded, err := loadMorphFS(l.fsys); err == nil && loaded.Len() > 0 {
+		if needMorph && m == nil {
+			if loaded, err := loadMorphFS(l.shared.fsys); err == nil && loaded.Len() > 0 {
 				m = loaded
 			}
 		}
-		if a == nil {
-			if loaded, err := loadAltLemmasFS(l.fsys); err == nil && loaded.Len() > 0 {
+		if needAlt && a == nil {
+			if loaded, err := loadAltLemmasFS(l.shared.fsys); err == nil && loaded.Len() > 0 {
 				a = loaded
 			}
 		}
 		if m != nil || a != nil {
-			l.morphStore.Store(&morphStore{morph: m, altLemmas: a})
+			l.shared.morphStore.Store(&morphStore{morph: m, altLemmas: a})
 		}
 	}
-	l.morphTried.Store(true)
+	if needMorph {
+		l.shared.morphTried.Store(true)
+	}
+	if needAlt {
+		l.shared.altTried.Store(true)
+	}
 }
 
 func (l *Lemmatizer) ensureParadigms() {
-	if l.paradigmTried.Load() {
+	if l == nil || l.shared == nil {
 		return
 	}
-	l.paradigmMu.Lock()
-	defer l.paradigmMu.Unlock()
-	if l.paradigmTried.Load() {
+	if l.shared.paradigmTried.Load() {
 		return
 	}
-	if l.fsys != nil {
-		if defs, words, err := loadParadigmsFS(l.fsys); err == nil && words.Len() > 0 {
-			l.paradigmStore.Store(&paradigmStore{defs: defs, words: words})
+	l.shared.paradigmMu.Lock()
+	defer l.shared.paradigmMu.Unlock()
+	if l.shared.paradigmTried.Load() {
+		return
+	}
+	if l.shared.fsys != nil {
+		if defs, words, err := loadParadigmsFS(l.shared.fsys); err == nil && words.Len() > 0 {
+			l.shared.paradigmStore.Store(&paradigmStore{defs: defs, words: words})
 		}
 	}
-	l.paradigmTried.Store(true)
+	l.shared.paradigmTried.Store(true)
 }
 
 // Preload eagerly loads the optional v0.3 morphology and inflection tables (normally loaded lazily on first use).
@@ -367,14 +504,20 @@ func (l *Lemmatizer) Manifest() *Manifest {
 }
 
 func (l *Lemmatizer) getTypesMap() map[string]GramInfo {
-	if p := l.types.Load(); p != nil {
+	if l == nil || l.shared == nil {
+		return nil
+	}
+	if p := l.shared.types.Load(); p != nil {
 		return *p
 	}
 	return nil
 }
 
 func (l *Lemmatizer) lookupAdjToNoun(lm string) (string, bool) {
-	if t := l.adjToNoun.Load(); t != nil {
+	if l == nil || l.shared == nil {
+		return "", false
+	}
+	if t := l.shared.adjToNoun.Load(); t != nil {
 		return t.Get(lm)
 	}
 	return "", false
@@ -382,23 +525,31 @@ func (l *Lemmatizer) lookupAdjToNoun(lm string) (string, bool) {
 
 // Stats returns dictionary entry counts.
 func (l *Lemmatizer) Stats() Stats {
-	pCnt, pwCnt := 0, 0
-	if ps := l.paradigmStore.Load(); ps != nil {
-		if len(ps.defs) > 1 {
-			pCnt = len(ps.defs) - 1
-		}
-		pwCnt = ps.words.Len()
+	if l == nil {
+		return Stats{}
 	}
+	pCnt, pwCnt := 0, 0
 	mCnt, altCnt := 0, 0
-	if ms := l.morphStore.Load(); ms != nil {
-		mCnt = ms.morph.Len()
-		altCnt = ms.altLemmas.Len()
+	adjFormsCnt, adjNounCnt := 0, 0
+	if l.shared != nil {
+		if ps := l.shared.paradigmStore.Load(); ps != nil {
+			if len(ps.defs) > 1 {
+				pCnt = len(ps.defs) - 1
+			}
+			pwCnt = ps.words.Len()
+		}
+		if ms := l.shared.morphStore.Load(); ms != nil {
+			mCnt = ms.morph.Len()
+			altCnt = ms.altLemmas.Len()
+		}
+		adjFormsCnt = l.shared.adjForms.Load().Len()
+		adjNounCnt = l.shared.adjToNoun.Load().Len()
 	}
 	return Stats{
 		Lemmas:        l.lemmas.Len(),
 		Types:         len(l.getTypesMap()),
-		AdjForms:      l.adjForms.Load().Len(),
-		AdjNoun:       l.adjToNoun.Load().Len(),
+		AdjForms:      adjFormsCnt,
+		AdjNoun:       adjNounCnt,
 		Overrides:     l.overridesCount,
 		Morph:         mCnt,
 		AltLemmas:     altCnt,
@@ -514,24 +665,33 @@ func MakeStopWords(words []string) map[string]struct{} {
 //   - SourceOOV ("oov"): unseen word or non-Cyrillic token returned unchanged.
 func (l *Lemmatizer) LookupWord(word string) (string, string) {
 	w := strings.Trim(strings.ToLower(word), "-")
-	if w == "" {
-		return "", SourceOOV
+	if w == "" || l == nil {
+		return w, SourceOOV
+	}
+	wn := normYo(w)
+	// Unified layer priority (consistent for Cyrillic, Latin, and ё/е):
+	//   1. Child zero-copy overlay (WithOverrides / WithOverridesMap)
+	//   2. Base overrides (overrides.tsv / ExtraOverridesPath)
+	//   3. Non-Cyrillic early exit (OOV)
+	//   4. Base dictionary (exact w, then ё->е normalized wn)
+	if l.overlay != nil {
+		if lm, ok := l.overlay[wn]; ok {
+			return lm, SourceOverride
+		}
+	}
+	if _, isOv := l.overrides[wn]; isOv {
+		if lm, ok := l.lemmas.Get(wn); ok {
+			return lm, SourceOverride
+		}
 	}
 	if !hasCyrillic(w) {
 		return w, SourceOOV
 	}
 	if lm, ok := l.lemmas.Get(w); ok {
-		if _, isOv := l.overrides[w]; isOv {
-			return lm, SourceOverride
-		}
 		return lm, SourceDict
 	}
-	wn := normYo(w)
 	if wn != w {
 		if lm, ok := l.lemmas.Get(wn); ok {
-			if _, isOv := l.overrides[wn]; isOv {
-				return lm, SourceOverride
-			}
 			return lm, SourceDict
 		}
 	}
@@ -592,9 +752,22 @@ func (l *Lemmatizer) Word(word string) string {
 	return lm
 }
 
-// isCanonicalLemma reports whether cand is a known base lemma in l.lemmas (maps to itself).
+// lookupMergedEntry looks up a normalized (ё -> е) key in l.overlay first, then l.lemmas.
+func (l *Lemmatizer) lookupMergedEntry(k string) (string, bool) {
+	if l == nil {
+		return "", false
+	}
+	if l.overlay != nil {
+		if lm, ok := l.overlay[k]; ok {
+			return lm, true
+		}
+	}
+	return l.lemmas.Get(k)
+}
+
+// isCanonicalLemma reports whether cand is a known base lemma in l.overlay or l.lemmas (maps to itself).
 func (l *Lemmatizer) isCanonicalLemma(cand string) bool {
-	lm, ok := l.lemmas.Get(cand)
+	lm, ok := l.lookupMergedEntry(cand)
 	return ok && lm == cand
 }
 
@@ -714,9 +887,9 @@ func (l *Lemmatizer) fallbackSuffix(w string) (string, bool) {
 						return lm, true
 					}
 				}
-				// Superlative adjectives mapped to base degree in l.lemmas (e.g. высший->высокий, лучшего->хороший)
+				// Superlative adjectives mapped to base degree in l.overlay or l.lemmas (e.g. высший->высокий, лучшего->хороший)
 				if strings.HasSuffix(stem, "ш") {
-					if mapped, ok := l.lemmas.Get(stem + "ий"); ok && (strings.HasSuffix(mapped, "ый") || strings.HasSuffix(mapped, "ий") || strings.HasSuffix(mapped, "ой")) {
+					if mapped, ok := l.lookupMergedEntry(stem + "ий"); ok && (strings.HasSuffix(mapped, "ый") || strings.HasSuffix(mapped, "ий") || strings.HasSuffix(mapped, "ой")) {
 						return mapped, true
 					}
 				}
@@ -1153,7 +1326,10 @@ func (l *Lemmatizer) AgreeAdjectiveGram(adj string, gram GramInfo) (string, bool
 	if gram.Number == "plur" {
 		gender = ""
 	}
-	form, ok := l.adjForms.Load().Get(lemma, gender, gram.Number)
+	if l == nil || l.shared == nil {
+		return adj, false
+	}
+	form, ok := l.shared.adjForms.Load().Get(lemma, gender, gram.Number)
 	if !ok {
 		return adj, false
 	}

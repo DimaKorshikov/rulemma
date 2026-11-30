@@ -6,7 +6,7 @@ import json
 import os
 import platform
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any, Iterable, Sequence
 
 EXPECTED_ABI_VERSION = 1
 
@@ -118,6 +118,21 @@ class NativeLib:
 
         lib.rulemma_load.argtypes = [ctypes.c_char_p, ctypes.c_char_p]
         lib.rulemma_load.restype = ctypes.c_int64
+
+        self._has_load_ex = hasattr(lib, "rulemma_load_ex")
+        if self._has_load_ex:
+            lib.rulemma_load_ex.argtypes = [ctypes.c_char_p, ctypes.c_char_p]
+            lib.rulemma_load_ex.restype = ctypes.c_int64
+
+        self._has_with_overrides = hasattr(lib, "rulemma_with_overrides")
+        if self._has_with_overrides:
+            lib.rulemma_with_overrides.argtypes = [ctypes.c_int64, ctypes.c_char_p]
+            lib.rulemma_with_overrides.restype = ctypes.c_int64
+
+        self._has_with_overrides_json = hasattr(lib, "rulemma_with_overrides_json")
+        if self._has_with_overrides_json:
+            lib.rulemma_with_overrides_json.argtypes = [ctypes.c_int64, ctypes.c_char_p]
+            lib.rulemma_with_overrides_json.restype = ctypes.c_int64
 
         lib.rulemma_free.argtypes = [ctypes.c_int64]
         lib.rulemma_free.restype = None
@@ -310,13 +325,63 @@ class NativeLib:
         finally:
             self._free_ptr(ptr)
 
-    def load(self, data_dir: str, overrides: str = "") -> int:
+    def load(self, data_dir: str, overrides: str | Sequence[str] = "") -> int:
         check_fork_safety()
-        ov_b = overrides.encode("utf-8") if overrides else None
+        if isinstance(overrides, (list, tuple)):
+            paths = [os.fspath(p) for p in overrides if os.fspath(p)]
+        else:
+            s = os.fspath(overrides) if overrides else ""
+            paths = [s] if s else []
+        for p in paths:
+            if "\x00" in p:
+                raise ValueError("overrides path must not contain NUL byte")
+        if len(paths) > 1:
+            if not self._has_load_ex:
+                raise RuntimeError("Multiple overrides files require librulemma v0.4.4+ (rebuild with: make build-lib)")
+            ov_b = json.dumps(paths, ensure_ascii=False).encode("utf-8")
+            h = int(self._lib.rulemma_load_ex(data_dir.encode("utf-8"), ov_b))
+            if h == 0:
+                err = self._take_str(self._lib.rulemma_last_error())
+                raise RuntimeError(f"rulemma_load_ex failed ({data_dir}): {err}")
+            return h
+        ov_b = paths[0].encode("utf-8") if paths else None
         h = int(self._lib.rulemma_load(data_dir.encode("utf-8"), ov_b))
         if h == 0:
             err = self._take_str(self._lib.rulemma_last_error())
             raise RuntimeError(f"rulemma_load failed ({data_dir}): {err}")
+        return h
+
+    def with_overrides(self, handle: int, paths: Sequence[str]) -> int:
+        check_fork_safety()
+        if not self._has_with_overrides:
+            raise RuntimeError("with_overrides() requires librulemma v0.4.4+ (rebuild with: make build-lib)")
+        clean = [os.fspath(p) for p in paths if os.fspath(p)]
+        for p in clean:
+            if "\x00" in p:
+                raise ValueError("overrides path must not contain NUL byte")
+        ov_b = json.dumps(clean, ensure_ascii=False).encode("utf-8") if clean else None
+        h = int(self._lib.rulemma_with_overrides(handle, ov_b))
+        if h == 0:
+            err = self._take_str(self._lib.rulemma_last_error())
+            raise RuntimeError(f"rulemma_with_overrides failed: {err}")
+        return h
+
+    def with_overrides_map(self, handle: int, entries: dict[str, str]) -> int:
+        check_fork_safety()
+        if not self._has_with_overrides_json:
+            raise RuntimeError("with_overrides_map() requires librulemma v0.4.4+ (rebuild with: make build-lib)")
+        validated: dict[str, str] = {}
+        for k, v in entries.items():
+            if not isinstance(k, str) or not isinstance(v, str):
+                raise TypeError("override keys and values must be str")
+            if "\x00" in k or "\x00" in v:
+                raise ValueError("override keys and values must not contain NUL byte")
+            validated[k] = v
+        payload = json.dumps(validated, ensure_ascii=False).encode("utf-8")
+        h = int(self._lib.rulemma_with_overrides_json(handle, payload))
+        if h == 0:
+            err = self._take_str(self._lib.rulemma_last_error())
+            raise RuntimeError(f"rulemma_with_overrides_json failed: {err}")
         return h
 
     def free(self, handle: int) -> None:

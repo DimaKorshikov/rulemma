@@ -67,8 +67,11 @@ func (ps *paradigmStore) getWord(lemma string) (paradigmRef, bool) {
 }
 
 func (l *Lemmatizer) getParadigmStore() *paradigmStore {
+	if l == nil || l.shared == nil {
+		return nil
+	}
 	l.ensureParadigms()
-	return l.paradigmStore.Load()
+	return l.shared.paradigmStore.Load()
 }
 
 func loadParadigmsFS(fsys fs.FS) ([]paradigmDef, *compactU32Map, error) {

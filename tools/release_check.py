@@ -87,6 +87,11 @@ def check_manifest_and_readme_counts(errors: list[str]) -> None:
         dict_version=existing.get("dict_version", update_manifest.DEFAULT_DICT_VERSION),
         engine_min_version=existing.get("engine_min_version", update_manifest.DEFAULT_ENGINE_MIN_VERSION),
     )
+    if existing.get("dict_version") != update_manifest.DEFAULT_DICT_VERSION:
+        errors.append(
+            f"data/manifest.json dict_version={existing.get('dict_version')!r} != "
+            f"tools/update_manifest.py DEFAULT_DICT_VERSION={update_manifest.DEFAULT_DICT_VERSION!r}"
+        )
     for field in ("schema_version", "files", "counts", "sha256"):
         if existing.get(field) != computed.get(field):
             errors.append(f"data/manifest.json mismatch in '{field}' (run python3 tools/update_manifest.py)")

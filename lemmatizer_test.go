@@ -554,3 +554,276 @@ func TestGoldenModernRu(t *testing.T) {
 		t.Errorf("expected >=350 golden modern Russian lemmas, got %d", count)
 	}
 }
+
+func TestV044SystemicFixesAndAbbreviations(t *testing.T) {
+	lem := loadTestLem(t)
+	cases := [][2]string{
+		// 1. Suppletive prefix hallucinations (*-лет -> *-год, нашелучше, бессел, панела)
+		{"таблет", "таблет"},
+		{"аутлет", "аутлет"},
+		{"жиллет", "жиллет"},
+		{"шевролет", "шевролет"},
+		{"фиолет", "фиолет"},
+		{"розовый-фиолет", "розовый-фиолет"},
+		{"пеллет", "пеллета"},
+		{"пеллеты", "пеллета"},
+		{"роллет", "роллет"},
+		{"ранфлет", "ранфлет"},
+		{"микролет", "микролет"},
+		{"флет", "флет"},
+		{"нашелучше", "нашелучше"},
+		{"бессел", "бессел"},
+		{"панела", "панела"},
+		// Real Russian words remain intact
+		{"лет", "год"},
+		{"лучше", "хороший"},
+		{"съел", "съесть"},
+		{"перестал", "перестать"},
+
+		// 2. Adjectives hijacked by -ов/-ев surnames
+		{"духовой", "духовой"},
+		{"духовым", "духовой"},
+		{"духовых", "духовой"},
+		{"пылевым", "пылевой"},
+		{"световым", "световой"},
+		{"черновым", "черновой"},
+		{"черновых", "черновой"},
+		{"гиалуроновой", "гиалуроновый"},
+		{"галогеновым", "галогеновый"},
+		{"гидрогелевых", "гидрогелевый"},
+		{"неодимовым", "неодимовый"},
+		{"флизелиновой", "флизелиновый"},
+		{"кевларовой", "кевларовый"},
+		{"полиэстеровой", "полиэстеровый"},
+		{"стрейчевой", "стрейчевой"},
+		{"тепловыми", "тепловой"},
+		{"лобовых", "лобовой"},
+		{"концевых", "концевой"},
+		{"корневых", "корневой"},
+		{"лавровым", "лавровый"},
+		// Real OpenCorpora surnames without a frequent dictionary adjective stay surnames
+		{"каменевой", "каменев"},
+		{"вороновой", "воронов"},
+		{"кореневой", "коренев"},
+		{"котовой", "котов"},
+		{"крыловой", "крылов"},
+		{"журавлевой", "журавлев"},
+		// Real inanimate nouns on -ов/-ев remain intact
+		{"островом", "остров"},
+		{"нагревом", "нагрев"},
+		{"подогревом", "подогрев"},
+		{"кузовом", "кузов"},
+
+		// 3. General-language overrides from real production feedback
+		{"мышью", "мышь"},
+		{"проводами", "провод"},
+		{"проводам", "провод"},
+		{"проводах", "провод"},
+		{"акустику", "акустика"},
+		{"витой", "витой"},
+		{"вело", "вело"},
+		{"нем", "он"},
+		{"отчего", "отчего"},
+		{"пайки", "пайка"},
+		{"сопле", "сопло"},
+		{"приму", "принять"},
+		{"телеком", "телеком"},
+		{"мультикам", "мультикам"},
+		{"дорогой", "дорогой"},
+		{"данные", "данные"},
+		{"данных", "данные"},
+		{"сели", "сесть"},
+		{"пробой", "пробой"},
+		{"муз", "муз"},
+		{"риг", "риг"},
+	}
+	for _, tc := range cases {
+		if got := lem.Word(tc[0]); got != tc[1] {
+			t.Errorf("v0.4.4 Word(%q) = %q, want %q", tc[0], got, tc[1])
+		}
+	}
+
+	// 4. General-language technical abbreviations carry NOUN + Fixd in morph.tsv.gz
+	for _, abbr := range []string{"пвх", "мдф", "дсп", "осб", "абс", "тн", "вэд", "окпд", "юсб", "ибп", "пду", "экг", "жк", "ккм", "ушм", "мфц", "ссд", "хдд", "боке", "екб"} {
+		info := lem.Analyze(abbr)
+		if !info.Known || info.POS != "NOUN" || !info.Fixd {
+			t.Errorf("Analyze(%q) = %+v, want Known=true POS=NOUN Fixd=true", abbr, info)
+		}
+	}
+
+	// 5. Consistent lemma + morph POS on fixed adjectives vs preserved surnames
+	for _, w := range []string{"духовой", "световым", "пылевым", "черновым", "лавровым"} {
+		info := lem.Analyze(w)
+		if !info.Known || info.POS != "ADJF" {
+			t.Errorf("Analyze(%q) = %+v, want Known=true POS=ADJF", w, info)
+		}
+	}
+	for _, w := range []string{"Каменевой", "Вороновой"} {
+		info := lem.Analyze(w)
+		if !info.Known || info.POS != "NOUN" {
+			t.Errorf("Analyze(%q) = %+v, want Known=true POS=NOUN (surname)", w, info)
+		}
+	}
+}
+
+func TestWithOverridesZeroCopyAndMultiFile(t *testing.T) {
+	// Compile-time backward-compatibility check: Options remains comparable and 3-field positional
+	var _ map[Options]int
+	if (Options{false, "", false}) != (Options{}) {
+		t.Fatal("Options zero value comparison failed")
+	}
+
+	// Zero-value Lemmatizer must never panic on Stats or LookupWord
+	var zero Lemmatizer
+	if st := zero.Stats(); st.Lemmas != 0 || st.Morph != 0 {
+		t.Fatalf("zero Lemmatizer Stats unexpected: %+v", st)
+	}
+	if lm, src := zero.LookupWord("дом"); lm != "дом" || src != SourceOOV {
+		t.Fatalf("zero Lemmatizer LookupWord unexpected: (%q, %q)", lm, src)
+	}
+
+	base := loadTestLem(t)
+	tmp := t.TempDir()
+	ov1 := filepath.Join(tmp, "ov1.tsv")
+	ov2 := filepath.Join(tmp, "ov2.tsv")
+	ovLatYo := filepath.Join(tmp, " ov_lat_yo.tsv ") // leading/trailing space in filename
+	if err := os.WriteFile(ov1, []byte("# layer 1\nблуди\tблуди\nтестбренд\tтест1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(ov2, []byte("# layer 2 (wins over layer 1)\nтестбренд\tтест2\nдолби\tдолби\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(ovLatYo, []byte("abc\txyz\nелки\tновая\nтестейший\tтестовый\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Zero-copy overlay via WithOverrides (chained + multi-file)
+	ov, err := base.WithOverrides(ov1, ov2)
+	if err != nil {
+		t.Fatalf("WithOverrides failed: %v", err)
+	}
+	// Base must remain completely untouched
+	if got := base.Word("блуди"); got == "блуди" {
+		t.Fatalf("base was mutated by WithOverrides: %q", got)
+	}
+	if got, src := ov.LookupWord("блуди"); got != "блуди" || src != SourceOverride {
+		t.Errorf("ov.LookupWord(блуди) = (%q, %q), want (блуди, override)", got, src)
+	}
+	if got := ov.Word("тестбренд"); got != "тест2" {
+		t.Errorf("later override file must win: got %q, want тест2", got)
+	}
+	if got := ov.Word("долби"); got != "долби" {
+		t.Errorf("ov.Word(долби) = %q, want долби", got)
+	}
+
+	// 2. Identical Latin & ё/е layer precedence across ExtraOverridesPath, LoadWithOverrides, WithOverrides, WithOverridesMap
+	byOpt, err := LoadWithOptions("data", Options{ExtraOverridesPath: ovLatYo})
+	if err != nil {
+		t.Fatalf("LoadWithOptions(ovLatYo) failed: %v", err)
+	}
+	byLoadOv, err := LoadWithOverrides("data", ovLatYo)
+	if err != nil {
+		t.Fatalf("LoadWithOverrides(ovLatYo) failed: %v", err)
+	}
+	byWithOv, err := base.WithOverrides(ovLatYo)
+	if err != nil {
+		t.Fatalf("WithOverrides(ovLatYo) failed: %v", err)
+	}
+	byMap, err := base.WithOverridesMap(map[string]string{"abc": "xyz", "елки": "новая", "тестейший": "тестовый"})
+	if err != nil {
+		t.Fatalf("WithOverridesMap(lat/yo) failed: %v", err)
+	}
+	for name, inst := range map[string]*Lemmatizer{
+		"ExtraOverridesPath": byOpt,
+		"LoadWithOverrides":  byLoadOv,
+		"WithOverrides":      byWithOv,
+		"WithOverridesMap":   byMap,
+	} {
+		if lm, src := inst.LookupWord("abc"); lm != "xyz" || src != SourceOverride {
+			t.Errorf("%s LookupWord(abc) = (%q, %q), want (xyz, override)", name, lm, src)
+		}
+		if lm, src := inst.LookupWord("ёлки"); lm != "новая" || src != SourceOverride {
+			t.Errorf("%s LookupWord(ёлки) = (%q, %q), want (новая, override)", name, lm, src)
+		}
+		if lm, src := inst.LookupWord("елки"); lm != "новая" || src != SourceOverride {
+			t.Errorf("%s LookupWord(елки) = (%q, %q), want (новая, override)", name, lm, src)
+		}
+		if lm, src := inst.LookupWord("тестейшего"); lm != "тестовый" || src != SourceRule {
+			t.Errorf("%s LookupWord(тестейшего) = (%q, %q), want (тестовый, rule)", name, lm, src)
+		}
+		if info := inst.Analyze("тестейшего"); !info.Known || info.POS != "ADJF" {
+			t.Errorf("%s Analyze(тестейшего) = %+v, want Known=true POS=ADJF", name, info)
+		}
+	}
+
+	// 3. WithOverridesMap copies input map defensively & rejects conflicting normalized keys and NUL/bad UTF-8
+	entries := map[string]string{"микробренд": "микробренд"}
+	ovMap, err := ov.WithOverridesMap(entries)
+	if err != nil {
+		t.Fatalf("WithOverridesMap failed: %v", err)
+	}
+	entries["микробренд"] = "испорчено"
+	if got := ovMap.Word("микробренд"); got != "микробренд" {
+		t.Errorf("WithOverridesMap was mutated via caller map: got %q", got)
+	}
+	if got := ovMap.Word("блуди"); got != "блуди" {
+		t.Errorf("chained WithOverridesMap lost parent overlay: got %q", got)
+	}
+	if _, err := base.WithOverridesMap(map[string]string{"ТЕСТ": "один", "тест": "два"}); err == nil {
+		t.Error("expected error for conflicting case-folded keys in WithOverridesMap")
+	}
+	if _, err := base.WithOverridesMap(map[string]string{"ёлки": "один", "елки": "два"}); err == nil {
+		t.Error("expected error for conflicting ё/е keys in WithOverridesMap")
+	}
+	if _, err := base.WithOverridesMap(map[string]string{"ключ": "один\x00два"}); err == nil {
+		t.Error("expected error for NUL byte in WithOverridesMap")
+	}
+	if _, err := base.WithOverridesMap(map[string]string{"ключ": string([]byte{0xff, 0xfe})}); err == nil {
+		t.Error("expected error for invalid UTF-8 in WithOverridesMap")
+	}
+
+	// 4. LoadWithOverrides loads multiple files in order
+	multi, err := LoadWithOverrides("data", ov1, ov2)
+	if err != nil {
+		t.Fatalf("LoadWithOverrides failed: %v", err)
+	}
+	if multi.Word("блуди") != "блуди" || multi.Word("тестбренд") != "тест2" || multi.Word("долби") != "долби" {
+		t.Errorf("LoadWithOverrides mismatch: %q %q %q", multi.Word("блуди"), multi.Word("тестбренд"), multi.Word("долби"))
+	}
+
+	// 5. Loading alt_lemmas via LoadTable must NOT block lazy loading of morph.tsv.gz from disk
+	cold, err := Load("data")
+	if err != nil {
+		t.Fatalf("Load cold failed: %v", err)
+	}
+	altBytes, err := os.ReadFile(filepath.Join("data", "alt_lemmas.tsv.gz"))
+	if err != nil {
+		t.Fatalf("read alt_lemmas.tsv.gz failed: %v", err)
+	}
+	if err := cold.LoadTable("alt_lemmas.tsv.gz", altBytes); err != nil {
+		t.Fatalf("LoadTable(alt_lemmas) failed: %v", err)
+	}
+	info := cold.Analyze("пвх")
+	if !info.Known || info.POS != "NOUN" || !info.Fixd {
+		t.Errorf("morph.tsv.gz failed to lazy-load after LoadTable(alt_lemmas): %+v", info)
+	}
+
+	// 6. Concurrent access across base + overlay under -race (including lazy morph/paradigm init)
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			target := ov
+			if id%2 == 0 {
+				target = base
+			}
+			for j := 0; j < 200; j++ {
+				_ = target.Lemmatize("игровая мышь блуди с долби звуком")
+				_ = target.Analyze("пвх")
+				_, _ = target.Inflect("нейросеть", "gent", "sing")
+			}
+		}(i)
+	}
+	wg.Wait()
+}

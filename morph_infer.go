@@ -67,7 +67,7 @@ func (l *Lemmatizer) inferSuperlativeAdj(w string) (uint32, bool) {
 		if len([]rune(stem)) < 2 {
 			continue
 		}
-		if _, ok := l.lemmas.Get(stem + "ший"); ok {
+		if _, ok := l.lookupMergedEntry(stem + "ший"); ok {
 			bits := uint32(2) | (sp.gender << morphGenderShift) | (sp.num << morphNumberShift) |
 				(uint32(sp.cases) << morphCasesShift) | morphFlagHasAdj | morphFlagHasGoverned
 			return bits, true

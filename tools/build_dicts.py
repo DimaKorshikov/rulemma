@@ -104,6 +104,11 @@ PREFER_OY_ADJS: dict[str, str] = {
     "заливный": "заливной",
     "разливный": "разливной",
     "отварный": "отварной",
+    "духовый": "духовой",
+    "роговый": "роговой",
+    "крюковый": "крюковой",
+    "моховый": "моховой",
+    "козловый": "козловой",
 }
 
 # Common Russian base lemmas missing from raw product-only dumps so dictionary-verified
@@ -616,6 +621,34 @@ def smart_lemmatize(
     if top_nf == wn and not (top_known and "Surn" in top.tag and top.score <= 0.55):
         stats["identity"] += 1
         return wn
+
+    # Rule 0.9 (v0.4.4): Guard against pymorphy3 prefix-analyzer suppletive-tail hallucinations
+    # (both UnknownPrefixAnalyzer and KnownPrefixAnalyzer, e.g. микролет->микрогод, флет->фгод,
+    # таблет->табгод, аутлет->аутгод, жиллет->жилгод, шевролет->шеврогод, фиолет->фиогод,
+    # нашелучше->нашехороший, бессел->бессесть, панела->панесть). Never affects pure DictionaryAnalyzer words.
+    if not has_pure_dict_parse(top):
+        for sw, sl in (
+            ("лет", "год"),
+            ("лучше", "хороший"),
+            ("хуже", "плохой"),
+            ("людей", "человек"),
+            ("людьми", "человек"),
+            ("людям", "человек"),
+            ("людях", "человек"),
+            ("детей", "ребенок"),
+            ("детям", "ребенок"),
+            ("детьми", "ребенок"),
+            ("детях", "ребенок"),
+            ("меньше", "маленький"),
+            ("больше", "большой"),
+            ("сел", "сесть"),
+            ("ела", "есть"),
+        ):
+            min_pref = 1 if sw == "лет" else 2
+            if len(wn) >= len(sw) + min_pref and wn.endswith(sw) and top_nf.endswith(sl):
+                if wn[:-len(sw)] == top_nf[:-len(sl)]:
+                    stats["fix_oov_suppletive_tail"] += 1
+                    return wn
 
     # Rule 1: OOV Predictor Guards (not pure DictionaryAnalyzer / KnownPrefixAnalyzer!)
     if not top_known:
@@ -1876,6 +1909,100 @@ def main() -> None:
                     oov_prtf_nny_fixed += 1
                 break
     stats["fix_oov_prtf_nny"] = oov_prtf_nny_fixed
+
+    # (g2) v0.4.4: Repair adjectives ending in -овой/-евой/-овым/-евым/-овых/-евых/-овыми/-евыми/-овом/-евом
+    #      hijacked by -ов/-ев surnames in OpenCorpora/pymorphy3 (духовой->духов, пылевым->пылев, световым->светов,
+    #      черновым->чернов, гиалуроновой->гиалуронов, галогеновым->галогенов, гидрогелевых->гидрогелев,
+    #      неодимовым->неодимов, флизелиновой->флизелинов, кевларовой->кевларов, тепловыми->теплов, лавровым->лавров).
+    #      Strictly preserves inanimate common nouns ending in -ов/-ев (островом->остров, нагревом->нагрев, кузовом->кузов)
+    #      and pure high-frequency Russian surnames without productive adjective use.
+    adj_surn_fixed = 0
+    adj_surn_endings = (
+        "овой", "евой", "овым", "евым", "овых", "евых", "овыми", "евыми",
+        "овом", "евом", "овому", "евому", "ового", "евого", "овую", "евую",
+        "овая", "евая", "овое", "евое", "овые", "евые",
+    )
+    adj_surn_protect = frozenset({"платонов", "летов", "лесков", "шведов", "царев"})
+    for w in sorted(clean_lemmas):
+        if w in hard_protected or "-" in w:
+            continue
+        lm = clean_lemmas[w]
+        if lm == w or lm in adj_surn_protect:
+            continue
+        for end in adj_surn_endings:
+            if w.endswith(end) and len(w) > len(end) + 1:
+                stem = w[:-len(end)] + end[:2]
+                if lm != stem:
+                    break
+                ps_stem = morph.parse(stem)
+                if any(
+                    p.tag.POS == "NOUN"
+                    and "inan" in p.tag
+                    and "nomn" in p.tag
+                    and not any(g in p.tag for g in ("Surn", "Name", "Patr", "Geox"))
+                    and p.score >= 0.1
+                    for p in ps_stem
+                ):
+                    break
+                valid_cands = (stem + "ый", stem + "ой")
+                ps_w = morph.parse(w)
+                dict_surn_w = any(has_pure_dict_parse(p) and "Surn" in p.tag for p in ps_w)
+                real_adj = ""
+                if dict_surn_w:
+                    # For real OpenCorpora surnames (e.g. Каменевой, Вороновой, Кореневой, Котовой,
+                    # Крыловой, Журавлёвой, Сурковой), ONLY switch to adjective when BOTH:
+                    #   1) OpenCorpora itself attests a non-possessive ADJF parse for w matching stem+ый/ой
+                    #      (guaranteeing consistent lemma + morph tags), AND
+                    #   2) the adjective lemma (or its clear masc/femn/plur/neut form) is actually attested
+                    #      in our frequency-filtered clean_lemmas (protecting common surnames whose botanical/
+                    #      zoological adjective homonyms like дятловый/чижовый/гребенщиковый are rare).
+                    dict_adj_cands = [
+                        norm_yo(p.normal_form)
+                        for p in ps_w
+                        if (
+                            has_pure_dict_parse(p)
+                            and p.tag.POS == "ADJF"
+                            and "Poss" not in p.tag
+                            and not any(g in p.tag for g in ("Arch", "Infr", "Slng", "Dist"))
+                            and norm_yo(p.normal_form) in valid_cands
+                        )
+                    ]
+                    if dict_adj_cands:
+                        for cand in valid_cands:
+                            if cand in dict_adj_cands and clean_lemmas.get(cand) == cand:
+                                real_adj = cand
+                                break
+                        if not real_adj:
+                            for probe in (stem + "ого", stem + "ая", stem + "ые", stem + "ое"):
+                                pl = clean_lemmas.get(probe, "")
+                                if pl in dict_adj_cands:
+                                    real_adj = pl
+                                    break
+                else:
+                    # For OOV words falsely predicted as surnames (e.g. гиалуроновой, галогеновым,
+                    # кевларовой, неодимовым, флизелиновой, стрейчевой, полиэстеровой), require
+                    # a non-possessive ADJF parse matching an attested adjective lemma.
+                    adj_cands = {
+                        norm_yo(p.normal_form)
+                        for p in ps_w
+                        if p.tag.POS == "ADJF" and "Poss" not in p.tag and norm_yo(p.normal_form) in valid_cands
+                    }
+                    for cand in valid_cands:
+                        if cand in adj_cands and clean_lemmas.get(cand) == cand:
+                            real_adj = cand
+                            break
+                    if not real_adj and adj_cands:
+                        for probe in (stem + "ого", stem + "ая", stem + "ые", stem + "ое"):
+                            pl = clean_lemmas.get(probe, "")
+                            if pl in adj_cands:
+                                real_adj = pl
+                                break
+                if real_adj:
+                    real_adj = PREFER_OY_ADJS.get(real_adj, real_adj)
+                    clean_lemmas[w] = real_adj
+                    adj_surn_fixed += 1
+                break
+    stats["fix_adj_vs_surname"] = adj_surn_fixed
 
     # (h) v0.4.3: Merge curated modern Russian lexicon (2018-2026) across lemmas & adj_forms.
     #     Priority inside modern layer: invariables -> nouns -> adjectives -> verbs.

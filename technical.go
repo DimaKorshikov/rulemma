@@ -231,13 +231,17 @@ var (
 
 	attachedUnits = map[string]struct{}{
 		"мм": {}, "см": {}, "дм": {}, "м": {}, "км": {},
+		"м2": {}, "м3": {}, "см2": {}, "см3": {},
 		"мг": {}, "г": {}, "гр": {}, "кг": {},
 		"мл": {}, "л": {},
+		"шт": {}, "об": {}, "мин": {}, "сек": {},
 		"вт": {}, "квт": {}, "в": {}, "а": {}, "ма": {}, "ач": {}, "мач": {},
+		"ом": {}, "ком": {}, "мом": {}, "мкф": {}, "нф": {}, "пф": {},
 		"гц": {}, "кгц": {}, "мгц": {}, "ггц": {},
-		"мб": {}, "гб": {}, "тб": {},
-		"бар": {}, "атм": {}, "лм": {}, "втч": {}, "квтч": {},
-		"mm": {}, "cm": {}, "kg": {}, "ml": {}, "gb": {}, "tb": {}, "mb": {}, "hz": {}, "mah": {},
+		"кб": {}, "мб": {}, "гб": {}, "тб": {},
+		"кбит": {}, "мбит": {}, "гбит": {},
+		"бар": {}, "атм": {}, "кпа": {}, "мпа": {}, "лм": {}, "втч": {}, "квтч": {}, "ккал": {},
+		"mm": {}, "cm": {}, "kg": {}, "ml": {}, "kb": {}, "mb": {}, "gb": {}, "tb": {}, "hz": {}, "mah": {},
 	}
 
 	unambiguousShortUnits = map[string]struct{}{
@@ -503,10 +507,30 @@ func TokenizeTechnical(text string, opts TokenizerOptions) []TechToken {
 				}
 			}
 
-			// 5. Numeric slash: 8/256, 12/512, 205/55
+			// 5. Numeric slash: 8/256, 12/512, 205/55, and attached unit 8/256гб -> "8/256", "гб"
 			if loc := reNumSlash.FindStringIndex(rest); loc != nil {
 				sub := rest[:loc[1]]
-				if len(sub) == len(rest) || !isWordRune(firstRune(rest[len(sub):])) {
+				nextOK := len(sub) == len(rest)
+				if !nextOK {
+					nr := firstRune(rest[len(sub):])
+					if !isWordRune(nr) {
+						nextOK = true
+					} else if opts.SplitNumberUnit {
+						rem := rest[len(sub):]
+						j := 0
+						for j < len(rem) {
+							rr, rsz := utf8.DecodeRuneInString(rem[j:])
+							if !isWordRune(rr) {
+								break
+							}
+							j += rsz
+						}
+						if _, ok := attachedUnits[normYo(strings.ToLower(rem[:j]))]; ok {
+							nextOK = true
+						}
+					}
+				}
+				if nextOK {
 					norm := strings.ReplaceAll(sub, ",", ".")
 					raw = append(raw, rawTechItem{norm: norm, orig: sub, kind: "tech_num", isDecimal: true})
 					i += len(sub)

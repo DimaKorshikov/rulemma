@@ -181,4 +181,24 @@ func TestCLIVersionInfoLemmatizeAndTSV(t *testing.T) {
 	if got := strings.TrimSpace(string(out)); got != "стиральную машину LG F2V5" {
 		t.Errorf("inflect got %q, want %q", got, "стиральную машину LG F2V5")
 	}
+
+	// v0.4.4: repeatable --overrides flags (later file wins)
+	ovDir := t.TempDir()
+	ov1 := filepath.Join(ovDir, "ov1.tsv")
+	ov2 := filepath.Join(ovDir, "ov2.tsv")
+	if err := os.WriteFile(ov1, []byte("блуди\tблуди\nтестовое\tслой1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(ov2, []byte("тестовое\tслой2\nдолби\tдолби\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ovCmd := exec.Command(bin, "lemmatize", "--data", dataDir, "--overrides", ov1, "--overrides", ov2, "--mode", "text")
+	ovCmd.Stdin = strings.NewReader("блуди тестовое долби\n")
+	out, err = ovCmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("repeatable --overrides failed: %v\n%s", err, out)
+	}
+	if got := strings.TrimSpace(string(out)); got != "блуди слой2 долби" {
+		t.Errorf("repeatable --overrides got %q, want %q", got, "блуди слой2 долби")
+	}
 }

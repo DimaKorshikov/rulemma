@@ -36,7 +36,7 @@ class TestRuLemmaPython(unittest.TestCase):
 
     def test_backend_version_and_abi(self) -> None:
         self.assertEqual(self.lem.backend, "native")
-        self.assertEqual(__version__, "0.4.3")
+        self.assertEqual(__version__, "0.4.4")
         self.assertEqual(self.lem.abi_version, 1)
         self.assertEqual(self.lem.library_version, __version__)
         st = self.lem.stats()
@@ -843,6 +843,153 @@ class TestRuLemmaPython(unittest.TestCase):
 
         self.assertEqual(self.lem.agree_adjective("цельнозерновой", "мука"), ("цельнозерновая", True))
         self.assertEqual(self.lem.agree_adjective("вайбовый", "сумка"), ("вайбовая", True))
+
+    def test_v044_systemic_fixes_and_with_overrides(self) -> None:
+        # 1. Systemic suppletive-tail & adj-vs-surname fixes + general-language overrides
+        for word, want in [
+            ("таблет", "таблет"),
+            ("аутлет", "аутлет"),
+            ("жиллет", "жиллет"),
+            ("шевролет", "шевролет"),
+            ("фиолет", "фиолет"),
+            ("микролет", "микролет"),
+            ("флет", "флет"),
+            ("нашелучше", "нашелучше"),
+            ("бессел", "бессел"),
+            ("панела", "панела"),
+            ("духовой", "духовой"),
+            ("пылевым", "пылевой"),
+            ("световым", "световой"),
+            ("черновым", "черновой"),
+            ("гиалуроновой", "гиалуроновый"),
+            ("галогеновым", "галогеновый"),
+            ("неодимовым", "неодимовый"),
+            ("флизелиновой", "флизелиновый"),
+            ("каменевой", "каменев"),
+            ("вороновой", "воронов"),
+            ("пеллет", "пеллета"),
+            ("пеллеты", "пеллета"),
+            ("островом", "остров"),
+            ("мышью", "мышь"),
+            ("проводами", "провод"),
+            ("акустику", "акустика"),
+            ("витой", "витой"),
+            ("вело", "вело"),
+            ("нем", "он"),
+            ("отчего", "отчего"),
+            ("пайки", "пайка"),
+            ("сопле", "сопло"),
+            ("приму", "принять"),
+            ("телеком", "телеком"),
+            ("мультикам", "мультикам"),
+            ("дорогой", "дорогой"),
+            ("данные", "данные"),
+            ("сели", "сесть"),
+            ("пробой", "пробой"),
+        ]:
+            self.assertEqual(self.lem.word(word), want, f"v044 word({word!r})")
+
+        # 2. General-language technical abbreviations in morph.tsv.gz
+        for abbr in ("пвх", "мдф", "дсп", "осб", "ибп", "юсб", "вэд", "абс", "пду", "экг", "боке", "екб"):
+            info = self.lem.analyze(abbr)
+            self.assertTrue(info["known"], f"analyze({abbr!r}) should be known")
+            self.assertEqual(info["pos"], "NOUN", f"analyze({abbr!r}) pos")
+            self.assertTrue(info["fixd"], f"analyze({abbr!r}) fixd")
+
+        # 3. Technical slash + attached units ("8/256гб" == "8/256 гб", "4шт", "1м2", "40а")
+        self.assertEqual(
+            [t["text"] for t in self.lem.tokenize_technical("смартфон 8/256гб 4шт 1м2 40а")],
+            ["смартфон", "8/256", "гб", "4", "шт", "1", "м2", "40", "а"],
+        )
+        self.assertEqual(
+            self.lem.key("смартфон 8/256гб", profile="technical"),
+            self.lem.key("смартфон 8/256 гб", profile="technical"),
+        )
+
+        # 4. Zero-copy with_overrides / with_overrides_map, multi-file, TSV layer preservation & strict validation
+        with tempfile.TemporaryDirectory() as tmp:
+            ov1 = Path(tmp) / "ov1.tsv"
+            ov2 = Path(tmp) / " ov2 space.tsv "
+            ov_lat_yo = Path(tmp) / "ov_lat_yo.tsv"
+            ov1.write_text("блуди\tблуди\nтестбренд\tслой1\nмышь\tслой1\n", encoding="utf-8")
+            ov2.write_text("тестбренд\tслой2\nдолби\tдолби\n", encoding="utf-8")
+            ov_lat_yo.write_text("abc\txyz\nелки\tновая\n", encoding="utf-8")
+
+            # Both unpacked (*paths) and sequence ([p1, p2]) forms must work
+            for child in (self.lem.with_overrides(ov1, ov2), self.lem.with_overrides([ov1, ov2])):
+                with child:
+                    self.assertEqual(child.lookup_word("блуди"), ("блуди", "override"))
+                    self.assertEqual(child.word("тестбренд"), "слой2")
+                    self.assertEqual(child.word("долби"), "долби")
+
+            # Mixed file -> map -> file chain must preserve exact order in BOTH native API and lemmatize_tsv()
+            with self.lem.with_overrides(ov1) as l1:
+                with l1.with_overrides_map({"мышь": "изкарты", "тестбренд": "изкарты", "микробренд": "микробренд"}) as l2:
+                    with l2.with_overrides(ov2) as l3:
+                        self.assertEqual(l3.word("мышь"), "изкарты")
+                        self.assertEqual(l3.word("тестбренд"), "слой2")
+                        self.assertEqual(l3.word("микробренд"), "микробренд")
+                        self.assertEqual(l3.word("блуди"), "блуди")
+                        self.assertEqual(l3.word("долби"), "долби")
+
+                        in_tsv = Path(tmp) / "in.tsv"
+                        out_tsv = Path(tmp) / "out.tsv"
+                        in_tsv.write_text("query\nмышь тестбренд микробренд блуди долби\n", encoding="utf-8")
+                        l3.lemmatize_tsv(in_tsv, out_tsv, col=0, mode="text", header=True)
+                        rows = out_tsv.read_text(encoding="utf-8").splitlines()
+                        self.assertEqual(rows[1].split("\t")[1], "изкарты слой2 микробренд блуди долби")
+
+            # Parent handle remains completely unaffected after closing child handles
+            self.assertNotEqual(self.lem.word("блуди"), "блуди")
+
+            # Identical Latin & ё/е precedence between RuLemma(overrides=...) and base.with_overrides(...)
+            with RuLemma(overrides=ov_lat_yo) as loaded, self.lem.with_overrides(ov_lat_yo) as layered:
+                for tok, want in [("abc", ("xyz", "override")), ("ёлки", ("новая", "override")), ("елки", ("новая", "override"))]:
+                    self.assertEqual(loaded.lookup_word(tok), want)
+                    self.assertEqual(layered.lookup_word(tok), want)
+
+            with RuLemma(overrides=[ov1, ov2]) as multi:
+                self.assertEqual(multi.word("блуди"), "блуди")
+                self.assertEqual(multi.word("тестбренд"), "слой2")
+                self.assertEqual(multi.word("долби"), "долби")
+
+            # Closed native instance must raise RuntimeError on with_overrides / with_overrides_map
+            closed_inst = RuLemma()
+            closed_inst.close()
+            with self.assertRaises(RuntimeError):
+                closed_inst.with_overrides([])
+            with self.assertRaises(RuntimeError):
+                closed_inst.with_overrides_map({"а": "б"})
+
+            # Strict validation: conflicting normalized keys, non-str values, NUL bytes, bad C-ABI JSON/UTF-8
+            with self.assertRaises(RuntimeError):
+                self.lem.with_overrides_map({"ТЕСТ": "один", "тест": "два"})
+            with self.assertRaises(TypeError):
+                self.lem.with_overrides_map({"а": None})  # type: ignore[dict-item]
+            with self.assertRaises(ValueError):
+                self.lem.with_overrides_map({"а": "один\x00два"})
+
+            # Direct C-ABI rejection of null value, duplicate null+str, lone surrogate, invalid UTF-8, whitespace/empty, array, trailing tokens
+            native_lib = self.lem._native._lib
+            for bad_payload in (
+                b'{"a": null}',
+                b'{"x":null,"x":"ok"}',
+                b'{"x":"\\ud800"}',
+                b'{"x":"\\udc00"}',
+                b'{"a": "\xff"}',
+                b' ',
+                b'',
+                b'null',
+                b'["a"]',
+                b'{"a": "b"}{}',
+            ):
+                h = int(native_lib.rulemma_with_overrides_json(self.lem._handle, bad_payload))
+                self.assertEqual(h, 0, f"C-ABI must reject bad JSON payload {bad_payload!r}")
+
+            # Leading JSON whitespace before '[' in rulemma_with_overrides must be recognized as JSON array
+            h_ws = int(native_lib.rulemma_with_overrides(self.lem._handle, b' []'))
+            self.assertNotEqual(h_ws, 0, "C-ABI must accept JSON array with leading whitespace")
+            native_lib.rulemma_free(h_ws)
 
     def test_batch_and_latency(self) -> None:
         batch = ["зимние кроссовки найк", "кроссовки на зиму найк", "спрей от комаров детский", "кофемашина хуавей"] * 2500
