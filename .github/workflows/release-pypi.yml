@@ -24,9 +24,9 @@ jobs:
     name: Build & verify sdist
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
 
@@ -78,7 +78,7 @@ jobs:
           print(f"sdist verified: {tar_path.name} ({tar_path.stat().st_size} bytes, {len(names)} entries)")
           EOF
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: rulemma-sdist
           path: dist/rulemma-*.tar.gz
@@ -101,7 +101,7 @@ jobs:
             goarch: arm64
             runner: ubuntu-24.04-arm
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: rulemma-sdist
           path: sdist
@@ -127,7 +127,7 @@ jobs:
           "$PY" -m twine check wheelhouse/rulemma-*.whl
           ls -lh wheelhouse/
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: wheel-linux-${{ matrix.arch }}
           path: wheelhouse/rulemma-*.whl
@@ -141,7 +141,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: macos-14
+          - runner: macos-15
             goarch: arm64
             deploy_target: "11.0"
             plat: macosx_11_0_arm64
@@ -150,16 +150,17 @@ jobs:
             deploy_target: "10.15"
             plat: macosx_10_15_x86_64
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: rulemma-sdist
           path: sdist
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version: "1.23"
+          cache: false
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
 
@@ -178,7 +179,7 @@ jobs:
           python -m twine check wheelhouse/rulemma-*.whl
           ls -lh wheelhouse/
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: wheel-${{ matrix.plat }}
           path: wheelhouse/rulemma-*.whl
@@ -189,16 +190,17 @@ jobs:
     needs: build-sdist
     runs-on: windows-latest
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: rulemma-sdist
           path: sdist
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version: "1.23"
+          cache: false
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
 
@@ -216,7 +218,7 @@ jobs:
           python -m twine check wheelhouse\rulemma-*.whl
           Get-ChildItem wheelhouse
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: wheel-win-amd64
           path: wheelhouse/rulemma-*.whl
@@ -242,7 +244,7 @@ jobs:
             artifact: wheel-linux-aarch64
             is_windows: false
           - label: macos-arm64
-            runner: macos-14
+            runner: macos-15
             artifact: wheel-macosx_11_0_arm64
             is_windows: false
           - label: macos-x86_64
@@ -255,12 +257,12 @@ jobs:
             is_windows: true
     steps:
       # Intentionally NO actions/checkout and NO actions/setup-go!
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: ${{ matrix.artifact }}
           path: wheelhouse
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
 
@@ -383,7 +385,7 @@ jobs:
     permissions:
       id-token: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: all-dist
           merge-multiple: true
@@ -414,7 +416,7 @@ jobs:
     permissions:
       id-token: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: all-dist
           merge-multiple: true

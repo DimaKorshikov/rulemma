@@ -3,6 +3,16 @@
 Все заметные изменения в `rulemma` фиксируются в этом файле.
 Формат основан на [Keep a Changelog](https://keepachangelog.com/ru/1.1.0/), а проект следует [Semantic Versioning 2.0.0](https://semver.org/lang/ru/).
 
+## [0.5.1] - 2026-12-01
+
+Патч-релиз инфраструктуры публикации PyPI wheels (код ядра, C-ABI `v1` и словари `dict_version: 2026.12.1` полностью идентичны `v0.5.0`).
+
+### Исправлено
+
+- **CI и сборка PyPI wheels (`.github/workflows/release-pypi.yml`, `.github/workflows/ci.yml`):**
+  - Заменён выведенный из эксплуатации GitHub Actions раннер `macos-14` на актуальный `macos-15` (Apple Silicon `arm64`) в матрицах сборки и проверки wheels, что разблокирует публикацию полного комплекта из 5 платформенных wheels + `sdist` на PyPI.
+  - Все GitHub Actions обновлены на актуальные версии под Node.js 24 (`actions/checkout@v7`, `actions/setup-go@v7`, `actions/setup-python@v7`, `actions/upload-artifact@v7`, `actions/download-artifact@v8`) и отключён поиск `go.sum` (`cache: false`) в сборочных джобах из `sdist`.
+
 ## [0.5.0] - 2026-12-01
 
 Минорный релиз стабильности поставки и контрактов: публикация готовых колёс (wheels) для PyPI под 5 платформ (`Linux x86_64/aarch64`, `macOS arm64/x86_64`, `Windows win_amd64`), строгий реестр лицензий `THIRD_PARTY_LICENSES`, детерминированный `Fingerprint` для кэшей и HTTP-сервисов, переносимое освобождение C-строк и пакет доработок по итогам обкатки в промышленных пайплайнах (**100% обратная совместимость** Go API, C-ABI `v1`, Python API, CLI и формата словарей `data/*.tsv.gz` `schema_version=1`, `dict_version: 2026.12.1`).
@@ -383,6 +393,7 @@
 - Нативные Python-биндинги (`ctypes` → `librulemma.so`/`.dylib`) и потоковый CLI (`info`, `lemmatize`, `tsv`, `bench`, `seoname`).
 - Воспроизводимый бенчмарк против `pymorphy3`, `Natasha`, `simplemma`, `pymystem3` и `SnowballStemmer`.
 
+[0.5.1]: https://github.com/DimaKorshikov/rulemma/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/DimaKorshikov/rulemma/compare/v0.4.4...v0.5.0
 [0.4.4]: https://github.com/DimaKorshikov/rulemma/compare/v0.4.3...v0.4.4
 [0.4.3]: https://github.com/DimaKorshikov/rulemma/compare/v0.4.2...v0.4.3

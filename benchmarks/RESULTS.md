@@ -5,7 +5,7 @@
 
 | Библиотека | Архитектура и лицензия | Общий RU | E-Commerce | Дедупликация F1 | Холодный старт | Пик RSS RAM | 1 запрос | Батч из Python |
 |---|---|---:|---:|---:|---:|---:|---:|---:|
-| **[rulemma](../README.md) 0.5.0 (Go CGO)** | Словарь + правила (Go, MIT) | 99.2% | 100.0% | 100.0% (FP=0) | 61 мс | 72.4 МБ | 136.5 мкс | **732,442 запр/с** |
+| **[rulemma](../README.md) 0.5.1 (Go CGO)** | Словарь + правила (Go, MIT) | 99.2% | 100.0% | 100.0% (FP=0) | 61 мс | 72.4 МБ | 136.5 мкс | **732,442 запр/с** |
 | **[pymorphy3](https://github.com/no-plagiarism/pymorphy3) (без кэша)** | OpenCorpora FST (Python, MIT) | 94.7% | 41.7% | 18.2% (FP=0) | 61 мс | 45.4 МБ | 354.4 мкс | **2,821 запр/с** |
 | **[pymorphy3](https://github.com/no-plagiarism/pymorphy3) (`lru_cache` 200k)** | OpenCorpora FST + кэш (Python, MIT) | 94.7% | 41.7% | 18.2% (FP=0) | 61 мс | 45.4 МБ | 4.9 мкс | **205,193 запр/с** |
 | **[mawo-pymorphy3](https://pypi.org/project/mawo-pymorphy3/)** | Форк pymorphy3 (Python, MIT) | 81.2% | 76.7% | 14.0% (FP=0) | 27 мс | 39.8 МБ | 416.5 мкс | **2,383 запр/с** |
