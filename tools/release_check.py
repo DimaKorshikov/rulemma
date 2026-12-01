@@ -191,6 +191,10 @@ def check_repo_hygiene(errors: list[str]) -> None:
     forbidden_suffixes = (".so", ".dylib", ".dll", ".pyc", ".egg-info")
     path_leak_re = re.compile(r"(/home/[a-zA-Z0-9._-]+/|/Users/[a-zA-Z0-9._-]+/|C:\\Users\\)")
 
+    for req_file in ("LICENSE", "THIRD_PARTY_LICENSES", "MANIFEST.in"):
+        if not (ROOT / req_file).is_file():
+            errors.append(f"Missing required distribution file: {req_file}")
+
     for rel in files:
         p = ROOT / rel
         if rel.startswith(forbidden_prefixes) or p.name in forbidden_names or rel.endswith(forbidden_suffixes):

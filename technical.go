@@ -2,8 +2,10 @@ package rulemma
 
 import (
 	"regexp"
+	"runtime"
 	"sort"
 	"strings"
+	"sync"
 	"unicode"
 	"unicode/utf8"
 )
@@ -216,6 +218,81 @@ func NormalizeHomoglyphs(text string) string {
 	return out.String()
 }
 
+// NormalizeHomoglyphsBatch applies NormalizeHomoglyphs to every string in texts using a worker pool
+// when workers > 1 and the batch is large enough. Always returns a slice of len(texts).
+func NormalizeHomoglyphsBatch(texts []string, workers int) []string {
+	n := len(texts)
+	if n == 0 {
+		return nil
+	}
+	out := make([]string, n)
+	if workers <= 0 {
+		workers = runtime.GOMAXPROCS(0)
+	}
+	if workers < 1 {
+		workers = 1
+	}
+	if workers == 1 || n < 512 {
+		for i, t := range texts {
+			out[i] = NormalizeHomoglyphs(t)
+		}
+		return out
+	}
+	if workers > n {
+		workers = n
+	}
+	var wg sync.WaitGroup
+	chunk := (n + workers - 1) / workers
+	for w := 0; w < workers; w++ {
+		start := w * chunk
+		if start >= n {
+			break
+		}
+		end := start + chunk
+		if end > n {
+			end = n
+		}
+		wg.Add(1)
+		go func(s, e int) {
+			defer wg.Done()
+			for i := s; i < e; i++ {
+				out[i] = NormalizeHomoglyphs(texts[i])
+			}
+		}(start, end)
+	}
+	wg.Wait()
+	return out
+}
+
+func isUnicodeDash(r rune) bool {
+	return (r >= '\u2010' && r <= '\u2015') || r == '\u2212' || r == '\uFE58' || r == '\uFE63' || r == '\uFF0D'
+}
+
+// normalizeUnicodeDashes converts Unicode hyphen/dash/minus variants (U+2010..U+2015, U+2212,
+// U+FE58, U+FE63, U+FF0D) to ASCII '-' without allocating on ASCII-only inputs.
+func normalizeUnicodeDashes(s string) string {
+	hasDash := false
+	for _, r := range s {
+		if isUnicodeDash(r) {
+			hasDash = true
+			break
+		}
+	}
+	if !hasDash {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	for _, r := range s {
+		if isUnicodeDash(r) {
+			b.WriteByte('-')
+		} else {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
 // Precompiled technical token scanners (compiled once at init, 0 external deps).
 var (
 	// Direct match patterns (no lookbehind needed in Go RE2; boundaries handled by scanner loop).
@@ -264,6 +341,39 @@ var (
 
 	negationBindPreps = map[string]struct{}{
 		"без": {}, "не": {}, "кроме": {}, "против": {},
+	}
+
+	// Anchors after which a single-letter specifier ("витамин с", "витамин а", "класс а", "категория в",
+	// "серия с", "usb c", "type c") is preserved as a technical token even in lowercase queries.
+	cyrDesignatorAnchors = map[string]struct{}{
+		"витамин": {}, "витамины": {}, "витамина": {}, "витамином": {}, "витамине": {}, "витаминов": {},
+		"класс": {}, "класса": {}, "классе": {}, "классу": {}, "классом": {}, "классы": {},
+		"категория": {}, "категории": {}, "категорию": {}, "категорией": {},
+		"группа": {}, "группы": {}, "группе": {}, "группу": {}, "группой": {},
+		"серия": {}, "серии": {}, "серию": {}, "серией": {},
+		"тип": {}, "типа": {}, "типу": {}, "типом": {}, "типе": {},
+		"размер": {}, "размера": {}, "размере": {}, "размеры": {},
+		"сорт": {}, "сорта": {}, "резус": {}, "грейд": {}, "марка": {}, "марки": {},
+		"уровень": {}, "уровня": {}, "формат": {}, "формата": {},
+		"разъем": {}, "разъема": {}, "порт": {}, "порта": {}, "гнездо": {}, "штекер": {},
+		"гост": {}, "снип": {},
+	}
+	latDesignatorAnchors = map[string]struct{}{
+		"usb": {}, "type": {}, "hdmi": {}, "displayport": {}, "pci": {}, "sata": {},
+		"din": {}, "ral": {}, "iso": {}, "class": {}, "grade": {}, "series": {}, "size": {}, "vitamin": {},
+	}
+	// Tokens that safely follow lowercase ambiguous single-letter specifiers "с" / "в"
+	// (e.g. "витамин с для лица", "витамин с купить", "витамин с шипучие", "категория в права")
+	// while NOT matching prepositional phrases like "витамины с цинком", "витамины в капсулах", "класс в школе".
+	afterSpecWordOK = map[string]struct{}{
+		"для": {}, "от": {}, "на": {}, "по": {}, "из": {}, "при": {}, "без": {}, "в": {}, "и": {}, "или": {},
+		"купить": {}, "цена": {}, "цены": {}, "отзывы": {}, "отзыв": {}, "инструкция": {},
+		"польза": {}, "норма": {}, "дефицит": {}, "дозировка": {}, "курс": {}, "аналоги": {},
+		"таблетки": {}, "таблетках": {}, "капсулы": {}, "капсулах": {}, "ампулы": {}, "ампулах": {},
+		"сыворотка": {}, "крем": {}, "маска": {}, "тоник": {}, "гель": {}, "комплекс": {}, "порошок": {},
+		"шипучий": {}, "шипучие": {}, "шипучих": {}, "детский": {}, "детские": {}, "жидкий": {},
+		"липосомальный": {}, "аскорбиновая": {}, "права": {}, "автошкола": {}, "энергопотребления": {},
+		"энергоэффективности": {}, "энергосбережения": {}, "кабель": {}, "провод": {}, "разъем": {}, "адаптер": {},
 	}
 )
 
@@ -389,7 +499,7 @@ func TokenizeTechnical(text string, opts TokenizerOptions) []TechToken {
 	if strings.TrimSpace(text) == "" {
 		return nil
 	}
-	src := text
+	src := normalizeUnicodeDashes(text)
 	if opts.NormalizeHomoglyphs {
 		src = NormalizeHomoglyphs(src)
 	}
@@ -741,25 +851,62 @@ func TokenizeTechnical(text string, opts TokenizerOptions) []TechToken {
 		}
 
 		// Ambiguous single-letter units "в"/"а" after number:
-		// "3 в 1" / "2 в 1" -> preposition (nxt is tech_num!)
-		// "12 В", "3,3 В", "12 в аккумулятор", "220 в" (at end) -> unit (IsTech=true!)
+		// "3 в 1" / "2 в 1" -> preposition (nxt is small integer tech_num like "1", "2")
+		// "12 В", "3,3 В", "12 в 2026", "12 в аккумулятор", "220 в" (at end) -> unit (IsTech=true!)
 		// "ботинки 42 в москве" -> preposition (lowercase, integer prev, followed by non-unit word)
 		if _, isAmb := ambiguousShortUnits[it.norm]; isAmb && prev != nil && prev.kind == "tech_num" {
-			isPrepositionPattern := nxt != nil && nxt.kind == "tech_num"
+			isPrepositionPattern := nxt != nil && nxt.kind == "tech_num" && len(nxt.norm) <= 2
 			isOrigUpper := !isAllCaps && it.orig != strings.ToLower(it.orig)
 			isUnit := !isPrepositionPattern && (isOrigUpper ||
 				prev.isDecimal ||
 				nxt == nil ||
 				nxt.kind == "tech" ||
+				nxt.kind == "tech_num" ||
 				func() bool { _, ok := unitFollowOK[nxt.norm]; return ok }())
 			out = append(out, TechToken{Text: it.norm, Orig: it.orig, IsTech: isUnit})
 			continue
 		}
 
-		// Single uppercase letter class/vitamin designation not at position 0 ("Витамин С", "Класс А")
-		if utf8.RuneCountInString(it.norm) == 1 && isAllAlpha(it.norm) && !isAllCaps && it.orig != strings.ToLower(it.orig) && idx > 0 {
-			out = append(out, TechToken{Text: it.norm, Orig: it.orig, IsTech: true})
-			continue
+		// Single-letter class/vitamin/connector designation not at position 0:
+		// 1) Mixed-case uppercase letter ("Витамин С", "Класс А")
+		// 2) Lowercase letter immediately after a known anchor ("витамин а", "витамин с", "витамин с 1000",
+		//    "класс а", "категория в", "usb c", "type c") while protecting prepositional phrases like
+		//    "витамины с цинком", "витамины в капсулах", "класс в школе".
+		if utf8.RuneCountInString(it.norm) == 1 && isAllAlpha(it.norm) && idx > 0 {
+			isMixedUpper := !isAllCaps && it.orig != strings.ToLower(it.orig)
+			_, isCyrAnchor := cyrDesignatorAnchors[prev.norm]
+			_, isLatAnchor := latDesignatorAnchors[prev.norm]
+			specOK := isMixedUpper
+			if !specOK && (isCyrAnchor || isLatAnchor) {
+				if it.norm == "с" || it.norm == "в" {
+					// Ambiguous Cyrillic prepositions "с"/"в" require boundary, number/tech token,
+					// or non-governed specifier follower (not "витамины с цинком" / "класс в школе").
+					if nxt == nil || nxt.kind == "tech_num" || nxt.kind == "tech" {
+						specOK = true
+					} else if _, ok := afterSpecWordOK[nxt.norm]; ok {
+						// Guard "витамины в капсулах" / "витамины в таблетках": "в" + locative plural is a preposition!
+						if !(it.norm == "в" && (nxt.norm == "капсулах" || nxt.norm == "таблетках" || nxt.norm == "ампулах")) {
+							specOK = true
+						}
+					}
+				} else {
+					specOK = true
+				}
+			}
+			if specOK {
+				tokText := it.norm
+				// Unify Latin lookalike single-letter specifiers after Cyrillic anchors ("витамин C" == "витамин с",
+				// "витамин A" == "витамин а", "класс A" == "класс а") while keeping Latin anchors ("usb c") Latin.
+				if opts.NormalizeHomoglyphs && isCyrAnchor {
+					if r0, _ := utf8.DecodeRuneInString(tokText); isLatLetter(r0) {
+						if rep, ok := latToCyrHomoglyph[r0]; ok {
+							tokText = string(rep)
+						}
+					}
+				}
+				out = append(out, TechToken{Text: tokText, Orig: it.orig, IsTech: true})
+				continue
+			}
 		}
 
 		out = append(out, TechToken{Text: it.norm, Orig: it.orig, IsTech: false})
@@ -779,8 +926,16 @@ func (l *Lemmatizer) LemmatizeWithOptions(text string, opts TokenizerOptions) st
 	return l.lemmatizeTechTokens(toks)
 }
 
+func normalizeKeyProfile(profile string) string {
+	if strings.EqualFold(strings.TrimSpace(profile), "technical") {
+		return "technical"
+	}
+	return "default"
+}
+
 func (l *Lemmatizer) resolveTechTokens(text string, opts KeyOptions) ([]TechToken, bool) {
-	useTech := strings.EqualFold(opts.Profile, "technical") ||
+	isTech := normalizeKeyProfile(opts.Profile) == "technical"
+	useTech := isTech ||
 		opts.Tokenizer.NormalizeHomoglyphs ||
 		opts.Tokenizer.SplitHyphens ||
 		opts.Tokenizer.SplitNumberUnit ||
@@ -789,7 +944,7 @@ func (l *Lemmatizer) resolveTechTokens(text string, opts KeyOptions) ([]TechToke
 		return nil, false
 	}
 	tokOpts := opts.Tokenizer
-	if strings.EqualFold(opts.Profile, "technical") {
+	if isTech {
 		if !opts.Tokenizer.NormalizeHomoglyphs {
 			tokOpts.NormalizeHomoglyphs = true
 		}
@@ -856,7 +1011,7 @@ func (l *Lemmatizer) LemmatizeAllWithOptions(text string, opts KeyOptions) (lemT
 }
 
 func keyOptionsActive(opts KeyOptions) bool {
-	return strings.EqualFold(opts.Profile, "technical") ||
+	return normalizeKeyProfile(opts.Profile) == "technical" ||
 		opts.Tokenizer.NormalizeHomoglyphs ||
 		opts.Tokenizer.SplitHyphens ||
 		opts.Tokenizer.SplitNumberUnit ||
@@ -920,9 +1075,19 @@ func (l *Lemmatizer) keyFromTokens(toks []TechToken, opts KeyOptions, stop map[s
 			continue
 		}
 
-		// Technical atomic tokens (decimals, dims, б/у, 12 В, m.2, c++, 18+) are NEVER dropped as stop words
-		// and never distorted by lemmatization or adj_to_noun.
+		// Technical atomic tokens (decimals, dims, б/у, 12 В, m.2, c++, 18+) are NEVER dropped by default
+		// stop words and never distorted by lemmatization or adj_to_noun.
+		// However, when a caller explicitly passes custom opts.StopWords containing a numeric token
+		// (e.g. stopwords={"2026"} to strip year markers), respect it unless protected in opts.KeepWords.
 		if tk.IsTech {
+			if tk.IsNum && opts.StopWords != nil {
+				_, keepTech := opts.KeepWords[t]
+				if !keepTech {
+					if _, dropNum := opts.StopWords[t]; dropNum {
+						continue
+					}
+				}
+			}
 			if pendingPrep != "" {
 				addKey(pendingPrep + "_" + t)
 				pendingPrep = ""

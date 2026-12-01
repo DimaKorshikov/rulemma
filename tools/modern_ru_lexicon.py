@@ -80,6 +80,12 @@ MODERN_OC_FORCE_FORMS: frozenset[str] = frozenset({
     "кортизола", "кортизол",
     "буста", "бусте", "бусту", "бустом",
     "чела", "челу", "челом", "челы", "челов",
+    # v0.5.0: dominant technical/general nouns & official abbreviations over rare OC homonyms
+    "излив", "излива", "изливу", "изливом", "изливе", "изливы", "изливов",
+    "вырыв", "вырыва", "вырыву", "вырывом", "вырыве",
+    "пеллета", "пеллеты", "пеллете", "пеллету", "пеллетой", "пеллет", "пеллетам", "пеллетами", "пеллетах",
+    "кофемашина", "кофемашины", "кофемашине", "кофемашину", "кофемашиной", "кофемашин", "кофемашинам", "кофемашинами", "кофемашинах",
+    "инн",
 })
 
 
@@ -468,6 +474,13 @@ MODERN_NOUNS: tuple[ModernNounSpec, ...] = (
     ModernNounSpec("большегруз", "masc", force=True),
     ModernNounSpec("волонтерство", "neut", kind="sgtm", force=True),
     ModernNounSpec("деменция", "femn", force=True),
+    # v0.5.0: everyday & technical nouns missing paradigms in OpenCorpora
+    ModernNounSpec("пеллета", "femn", force=True),
+    ModernNounSpec("излив", "masc", force=True),
+    ModernNounSpec("вырыв", "masc", force=True),
+    ModernNounSpec("тэн", "masc", force=True),
+    ModernNounSpec("хаб", "masc", force=True),
+    ModernNounSpec("кофемашина", "femn", force=True),
     ModernNounSpec("нутрициолог", "masc", anim=True, force=True),
     ModernNounSpec("трихолог", "masc", anim=True, force=True),
     ModernNounSpec("сомнолог", "masc", anim=True, force=True),
@@ -877,6 +890,17 @@ MODERN_INVARIABLES: tuple[tuple[str, str], ...] = (
     ("гпу", "NOUN"),
     ("бп", "NOUN"),
     ("тэц", "NOUN"),
+    # v0.5.0: additional general-language Russian technical & official invariable abbreviations
+    ("пнд", "NOUN"),
+    ("пдф", "NOUN"),
+    ("пнг", "NOUN"),
+    ("бу", "NOUN"),
+    ("инн", "NOUN"),
+    ("осаго", "NOUN"),
+    ("каско", "NOUN"),
+    ("снилс", "NOUN"),
+    ("огрн", "NOUN"),
+    ("дпс", "NOUN"),
 )
 
 

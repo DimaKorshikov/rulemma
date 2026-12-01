@@ -12,6 +12,14 @@ package main
 /*
 #include <stdlib.h>
 #include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+extern void rulemma_free_str(char* p);
+#ifdef __cplusplus
+}
+#endif
 */
 import "C"
 
@@ -48,6 +56,17 @@ func setErr(err error) {
 		lastErr = ""
 	}
 	lastErrMu.Unlock()
+}
+
+func setOutErr(outErr **C.char, err error) {
+	setErr(err)
+	if outErr != nil {
+		if err != nil {
+			*outErr = C.CString(err.Error())
+		} else {
+			*outErr = nil
+		}
+	}
 }
 
 func getLem(h int64) *rulemma.Lemmatizer {
@@ -90,12 +109,9 @@ func rulemma_last_error() *C.char {
 	return C.CString(s)
 }
 
-//export rulemma_free_str
-func rulemma_free_str(p *C.char) {
-	if p != nil {
-		C.free(unsafe.Pointer(p))
-	}
-}
+// rulemma_free_str is implemented in pure C (capi/free.c) so callers free
+// heap-allocated C strings from the library's own CRT without paying a Go CGO
+// runtime callback transition on every single call.
 
 func parseHex4(s string) (uint16, bool) {
 	if len(s) < 4 {
@@ -348,9 +364,71 @@ func rulemma_with_overrides(h C.int64_t, overridesSpec *C.char) C.int64_t {
 
 //export rulemma_with_overrides_json
 func rulemma_with_overrides_json(h C.int64_t, entriesJSON *C.char) C.int64_t {
+	return rulemma_with_overrides_json_err(h, entriesJSON, nil)
+}
+
+// rulemma_load_ex2 is the thread-safe error-reporting variant of rulemma_load_ex:
+// when outErr != nil, any error string is written to *outErr and must be freed via rulemma_free_str.
+//
+//export rulemma_load_ex2
+func rulemma_load_ex2(dataDir *C.char, overridesSpec *C.char, outErr **C.char) C.int64_t {
+	if dataDir == nil {
+		setOutErr(outErr, errors.New("dataDir must not be NULL"))
+		return 0
+	}
+	dir := C.GoString(dataDir)
+	paths, err := parseOverridesPathsC(overridesSpec)
+	if err != nil {
+		setOutErr(outErr, err)
+		return 0
+	}
+	lem, err := rulemma.LoadWithOverrides(dir, paths...)
+	if err != nil {
+		setOutErr(outErr, err)
+		return 0
+	}
+	setOutErr(outErr, nil)
+	id := atomic.AddInt64(&nextID, 1)
+	handlesMu.Lock()
+	handles[id] = lem
+	handlesMu.Unlock()
+	return C.int64_t(id)
+}
+
+// rulemma_with_overrides_err is the thread-safe error-reporting variant of rulemma_with_overrides.
+//
+//export rulemma_with_overrides_err
+func rulemma_with_overrides_err(h C.int64_t, overridesSpec *C.char, outErr **C.char) C.int64_t {
 	lem := getLem(int64(h))
 	if lem == nil {
-		setErr(errInvalidHandle)
+		setOutErr(outErr, errInvalidHandle)
+		return 0
+	}
+	paths, err := parseOverridesPathsC(overridesSpec)
+	if err != nil {
+		setOutErr(outErr, err)
+		return 0
+	}
+	child, err := lem.WithOverrides(paths...)
+	if err != nil {
+		setOutErr(outErr, err)
+		return 0
+	}
+	setOutErr(outErr, nil)
+	id := atomic.AddInt64(&nextID, 1)
+	handlesMu.Lock()
+	handles[id] = child
+	handlesMu.Unlock()
+	return C.int64_t(id)
+}
+
+// rulemma_with_overrides_json_err is the thread-safe error-reporting variant of rulemma_with_overrides_json.
+//
+//export rulemma_with_overrides_json_err
+func rulemma_with_overrides_json_err(h C.int64_t, entriesJSON *C.char, outErr **C.char) C.int64_t {
+	lem := getLem(int64(h))
+	if lem == nil {
+		setOutErr(outErr, errInvalidHandle)
 		return 0
 	}
 	var entries map[string]string
@@ -358,16 +436,16 @@ func rulemma_with_overrides_json(h C.int64_t, entriesJSON *C.char) C.int64_t {
 		var err error
 		entries, err = parseOverridesJSONC(C.GoString(entriesJSON))
 		if err != nil {
-			setErr(err)
+			setOutErr(outErr, err)
 			return 0
 		}
 	}
 	child, err := lem.WithOverridesMap(entries)
 	if err != nil {
-		setErr(err)
+		setOutErr(outErr, err)
 		return 0
 	}
-	setErr(nil)
+	setOutErr(outErr, nil)
 	id := atomic.AddInt64(&nextID, 1)
 	handlesMu.Lock()
 	handles[id] = child
@@ -973,6 +1051,129 @@ func rulemma_preposition(prep *C.char, nextWord *C.char) *C.char {
 		nw = C.GoString(nextWord)
 	}
 	return C.CString(rulemma.Preposition(C.GoString(prep), nw))
+}
+
+//export rulemma_version_info_json
+func rulemma_version_info_json(h C.int64_t) *C.char {
+	lem := getLem(int64(h))
+	if lem == nil {
+		return nil
+	}
+	b, _ := json.Marshal(lem.VersionInfo())
+	return C.CString(string(b))
+}
+
+//export rulemma_fingerprint
+func rulemma_fingerprint(h C.int64_t, optsJSON *C.char) *C.char {
+	lem := getLem(int64(h))
+	if lem == nil {
+		return nil
+	}
+	opts := decodeKeyOptionsC(optsJSON)
+	return C.CString(lem.Fingerprint(opts))
+}
+
+// rulemma_normalize_homoglyphs_batch takes a UTF-8 JSON array of strings (preserving
+// embedded newlines, empty strings, and 1-to-1 length), normalizes mixed-script homoglyphs
+// in parallel, and returns a UTF-8 JSON array of normalized strings.
+//
+//export rulemma_normalize_homoglyphs_batch
+func rulemma_normalize_homoglyphs_batch(payload *C.char, payloadLen C.int, workers C.int, outLen *C.int) *C.char {
+	if payloadLen <= 0 || payload == nil {
+		b := []byte("[]")
+		if outLen != nil {
+			*outLen = C.int(len(b))
+		}
+		return C.CString(string(b))
+	}
+	raw := C.GoBytes(unsafe.Pointer(payload), payloadLen)
+	var items []string
+	if err := json.Unmarshal(raw, &items); err != nil {
+		setErr(fmt.Errorf("normalize_homoglyphs_batch json: %w", err))
+		if outLen != nil {
+			*outLen = 0
+		}
+		return nil
+	}
+	out := rulemma.NormalizeHomoglyphsBatch(items, int(workers))
+	if out == nil {
+		out = []string{}
+	}
+	b, err := json.Marshal(out)
+	if err != nil {
+		setErr(err)
+		if outLen != nil {
+			*outLen = 0
+		}
+		return nil
+	}
+	if outLen != nil {
+		*outLen = C.int(len(b))
+	}
+	return C.CString(string(b))
+}
+
+//export rulemma_noun_to_adjs
+func rulemma_noun_to_adjs(h C.int64_t, noun *C.char) *C.char {
+	lem := getLem(int64(h))
+	if lem == nil {
+		return nil
+	}
+	adjs := lem.NounToAdjs(C.GoString(noun))
+	if adjs == nil {
+		adjs = []string{}
+	}
+	b, _ := json.Marshal(adjs)
+	return C.CString(string(b))
+}
+
+//export rulemma_adj_noun_pairs_json
+func rulemma_adj_noun_pairs_json(h C.int64_t) *C.char {
+	lem := getLem(int64(h))
+	if lem == nil {
+		return nil
+	}
+	b, _ := json.Marshal(lem.AdjNounPairs())
+	return C.CString(string(b))
+}
+
+// rulemma_is_known_batch takes a UTF-8 JSON array of words (preserving empty strings
+// and 1-to-1 item count) and returns a byte sequence of '1'/'0' flags of exact length len(words).
+//
+//export rulemma_is_known_batch
+func rulemma_is_known_batch(h C.int64_t, payload *C.char, payloadLen C.int, outLen *C.int) *C.char {
+	lem := getLem(int64(h))
+	if lem == nil {
+		return nil
+	}
+	if payloadLen <= 0 || payload == nil {
+		if outLen != nil {
+			*outLen = 0
+		}
+		return C.CString("")
+	}
+	raw := C.GoBytes(unsafe.Pointer(payload), payloadLen)
+	var words []string
+	if err := json.Unmarshal(raw, &words); err != nil {
+		setErr(fmt.Errorf("is_known_batch json: %w", err))
+		if outLen != nil {
+			*outLen = 0
+		}
+		return nil
+	}
+	known := lem.IsKnownBatch(words)
+	buf := make([]byte, len(known))
+	for i, ok := range known {
+		if ok {
+			buf[i] = '1'
+		} else {
+			buf[i] = '0'
+		}
+	}
+	if outLen != nil {
+		*outLen = C.int(len(buf))
+	}
+	return C.CString(string(buf))
 }
 
 func main() {}

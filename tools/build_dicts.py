@@ -145,6 +145,8 @@ CORE_EXTRA_WORDS: tuple[str, ...] = (
     "нажимаем", "попробуем", "ставим",
     "поэтому", "соответственно", "кстати", "немножко", "собственно", "вполне", "причем", "ведь",
     "нашли", "пришли", "зашли", "пошли", "ушли", "вышли", "сошли", "нашла", "нашло",
+    # v0.5.0: general Russian forms
+    "перечень", "перечней",
 )
 
 # Common Russian product types missing or lacking gender/number in raw types.json.
@@ -173,6 +175,8 @@ REQUIRED_TYPES: dict[str, tuple[str, str]] = {
     "угги": ("", "plur"),
     "лосины": ("", "plur"),
     "тайтсы": ("", "plur"),
+    "дин-рейка": ("femn", "sing"),
+    "худи": ("neut", "sing"),
 }
 
 # Major Russian hyphenated cities & compound toponyms (all standard oblique cases) so Word()
@@ -649,6 +653,21 @@ def smart_lemmatize(
                 if wn[:-len(sw)] == top_nf[:-len(sl)]:
                     stats["fix_oov_suppletive_tail"] += 1
                     return wn
+        # v0.5.0: Also catch oblique plural/case forms of *-лет words hallucinated as *-год
+        # (e.g. пеллетах->пелгод, каллетах->калгод, роллетами->ролгод).
+        if len(top_nf) >= 4 and top_nf.endswith("год") and wn.startswith(top_nf[:-3] + "лет"):
+            stats["fix_oov_suppletive_tail"] += 1
+            return wn
+        # v0.5.0: Guard against fake feminine Name (-а) hallucinated on non-dictionary -овой/-евой/-ной adjectives
+        # (e.g. семенной->семенна, нитевой->нитева, ветвевой->ветвева, липоевой->липоева, койевой->койева).
+        if (
+            wn.endswith(("овой", "евой", "ной"))
+            and len(wn) >= 6
+            and top_nf == wn[:-2] + "а"
+            and "Name" in top.tag
+        ):
+            stats["fix_oov_fake_femn_name"] += 1
+            return wn
 
     # Rule 1: OOV Predictor Guards (not pure DictionaryAnalyzer / KnownPrefixAnalyzer!)
     if not top_known:
@@ -726,6 +745,12 @@ def smart_lemmatize(
                 stats["fix_oov_compound_om"] += 1
                 return wn
 
+        # 1j (v0.5.0). Never truncate a 4+-letter OOV word to a <=2-letter invented stem
+        #     (e.g. сеам->се, теам->те, ноах->но, мпом->мп, фгом->фг).
+        if len(wn) >= 4 and len(top_nf) <= 2:
+            stats["fix_oov_short_trunc"] += 1
+            return wn
+
         stats["oov_regular_inflect"] += 1
         return top_nf
 
@@ -760,6 +785,21 @@ def smart_lemmatize(
     if len(wn) <= 3 and "Infr" in top.tag and "plur" in top.tag and "gent" in top.tag:
         stats["fix_known_short_infr"] += 1
         return wn
+
+    # 2.0c (v0.5.0): Colloquial/archaic V-ej comparative (перечней->перечный) loses to real NOUN,inan,plur,gent (перечень)
+    if top.tag.POS == "COMP" and "V-ej" in top.tag:
+        alt_noun = [
+            p for p in parses
+            if has_pure_dict_parse(p)
+            and p.tag.POS == "NOUN"
+            and "inan" in p.tag
+            and "plur" in p.tag
+            and "gent" in p.tag
+            and p.score >= 0.35
+        ]
+        if alt_noun:
+            stats["fix_comp_vej_vs_noun"] += 1
+            return norm_yo(alt_noun[0].normal_form)
 
     # Keep high-confidence full adjectives as adjectives (детская->детский, красная->красный)
     if top.tag.POS == "ADJF" and top.score >= 0.35:
@@ -1361,6 +1401,7 @@ def build_paradigms(
         "буст", "гайд", "джун", "чел", "крипта", "ламинат", "оверлок",
         "небулайзер", "райдер", "зум", "гейминг", "ютуб", "кортизол", "опарыш",
         "люксовый", "пудровый", "шаровой", "цельнозерновой", "трендовый",
+        "пеллета", "излив", "вырыв", "тэн", "хаб", "кофемашина",
     }
     for lm in modern_noun_specs:
         cand_lemmas.add(lm)
@@ -1785,6 +1826,13 @@ def main() -> None:
             and (not oc_known(base) or not any(g in pb.tag for g in ("Name", "Patr")))
             and any(norm_yo(p.normal_form) == base and "gent" in p.tag for p in morph.parse(w))
         ):
+            # v0.5.0: When base is a real OpenCorpora noun (e.g. хорёк -> gent хорька, NOT хорека),
+            # verify that w actually matches its inflected singular genitive (prevents fleeting-vowel
+            # collisions like хорека -> хорек).
+            if oc_known(base):
+                gent_inf = pb.inflect({"gent", "sing"})
+                if not gent_inf or norm_yo(gent_inf.word.lower()) != w:
+                    continue
             clean_lemmas[w] = base
             stats["fix_oov_masc_gent_self_lemma"] += 1
 
@@ -2070,18 +2118,47 @@ def main() -> None:
             clean_adj[k] = v
             prtf_adj_added += 1
 
-    # Merge required product types (fills missing or empty gender/number entries like кофемашина, мфу)
+    # Merge required product types (fills missing or fixes known broken gender/number entries)
     clean_types: dict[str, tuple[str, str]] = {
         k.lower(): (str(v.get("gender") or ""), str(v.get("number") or ""))
         for k, v in raw_types.items()
         if k
     }
+    # v0.5.0: Fix single-word singular types whose raw gender came from an oblique homonym
+    # (e.g. парка->masc from парк, гарнитура->masc, бита->masc, улей->femn, фата->masc).
+    types_gender_fixed = 0
+    for t_name, (t_gen, t_num) in list(clean_types.items()):
+        if t_num != "sing" or " " in t_name or "-" in t_name:
+            continue
+        tn = norm_yo(t_name)
+        nom_genders = {
+            str(p.tag.gender)
+            for p in morph.parse(t_name)
+            if has_pure_dict_parse(p)
+            and p.tag.POS == "NOUN"
+            and "inan" in p.tag
+            and "sing" in p.tag
+            and "nomn" in p.tag
+            and norm_yo(p.normal_form) == tn
+            and p.tag.gender in ("masc", "femn", "neut")
+        }
+        if len(nom_genders) == 1:
+            true_g = next(iter(nom_genders))
+            if true_g != t_gen:
+                clean_types[t_name] = (true_g, "sing")
+                types_gender_fixed += 1
+    stats["fix_types_gender"] = types_gender_fixed
     for t_name, (t_gen, t_num) in REQUIRED_TYPES.items():
-        cur = clean_types.get(t_name)
-        if cur is None or not cur[1]:
-            clean_types[t_name] = (t_gen, t_num)
+        clean_types[t_name] = (t_gen, t_num)
 
     # Build v0.3 compact morphology, homonym candidates, and inflection paradigms
+    bad_let_god = [
+        (w, l) for w, l in clean_lemmas.items()
+        if "лет" in w and "год" in l and w != "лет" and not w.endswith("летие")
+    ]
+    if bad_let_god:
+        raise RuntimeError(f"Broken *лет*->*год* entries detected in clean_lemmas: {bad_let_god[:10]}")
+
     print("[build] Building v0.3 morph.tsv.gz & alt_lemmas.tsv.gz...", flush=True)
     morph_map, alt_map = build_morph_and_alt_lemmas(clean_lemmas, clean_types, morph)
     print(f"[build] morph={len(morph_map):,}, alt_lemmas={len(alt_map):,} ({time.monotonic()-t0:.1f}s)", flush=True)

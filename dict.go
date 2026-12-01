@@ -39,6 +39,36 @@ type Manifest struct {
 	SHA256           map[string]string `json:"sha256"`
 }
 
+func (m *Manifest) clone() *Manifest {
+	if m == nil {
+		return nil
+	}
+	cp := &Manifest{
+		SchemaVersion:    m.SchemaVersion,
+		DictVersion:      m.DictVersion,
+		EngineMinVersion: m.EngineMinVersion,
+	}
+	if m.Files != nil {
+		cp.Files = make(map[string]string, len(m.Files))
+		for k, v := range m.Files {
+			cp.Files[k] = v
+		}
+	}
+	if m.Counts != nil {
+		cp.Counts = make(map[string]int, len(m.Counts))
+		for k, v := range m.Counts {
+			cp.Counts[k] = v
+		}
+	}
+	if m.SHA256 != nil {
+		cp.SHA256 = make(map[string]string, len(m.SHA256))
+		for k, v := range m.SHA256 {
+			cp.SHA256[k] = v
+		}
+	}
+	return cp
+}
+
 // LoadManifest reads data/manifest.json from dataDir.
 func LoadManifest(dataDir string) (*Manifest, error) {
 	return LoadManifestFS(os.DirFS(dataDir))

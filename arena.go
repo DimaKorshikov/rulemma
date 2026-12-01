@@ -320,6 +320,28 @@ func (m *compactStrMap) Get(key string) (string, bool) {
 	}
 }
 
+// ForEach invokes fn for every key-value pair stored in the map.
+func (m *compactStrMap) ForEach(fn func(k, v string)) {
+	if m == nil || fn == nil {
+		return
+	}
+	arenaStr := m.arenaStr
+	if arenaStr == "" && len(m.arena) > 0 {
+		arenaStr = string(m.arena)
+	}
+	for _, s := range m.slots {
+		if s.keyOff == 0 {
+			continue
+		}
+		k := arenaStr[s.keyOff : s.keyOff+uint32(s.keyLen)]
+		v := arenaStr[s.valOff : s.valOff+uint32(s.valLen)]
+		fn(k, v)
+	}
+	for k, v := range m.overflow {
+		fn(k, v)
+	}
+}
+
 // --- compactU32Map: pointer-free byte arena + open-addressed hash table (string -> uint32) ---
 
 type u32Slot struct {

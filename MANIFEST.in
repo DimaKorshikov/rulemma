@@ -1,0 +1,25 @@
+include LICENSE
+include THIRD_PARTY_LICENSES
+include README.md
+include CHANGELOG.md
+include CONTRIBUTING.md
+include go.mod
+include pyproject.toml
+include setup.py
+include *.go
+exclude *_test.go
+include capi/*.go
+include capi/*.c
+include data/embed.go
+include data/embed_core.go
+include data/manifest.json
+include data/overrides.tsv
+include data/lemmas.tsv.gz
+include data/adj_forms.tsv.gz
+include data/types.tsv.gz
+include data/adj_noun.tsv.gz
+include data/morph.tsv.gz
+include data/alt_lemmas.tsv.gz
+include data/paradigms.tsv.gz
+recursive-include python/rulemma *.py
+global-exclude *.so *.dylib *.dll *.h *.pyc *.pyo __pycache__ .DS_Store

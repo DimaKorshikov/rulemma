@@ -1,13 +1,14 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77.0.3", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "rulemma"
-version = "0.4.4"
-description = "Быстрый лемматизатор русского языка и e-commerce запросов на Go с нативными Python-биндингами (CGO), дедупликацией ключей и словарём adj->noun"
-readme = "README.md"
-license = {file = "LICENSE"}
+version = "0.5.0"
+description = "Быстрый лемматизатор русского языка и e-commerce запросов на Go с нативными Python-биндингами (CGO), дедупликацией ключей, морфоанализом и склонением"
+readme = {file = "README.md", content-type = "text/markdown"}
+license = "MIT"
+license-files = ["LICENSE", "THIRD_PARTY_LICENSES"]
 requires-python = ">=3.9"
 authors = [
   {name = "Коршиков Дмитрий (Dmitry Korshikov)"},
@@ -21,8 +22,14 @@ classifiers = [
   "Natural Language :: Russian",
   "Operating System :: POSIX :: Linux",
   "Operating System :: MacOS",
+  "Operating System :: Microsoft :: Windows",
   "Programming Language :: Go",
   "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.9",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
   "Topic :: Text Processing :: Linguistic",
 ]
 
@@ -41,4 +48,13 @@ where = ["python"]
 include = ["rulemma*"]
 
 [tool.setuptools.package-data]
-rulemma = ["*.so", "*.dylib", "*.dll", "data/*.gz", "data/*.tsv", "data/manifest.json"]
+rulemma = [
+  "*.so",
+  "*.dylib",
+  "*.dll",
+  "LICENSE",
+  "THIRD_PARTY_LICENSES",
+  "data/*.gz",
+  "data/*.tsv",
+  "data/manifest.json",
+]

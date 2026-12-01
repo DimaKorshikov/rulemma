@@ -1,0 +1,108 @@
+THIRD-PARTY LICENSES AND DATA ATTRIBUTION FOR RULEMMA
+=====================================================
+
+The source code of `rulemma` (Go engine, C-ABI, Python bindings, CLI, WebAssembly
+bridge, dictionary build scripts, tests, and examples) is licensed under the MIT
+License (see `LICENSE`).
+
+Binary distributions (wheels, shared libraries, WebAssembly builds) and bundled
+dictionary tables include or derive from third-party components and open linguistic
+resources listed below.
+
+------------------------------------------------------------------------
+1. Derived Russian Morphological & Dictionary Tables (`data/*.tsv.gz`)
+------------------------------------------------------------------------
+Files:
+  - data/lemmas.tsv.gz
+  - data/adj_forms.tsv.gz
+  - data/types.tsv.gz
+  - data/adj_noun.tsv.gz
+  - data/morph.tsv.gz
+  - data/alt_lemmas.tsv.gz
+  - data/paradigms.tsv.gz
+
+Upstream source:
+  - OpenCorpora Russian Morphological Dictionary (https://opencorpora.org/)
+    accessed via `pymorphy3-dicts-ru` (2.4.417150.4580142) / OpenCorpora XML.
+
+Upstream license:
+  - Creative Commons Attribution-ShareAlike 3.0 Unported (CC BY-SA 3.0)
+    https://creativecommons.org/licenses/by-sa/3.0/
+
+Transformations applied by `tools/build_dicts.py` and `tools/build_adj_noun.py`:
+  - Filtered Cyrillic vocabulary and cleaned OOV predictor artifacts, archaic
+    homonyms, and spurious proper-noun collisions;
+  - Normalized full adjectival participles (`PRTF`) to masculine singular
+    nominative forms and expanded agreement paradigms (`adj_forms.tsv.gz`);
+  - Encoded compact 32-bit grammatical tag bitmasks (`morph.tsv.gz`), homonym
+    candidate lists (`alt_lemmas.tsv.gz`), and deduplicated suffix inflection
+    paradigms (`paradigms.tsv.gz`);
+  - Merged original MIT-licensed modern Russian vocabulary (`tools/modern_ru_lexicon.py`)
+    and general-language overrides (`data/overrides.tsv`).
+
+Redistribution notice:
+  - Any redistribution of the derived dictionary tables in `data/*.tsv.gz` must
+    preserve attribution to OpenCorpora and comply with CC BY-SA 3.0 for the
+    OpenCorpora-derived portions of those tables.
+
+------------------------------------------------------------------------
+2. Original Overrides & Modern Russian Lexicon
+------------------------------------------------------------------------
+Files:
+  - data/overrides.tsv
+  - data/manifest.json
+  - tools/modern_ru_lexicon.py
+
+License:
+  - MIT License (Copyright (c) 2026 Dmitry Korshikov, see `LICENSE`).
+
+------------------------------------------------------------------------
+3. External Evaluation References (Not Bundled in Packages)
+------------------------------------------------------------------------
+  - Unicode CLDR 49 (`common/main/ru.xml`, https://cldr.unicode.org/) —
+    Unicode License v3 (`Unicode-3.0`, https://www.unicode.org/license.txt).
+    Used strictly as an offline reference to verify SI/IT unit counting rules
+    in `tests/`; no CLDR data files are bundled in wheels, sdist, or WASM.
+  - Universal Dependencies Russian-GSD / Russian-Taiga r2.18 (CC BY-SA 4.0)
+    and UniMorph Russian (CC BY-SA 3.0) — used strictly offline for read-only
+    quality evaluation; not bundled in distributions.
+
+------------------------------------------------------------------------
+4. Go Runtime & Standard Library (Bundled in Prebuilt Binaries / Wheels / WASM)
+------------------------------------------------------------------------
+Components:
+  - Go standard library and runtime compiled into `librulemma.so`,
+    `librulemma.dylib`, `rulemma.dll`, CLI binary, and `.wasm` modules.
+
+License:
+  - BSD-3-Clause License (https://go.dev/LICENSE)
+
+Full Go License Text:
+
+  Copyright (c) 2009 The Go Authors. All rights reserved.
+
+  Redistribution and use in source and binary forms, with or without
+  modification, are permitted provided that the following conditions are
+  met:
+
+     * Redistributions of source code must retain the above copyright
+  notice, this list of conditions and the following disclaimer.
+     * Redistributions in binary form must reproduce the above
+  copyright notice, this list of conditions and the following disclaimer
+  in the documentation and/or other materials provided with the
+  distribution.
+     * Neither the name of Google Inc. nor the names of its
+  contributors may be used to endorse or promote products derived from
+  this software without specific prior written permission.
+
+  THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+  "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+  LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+  A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+  OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+  SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+  LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+  DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+  THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+  (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+  OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.

@@ -5,6 +5,7 @@ from .client import (
     GENERAL_STOP_WORDS,
     RuLemma,
     normalize_homoglyphs,
+    normalize_homoglyphs_batch,
     normalize_phrase,
     pluralize_form,
     preposition,
@@ -17,9 +18,10 @@ __all__ = [
     "ECOMMERCE_STOP_WORDS",
     "normalize_phrase",
     "normalize_homoglyphs",
+    "normalize_homoglyphs_batch",
     "pluralize_form",
     "preposition",
     "__version__",
 ]
-__version__ = "0.4.4"
+__version__ = "0.5.0"
 __authors__ = ("Коршиков Дмитрий", "Gemini")

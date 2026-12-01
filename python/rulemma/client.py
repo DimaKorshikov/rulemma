@@ -7,6 +7,7 @@ bypassing Python's GIL for high-throughput query and catalog processing.
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import math
 import os
@@ -180,11 +181,70 @@ def preposition(prep: str, next_word: str) -> str:
     return _match_casing(p, chosen)
 
 
-def _parse_semver(v: str) -> tuple[int, int, int]:
-    m = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)", v.strip())
+_SEMVER_RE = re.compile(
+    r"^v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)"
+    r"(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?"
+    r"(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$",
+    re.ASCII,
+)
+
+
+def _parse_semver(v: str) -> tuple[int, int, int, tuple[tuple[int, int | str], ...] | None]:
+    """Parse SemVer 2.0 version string (including optional pre-release & build metadata)."""
+    m = _SEMVER_RE.fullmatch(v.strip())
     if not m:
         raise ValueError(f"Invalid semantic version: {v!r}")
-    return int(m.group(1)), int(m.group(2)), int(m.group(3))
+    major, minor, patch = int(m.group(1)), int(m.group(2)), int(m.group(3))
+    pre_raw = m.group(4)
+    if pre_raw is None:
+        return (major, minor, patch, None)
+    parts: list[tuple[int, int | str]] = []
+    for ident in pre_raw.split("."):
+        if ident.isascii() and ident.isdigit():
+            if len(ident) > 1 and ident.startswith("0"):
+                raise ValueError(f"Invalid SemVer pre-release numeric identifier with leading zero: {v!r}")
+            parts.append((0, int(ident)))
+        else:
+            parts.append((1, ident))
+    return (major, minor, patch, tuple(parts))
+
+
+def _semver_lt(a: str, b: str) -> bool:
+    """Return True if SemVer 2.0 string a < b (pre-release < release, build metadata ignored)."""
+    ma, mia, pa, pra = _parse_semver(a)
+    mb, mib, pb, prb = _parse_semver(b)
+    if (ma, mia, pa) != (mb, mib, pb):
+        return (ma, mia, pa) < (mb, mib, pb)
+    if pra is None and prb is None:
+        return False
+    if pra is None:
+        return False
+    if prb is None:
+        return True
+    return pra < prb
+
+
+def _parse_dict_version(v: str) -> tuple[int, ...]:
+    s = v.strip()
+    if not re.fullmatch(r"[0-9]+(?:\.[0-9]+)*", s, re.ASCII):
+        raise ValueError(f"Invalid dictionary version: {v!r}")
+    return tuple(int(p) for p in s.split("."))
+
+
+def _file_sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def normalize_homoglyphs_batch(texts: Iterable[str]) -> list[str]:
+    """Pure-Python convenience wrapper for batch homoglyph normalization.
+
+    For high-throughput parallel Go processing (20M+ queries), prefer `lem.normalize_homoglyphs_batch(texts)`.
+    """
+    return [normalize_homoglyphs(t) for t in texts]
 
 
 def normalize_phrase(text: str, *, keep_yo: bool = False) -> str:
@@ -240,6 +300,10 @@ class RuLemma:
         prefer_native: bool = True,
         min_version: str | None = None,
         strict_version: bool = False,
+        min_dict_version: str | None = None,
+        require_native: bool = False,
+        expected_abi: int | None = None,
+        require_manifest: bool = False,
     ) -> None:
         self.data_dir = str(_find_data_dir(data_dir))
         self.overrides_paths: tuple[str, ...] = _normalize_overrides_arg(overrides)
@@ -252,6 +316,9 @@ class RuLemma:
         self._closed: bool = False
         self.binary: str | None = None
         self._manifest: dict[str, Any] | None = None
+        self._lib_sha256: str | None = None
+        self._cli_info: dict[str, Any] | None = None
+        self._cli_version: str | None = None
 
         manifest_path = Path(self.data_dir) / "manifest.json"
         if manifest_path.is_file():
@@ -276,35 +343,147 @@ class RuLemma:
 
         if self._native is None and self.binary is None:
             raise FileNotFoundError(
-                "Neither librulemma.so nor rulemma CLI binary found. "
-                "Build them with: make build (requires Go 1.21+)."
+                "Neither librulemma shared library nor rulemma CLI binary found. "
+                "Install a prebuilt wheel or build with: make build (requires Go 1.23+)."
             )
 
-        self._validate_versions(min_version=min_version, strict_version=strict_version)
+        if self._native is None and self.binary is not None:
+            self._cli_info, self._cli_version = self._probe_cli_info()
 
-    def _validate_versions(self, *, min_version: str | None, strict_version: bool) -> None:
+        self._validate_versions(
+            min_version=min_version,
+            strict_version=strict_version,
+            min_dict_version=min_dict_version,
+            require_native=require_native,
+            expected_abi=expected_abi,
+            require_manifest=require_manifest,
+        )
+
+    def _probe_cli_info(self, opts: dict[str, Any] | None = None) -> tuple[dict[str, Any] | None, str | None]:
+        """Query the active CLI binary for version_info / fingerprint via `rulemma info --json`."""
+        if not self.binary:
+            return None, None
+        cmd = [self.binary, "info", "--data", self.data_dir, "--json", "--no-preload"]
+        for ov in self.overrides_paths:
+            cmd.extend(["--overrides", ov])
+        if opts is not None:
+            cmd.extend(["--opts-json", json.dumps(opts, ensure_ascii=False)])
+        proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+        if proc.returncode == 0 and proc.stdout.strip():
+            try:
+                parsed = json.loads(proc.stdout)
+                if isinstance(parsed, dict):
+                    vi = parsed.get("version_info")
+                    ver = str(vi.get("version", "")).strip() if isinstance(vi, dict) else ""
+                    return parsed, (ver or None)
+            except Exception as exc:
+                raise RuntimeError(f"rulemma CLI returned invalid JSON from `info --json`: {exc}") from exc
+
+        stderr_msg = (proc.stderr or proc.stdout or "").strip()
+        first_line = stderr_msg.splitlines()[0].strip() if stderr_msg else ""
+        unsupported_flag = proc.returncode == 2 and first_line in (
+            "flag provided but not defined: -json",
+            "flag provided but not defined: -no-preload",
+            "flag provided but not defined: -opts-json",
+        )
+        if opts is not None:
+            if unsupported_flag:
+                raise RuntimeError(
+                    f"Active rulemma CLI binary ({self.binary}) does not support `info --json --opts-json` "
+                    "(requires rulemma CLI v0.5.0+)."
+                )
+            raise RuntimeError(f"rulemma CLI `info --json` failed (exit {proc.returncode}): {stderr_msg}")
+
+        # Fallback to `rulemma version` ONLY for older CLI binaries (< v0.5.0) lacking `--json`/`--no-preload`.
+        # Any dictionary/override load error from a modern CLI must surface immediately rather than be hidden.
+        if not unsupported_flag:
+            raise RuntimeError(f"rulemma CLI failed to load dictionaries/overrides (exit {proc.returncode}): {stderr_msg}")
+
+        proc_v = subprocess.run([self.binary, "version"], capture_output=True, text=True, check=False)
+        if proc_v.returncode == 0:
+            m = re.search(r"rulemma\s+([0-9]+\.[0-9]+\.[0-9]+[^\s)]*)", proc_v.stdout)
+            if m:
+                return None, m.group(1)
+        return None, None
+
+    def _validate_versions(
+        self,
+        *,
+        min_version: str | None,
+        strict_version: bool,
+        min_dict_version: str | None = None,
+        require_native: bool = False,
+        expected_abi: int | None = None,
+        require_manifest: bool = False,
+    ) -> None:
         from . import __version__ as pkg_version
 
-        active_version = self._native.version if self._native is not None else pkg_version
-        if self._native is not None and self._manifest is not None:
-            eng_min = str(self._manifest.get("engine_min_version", "")).strip()
-            if eng_min and _parse_semver(active_version) < _parse_semver(eng_min):
-                self.close()
-                raise RuntimeError(
-                    f"Loaded librulemma {active_version} is older than manifest engine_min_version "
-                    f"{eng_min} ({self.data_dir}). Rebuild with: make build-lib"
-                )
-        if strict_version and self._native is not None and active_version != pkg_version:
+        if require_native and self._native is None:
             self.close()
             raise RuntimeError(
-                f"Version mismatch: Python package rulemma=={pkg_version} != librulemma=={active_version}. "
-                "Rebuild with: make build-lib"
+                "rulemma native backend (librulemma) is required (require_native=True), but only CLI backend was found."
             )
-        if min_version is not None:
-            if _parse_semver(active_version) < _parse_semver(min_version):
+        if expected_abi is not None and self.abi_version != int(expected_abi):
+            self.close()
+            raise RuntimeError(
+                f"rulemma ABI version mismatch: loaded abi_version={self.abi_version}, expected {expected_abi}."
+            )
+        if require_manifest:
+            if not isinstance(self._manifest, dict) or not str(self._manifest.get("dict_version", "")).strip():
                 self.close()
                 raise RuntimeError(
-                    f"rulemma version {active_version} is lower than required min_version={min_version}"
+                    f"Valid data/manifest.json with non-empty dict_version is required ({self.data_dir})."
+                )
+            if not str(self._manifest.get("engine_min_version", "")).strip():
+                self.close()
+                raise RuntimeError(
+                    f"data/manifest.json is missing required engine_min_version ({self.data_dir})."
+                )
+
+        active_version = self._native.version if self._native is not None else self._cli_version
+        if self._manifest is not None:
+            eng_min = str(self._manifest.get("engine_min_version", "")).strip()
+            if eng_min:
+                if not active_version:
+                    self.close()
+                    raise RuntimeError(
+                        f"Unable to determine active rulemma backend version to satisfy engine_min_version {eng_min}."
+                    )
+                if _semver_lt(active_version, eng_min):
+                    self.close()
+                    raise RuntimeError(
+                        f"Loaded rulemma {self.backend} {active_version} is older than manifest engine_min_version "
+                        f"{eng_min} ({self.data_dir}). Rebuild with: make build"
+                    )
+        if strict_version:
+            if not active_version or active_version != pkg_version:
+                self.close()
+                raise RuntimeError(
+                    f"Version mismatch: Python package rulemma=={pkg_version} != {self.backend}=={active_version}. "
+                    "Rebuild with: make build"
+                )
+        if min_version is not None:
+            if not active_version:
+                self.close()
+                raise RuntimeError(
+                    f"Unable to determine active rulemma {self.backend} version to satisfy min_version={min_version}"
+                )
+            if _semver_lt(active_version, min_version):
+                self.close()
+                raise RuntimeError(
+                    f"rulemma {self.backend} version {active_version} is lower than required min_version={min_version}"
+                )
+        if min_dict_version is not None:
+            cur_dv = self.dict_version
+            if not cur_dv:
+                self.close()
+                raise RuntimeError(
+                    f"Dictionary version is unavailable ({self.data_dir}), cannot satisfy min_dict_version={min_dict_version}"
+                )
+            if _parse_dict_version(cur_dv) < _parse_dict_version(min_dict_version):
+                self.close()
+                raise RuntimeError(
+                    f"rulemma dict_version {cur_dv} is older than required min_dict_version={min_dict_version}"
                 )
 
     @property
@@ -319,8 +498,10 @@ class RuLemma:
 
     @property
     def library_version(self) -> str:
-        """Return semantic version reported by the loaded native library."""
-        return self._native.version if self._native is not None else "cli"
+        """Return semantic version reported by the active native library or CLI binary."""
+        if self._native is not None:
+            return self._native.version
+        return self._cli_version or "cli"
 
     @property
     def manifest(self) -> dict[str, Any] | None:
@@ -329,27 +510,106 @@ class RuLemma:
 
     @property
     def dict_version(self) -> str:
-        """Return dictionary version from data/manifest.json (e.g. '2026.11.3')."""
+        """Return dictionary version from data/manifest.json (e.g. '2026.12.1')."""
         if self._native is not None:
             dv = self._native.dict_version(self._handle)
             if dv:
                 return dv
+        elif isinstance(self._cli_info, dict):
+            vi = self._cli_info.get("version_info")
+            if isinstance(vi, dict) and vi.get("dict_version"):
+                return str(vi["dict_version"])
         if self._manifest is not None:
             return str(self._manifest.get("dict_version", ""))
         return ""
 
     def version_info(self) -> dict[str, Any]:
-        """Return combined version metadata (package, native library, ABI, dictionary manifest)."""
+        """Return combined version, dictionary, and override provenance metadata."""
         from . import __version__ as pkg_version
+
+        go_info: dict[str, Any] = {}
+        if self._native is not None and self._handle:
+            go_info = self._native.version_info_json(self._handle)
+        elif isinstance(self._cli_info, dict) and isinstance(self._cli_info.get("version_info"), dict):
+            go_info = dict(self._cli_info["version_info"])
+
+        lib_path_str: str | None = None
+        lib_sha: str = ""
+        if self._native is not None:
+            lib_path_str = str(self._native.path)
+            if self._lib_sha256 is None:
+                try:
+                    self._lib_sha256 = _file_sha256(self._native.path)
+                except OSError:
+                    self._lib_sha256 = ""
+            lib_sha = self._lib_sha256
+        elif self.binary:
+            lib_path_str = self.binary
+            if self._lib_sha256 is None:
+                try:
+                    self._lib_sha256 = _file_sha256(Path(self.binary))
+                except OSError:
+                    self._lib_sha256 = ""
+            lib_sha = self._lib_sha256
+
+        dict_sha = str(go_info.get("dict_sha256", ""))
 
         return {
             "package_version": pkg_version,
             "library_version": self.library_version,
             "abi_version": self.abi_version,
             "dict_version": self.dict_version,
-            "dict_schema_version": self._manifest.get("schema_version") if self._manifest else None,
+            "dict_schema_version": self._manifest.get("schema_version") if self._manifest else go_info.get("dict_schema_version"),
+            "dict_sha256": dict_sha,
+            "overrides_paths": list(go_info.get("overrides_paths", list(self.overrides_paths))),
+            "overrides_sha256": str(go_info.get("overrides_sha256", "")),
+            "overrides_count": int(go_info.get("overrides_count", 0)),
+            "suffix_fallback": bool(go_info.get("suffix_fallback", True)),
+            "lib_path": lib_path_str,
+            "lib_sha256": lib_sha,
             "backend": self.backend,
         }
+
+    def fingerprint(
+        self,
+        *,
+        semantic: bool = False,
+        profile: str = "default",
+        stopwords: Iterable[str] | None = None,
+        normalize_homoglyphs: bool = False,
+        split_hyphens: bool = False,
+        split_number_unit: bool = False,
+        compact_codes: bool = False,
+        preserve_prep_bindings: bool = False,
+        bind_purpose_prep: bool = False,
+        keep_words: Iterable[str] | None = None,
+        exclude_adj_to_noun: Iterable[str] | None = None,
+    ) -> str:
+        """Return a deterministic SHA-256 hex fingerprint covering engine version, ABI,
+        dictionary table checksums, effective override layers (base + WithOverrides + WithOverridesMap),
+        and normalized key options. Matches Go `Lemmatizer.Fingerprint(opts)` bit-for-bit on both
+        native and CLI backends.
+        """
+        opts = self._build_key_opts(
+            semantic=semantic,
+            profile=profile,
+            stopwords=stopwords,
+            normalize_homoglyphs=normalize_homoglyphs,
+            split_hyphens=split_hyphens,
+            split_number_unit=split_number_unit,
+            compact_codes=compact_codes,
+            preserve_prep_bindings=preserve_prep_bindings,
+            bind_purpose_prep=bind_purpose_prep,
+            keep_words=keep_words,
+            exclude_adj_to_noun=exclude_adj_to_noun,
+        )
+        if self._native is not None and self._handle:
+            return self._native.fingerprint(self._handle, opts)
+        if self.binary:
+            info, _ = self._probe_cli_info(opts)
+            if isinstance(info, dict) and info.get("fingerprint"):
+                return str(info["fingerprint"])
+        raise RuntimeError("fingerprint() requires native backend or rulemma CLI v0.5.0+")
 
     def close(self) -> None:
         if self._native is not None and self._handle:
@@ -402,6 +662,9 @@ class RuLemma:
             child._closed = False
             child.binary = self.binary
             child._manifest = self._manifest
+            child._lib_sha256 = self._lib_sha256
+            child._cli_info = None
+            child._cli_version = None
             return child
         return RuLemma(
             data_dir=self.data_dir,
@@ -438,6 +701,9 @@ class RuLemma:
         child._closed = False
         child.binary = self.binary
         child._manifest = self._manifest
+        child._lib_sha256 = self._lib_sha256
+        child._cli_info = None
+        child._cli_version = None
         return child
 
     @contextlib.contextmanager
@@ -651,6 +917,36 @@ class RuLemma:
         """Return True when token is directly present in overrides or the base dictionary."""
         _, src = self.lookup_word(token)
         return src in ("override", "dict")
+
+    def is_known_batch(self, words: Iterable[str]) -> list[bool]:
+        """Return dictionary/override membership booleans for a batch of tokens."""
+        items = list(words)
+        if not items:
+            return []
+        if self._native is not None:
+            return self._native.is_known_batch(self._handle, items)
+        raise RuntimeError("is_known_batch() requires native backend (librulemma)")
+
+    def normalize_homoglyphs_batch(self, texts: Iterable[str]) -> list[str]:
+        """Fix mixed Cyrillic+Latin homoglyphs for a batch of texts in parallel Go goroutines."""
+        items = list(texts)
+        if not items:
+            return []
+        if self._native is not None:
+            return self._native.normalize_homoglyphs_batch(items, workers=self.workers)
+        return [normalize_homoglyphs(t) for t in items]
+
+    def noun_to_adjs(self, noun: str) -> list[str]:
+        """Return sorted canonical relational adjectives mapped to noun in adj_noun.tsv.gz."""
+        if self._native is not None:
+            return self._native.noun_to_adjs(self._handle, noun)
+        raise RuntimeError("noun_to_adjs() requires native backend (librulemma)")
+
+    def adj_noun_pairs(self) -> dict[str, str]:
+        """Return a copy of the curated relational adjective -> noun mapping (adj_noun.tsv.gz)."""
+        if self._native is not None:
+            return self._native.adj_noun_pairs(self._handle)
+        raise RuntimeError("adj_noun_pairs() requires native backend (librulemma)")
 
     def lemmatize(self, text: str) -> str:
         """Return space-joined lemmas for a single string, preserving token order."""

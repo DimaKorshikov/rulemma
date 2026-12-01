@@ -73,17 +73,37 @@ type sharedTables struct {
 	paradigmMu    sync.Mutex
 	paradigmTried atomic.Bool
 	paradigmStore atomic.Pointer[paradigmStore]
+	tableSHAMu    sync.RWMutex
+	tableSHA      map[string]string
+}
+
+func (s *sharedTables) snapshotTableSHA() map[string]string {
+	if s == nil {
+		return nil
+	}
+	s.tableSHAMu.RLock()
+	defer s.tableSHAMu.RUnlock()
+	if len(s.tableSHA) == 0 {
+		return nil
+	}
+	cp := make(map[string]string, len(s.tableSHA))
+	for k, v := range s.tableSHA {
+		cp[k] = v
+	}
+	return cp
 }
 
 // Lemmatizer holds preloaded immutable dictionaries for fast concurrent Russian morphology.
 type Lemmatizer struct {
-	shared         *sharedTables
-	lemmas         *compactStrMap
-	overrides      map[string]struct{}
-	overlay        map[string]string
-	manifest       *Manifest
-	suffixFallback bool
-	overridesCount int
+	shared          *sharedTables
+	lemmas          *compactStrMap
+	overrides       map[string]struct{}
+	overlay         map[string]string
+	overridesPaths  []string
+	overridesSHA256 string
+	manifest        *Manifest
+	suffixFallback  bool
+	overridesCount  int
 }
 
 // Stats describes loaded dictionary sizes.
@@ -217,7 +237,10 @@ func loadFS(fsys fs.FS, label string, opts Options) (*Lemmatizer, error) {
 	}
 
 	manifest, _ := LoadManifestFS(fsys)
-	shared := &sharedTables{fsys: fsys}
+	shared := &sharedTables{
+		fsys:     fsys,
+		tableSHA: initTableSHA256(fsys, manifest),
+	}
 	if len(typesMap) > 0 {
 		tm := typesMap
 		shared.types.Store(&tm)
@@ -228,13 +251,19 @@ func loadFS(fsys fs.FS, label string, opts Options) (*Lemmatizer, error) {
 	if adjToNoun != nil {
 		shared.adjToNoun.Store(adjToNoun)
 	}
+	var ovPaths []string
+	if opts.ExtraOverridesPath != "" {
+		ovPaths = []string{opts.ExtraOverridesPath}
+	}
 	lem := &Lemmatizer{
-		shared:         shared,
-		lemmas:         lemmas,
-		overrides:      overrides,
-		manifest:       manifest,
-		suffixFallback: !opts.DisableSuffixFallback,
-		overridesCount: ovCnt,
+		shared:          shared,
+		lemmas:          lemmas,
+		overrides:       overrides,
+		overridesPaths:  ovPaths,
+		overridesSHA256: computeEffectiveOverridesSHA256(lemmas, overrides, nil),
+		manifest:        manifest,
+		suffixFallback:  !opts.DisableSuffixFallback,
+		overridesCount:  ovCnt,
 	}
 	if opts.PreloadAll {
 		lem.Preload()
@@ -254,6 +283,8 @@ func (l *Lemmatizer) WithOverrides(paths ...string) (*Lemmatizer, error) {
 	for k, v := range l.overlay {
 		overlay[k] = v
 	}
+	ovPaths := make([]string, 0, len(l.overridesPaths)+len(paths))
+	ovPaths = append(ovPaths, l.overridesPaths...)
 	added := 0
 	for _, p := range paths {
 		if p == "" {
@@ -263,19 +294,22 @@ func (l *Lemmatizer) WithOverrides(paths ...string) (*Lemmatizer, error) {
 		if err != nil {
 			return nil, fmt.Errorf("load overlay overrides %s: %w", p, err)
 		}
+		ovPaths = append(ovPaths, p)
 		added += n
 	}
 	if len(overlay) == 0 {
 		overlay = nil
 	}
 	return &Lemmatizer{
-		shared:         l.shared,
-		lemmas:         l.lemmas,
-		overrides:      l.overrides,
-		overlay:        overlay,
-		manifest:       l.manifest,
-		suffixFallback: l.suffixFallback,
-		overridesCount: l.overridesCount + added,
+		shared:          l.shared,
+		lemmas:          l.lemmas,
+		overrides:       l.overrides,
+		overlay:         overlay,
+		overridesPaths:  ovPaths,
+		overridesSHA256: computeEffectiveOverridesSHA256(l.lemmas, l.overrides, overlay),
+		manifest:        l.manifest,
+		suffixFallback:  l.suffixFallback,
+		overridesCount:  l.overridesCount + added,
 	}, nil
 }
 
@@ -330,14 +364,21 @@ func (l *Lemmatizer) WithOverridesMap(entries map[string]string) (*Lemmatizer, e
 	if len(overlay) == 0 {
 		overlay = nil
 	}
+	var ovPaths []string
+	if len(l.overridesPaths) > 0 {
+		ovPaths = make([]string, len(l.overridesPaths))
+		copy(ovPaths, l.overridesPaths)
+	}
 	return &Lemmatizer{
-		shared:         l.shared,
-		lemmas:         l.lemmas,
-		overrides:      l.overrides,
-		overlay:        overlay,
-		manifest:       l.manifest,
-		suffixFallback: l.suffixFallback,
-		overridesCount: l.overridesCount + added,
+		shared:          l.shared,
+		lemmas:          l.lemmas,
+		overrides:       l.overrides,
+		overlay:         overlay,
+		overridesPaths:  ovPaths,
+		overridesSHA256: computeEffectiveOverridesSHA256(l.lemmas, l.overrides, overlay),
+		manifest:        l.manifest,
+		suffixFallback:  l.suffixFallback,
+		overridesCount:  l.overridesCount + added,
 	}, nil
 }
 
@@ -352,6 +393,7 @@ func (l *Lemmatizer) LoadTable(name string, data []byte) error {
 	}
 	clean := path.Base(strings.TrimSpace(name))
 	mfs := NewMemoryFS(map[string][]byte{clean: data})
+	sumHex := sha256HexBytes(data)
 
 	switch clean {
 	case "adj_forms.tsv.gz", "adj_forms.tsv", "adj_forms.json.gz", "adj_forms.json":
@@ -359,21 +401,39 @@ func (l *Lemmatizer) LoadTable(name string, data []byte) error {
 		if err != nil {
 			return err
 		}
+		l.shared.tableSHAMu.Lock()
 		l.shared.adjForms.Store(t)
+		if l.shared.tableSHA == nil {
+			l.shared.tableSHA = make(map[string]string, 8)
+		}
+		l.shared.tableSHA["adj_forms"] = sumHex
+		l.shared.tableSHAMu.Unlock()
 		return nil
 	case "types.tsv.gz", "types.tsv", "types.json.gz", "types.json":
 		t, err := loadTypesFS(mfs)
 		if err != nil {
 			return err
 		}
+		l.shared.tableSHAMu.Lock()
 		l.shared.types.Store(&t)
+		if l.shared.tableSHA == nil {
+			l.shared.tableSHA = make(map[string]string, 8)
+		}
+		l.shared.tableSHA["types"] = sumHex
+		l.shared.tableSHAMu.Unlock()
 		return nil
 	case "adj_noun.tsv.gz", "adj_noun.tsv":
 		t, err := loadAdjNounFS(mfs)
 		if err != nil {
 			return err
 		}
+		l.shared.tableSHAMu.Lock()
 		l.shared.adjToNoun.Store(t)
+		if l.shared.tableSHA == nil {
+			l.shared.tableSHA = make(map[string]string, 8)
+		}
+		l.shared.tableSHA["adj_noun"] = sumHex
+		l.shared.tableSHAMu.Unlock()
 		return nil
 	case "morph.tsv.gz", "morph.tsv":
 		l.shared.morphMu.Lock()
@@ -386,8 +446,14 @@ func (l *Lemmatizer) LoadTable(name string, data []byte) error {
 		if cur := l.shared.morphStore.Load(); cur != nil {
 			alt = cur.altLemmas
 		}
+		l.shared.tableSHAMu.Lock()
 		l.shared.morphStore.Store(&morphStore{morph: m, altLemmas: alt})
 		l.shared.morphTried.Store(true)
+		if l.shared.tableSHA == nil {
+			l.shared.tableSHA = make(map[string]string, 8)
+		}
+		l.shared.tableSHA["morph"] = sumHex
+		l.shared.tableSHAMu.Unlock()
 		return nil
 	case "alt_lemmas.tsv.gz", "alt_lemmas.tsv":
 		l.shared.morphMu.Lock()
@@ -400,8 +466,14 @@ func (l *Lemmatizer) LoadTable(name string, data []byte) error {
 		if cur := l.shared.morphStore.Load(); cur != nil {
 			m = cur.morph
 		}
+		l.shared.tableSHAMu.Lock()
 		l.shared.morphStore.Store(&morphStore{morph: m, altLemmas: a})
 		l.shared.altTried.Store(true)
+		if l.shared.tableSHA == nil {
+			l.shared.tableSHA = make(map[string]string, 8)
+		}
+		l.shared.tableSHA["alt_lemmas"] = sumHex
+		l.shared.tableSHAMu.Unlock()
 		return nil
 	case "paradigms.tsv.gz", "paradigms.tsv":
 		l.shared.paradigmMu.Lock()
@@ -410,8 +482,14 @@ func (l *Lemmatizer) LoadTable(name string, data []byte) error {
 		if err != nil {
 			return err
 		}
+		l.shared.tableSHAMu.Lock()
 		l.shared.paradigmStore.Store(&paradigmStore{defs: defs, words: words})
 		l.shared.paradigmTried.Store(true)
+		if l.shared.tableSHA == nil {
+			l.shared.tableSHA = make(map[string]string, 8)
+		}
+		l.shared.tableSHA["paradigms"] = sumHex
+		l.shared.tableSHAMu.Unlock()
 		return nil
 	default:
 		return fmt.Errorf("unsupported optional table %q", name)
@@ -498,9 +576,12 @@ func (l *Lemmatizer) Preload() {
 	l.ensureParadigms()
 }
 
-// Manifest returns the dictionary manifest loaded alongside the dictionaries, or nil if absent.
+// Manifest returns a defensive copy of the dictionary manifest loaded alongside the dictionaries, or nil if absent.
 func (l *Lemmatizer) Manifest() *Manifest {
-	return l.manifest
+	if l == nil || l.manifest == nil {
+		return nil
+	}
+	return l.manifest.clone()
 }
 
 func (l *Lemmatizer) getTypesMap() map[string]GramInfo {
@@ -1056,6 +1137,15 @@ func (l *Lemmatizer) fallbackSuffix(w string) (string, bool) {
 		}
 	}
 
+	// 6. Unambiguous imperfective 1st-person plural verb endings -иваем / -ываем
+	//    (e.g. перекрашиваем->перекрашивать, заказываем->заказывать, обслуживаем->обслуживать).
+	if rLen >= 7 && (strings.HasSuffix(w, "иваем") || strings.HasSuffix(w, "ываем")) {
+		cand := strings.TrimSuffix(w, "ем") + "ть"
+		if lm, ok := l.tryCanon(cand); ok {
+			return lm, true
+		}
+	}
+
 	return w, false
 }
 
@@ -1130,6 +1220,64 @@ func (l *Lemmatizer) AdjToNoun(word string) (string, bool) {
 		return noun, true
 	}
 	return lm, false
+}
+
+// NounToAdjs returns the sorted list of canonical relational adjectives mapped to noun in adj_noun.tsv.gz
+// (e.g. NounToAdjs("зима") -> ["зимний"]). Accepts any inflected form of the noun.
+func (l *Lemmatizer) NounToAdjs(noun string) []string {
+	if l == nil || l.shared == nil {
+		return nil
+	}
+	m := l.shared.adjToNoun.Load()
+	if m == nil {
+		return nil
+	}
+	target := l.Word(noun)
+	if target == "" {
+		return nil
+	}
+	var out []string
+	m.ForEach(func(adj, n string) {
+		if n == target {
+			out = append(out, adj)
+		}
+	})
+	if len(out) > 1 {
+		sort.Strings(out)
+	}
+	return out
+}
+
+// AdjNounPairs returns a copy of the curated relational adjective -> noun mapping (adj_noun.tsv.gz).
+func (l *Lemmatizer) AdjNounPairs() map[string]string {
+	if l == nil || l.shared == nil {
+		return map[string]string{}
+	}
+	m := l.shared.adjToNoun.Load()
+	if m == nil {
+		return map[string]string{}
+	}
+	out := make(map[string]string, m.Len())
+	m.ForEach(func(adj, n string) {
+		out[adj] = n
+	})
+	return out
+}
+
+// IsKnown reports whether word is resolved from an override or dictionary entry (not heuristic rule or OOV).
+func (l *Lemmatizer) IsKnown(word string) bool {
+	_, src := l.LookupWord(word)
+	return src == SourceOverride || src == SourceDict
+}
+
+// IsKnownBatch reports dictionary/override membership for each word in words.
+func (l *Lemmatizer) IsKnownBatch(words []string) []bool {
+	out := make([]bool, len(words))
+	for i, w := range words {
+		_, src := l.LookupWord(w)
+		out[i] = src == SourceOverride || src == SourceDict
+	}
+	return out
 }
 
 // SemanticKey returns a sorted, deduplicated canonical search key that ALSO folds relational
@@ -1236,50 +1384,60 @@ func (l *Lemmatizer) SemanticKeyWithStop(text string, stop map[string]struct{}) 
 	return strings.Join(keys, " ")
 }
 
-// lookupTypeToken resolves a single-word product type (singular or plural) against l.types.
+// lookupTypeToken resolves a single-word product type (singular or plural) against l.types,
+// falling back to compact dictionary morphology (morph.tsv.gz) for general Russian nouns.
 func (l *Lemmatizer) lookupTypeToken(tok string) (GramInfo, bool) {
 	types := l.getTypesMap()
-	if len(types) == 0 {
-		return GramInfo{}, false
-	}
-	if g, ok := types[tok]; ok && g.Number != "" {
-		return g, true
-	}
-	tn := normYo(tok)
-	if tn != tok {
-		if g, ok := types[tn]; ok && g.Number != "" {
+	if len(types) > 0 {
+		if g, ok := types[tok]; ok && g.Number != "" {
 			return g, true
 		}
-	}
-	lm := l.Word(tn)
-	if lm != "" && lm != tn {
-		if g, ok := types[lm]; ok && g.Number != "" {
-			if g.Number == "plur" {
+		tn := normYo(tok)
+		if tn != tok {
+			if g, ok := types[tn]; ok && g.Number != "" {
 				return g, true
 			}
-			// Plural Russian nominative forms of a singular product type (купальники, триммеры, пилы, ведра, кресла)
-			if strings.HasSuffix(tn, "ы") || strings.HasSuffix(tn, "и") ||
-				strings.HasSuffix(tn, "а") || strings.HasSuffix(tn, "я") {
-				return GramInfo{Gender: g.Gender, Number: "plur"}, true
+		}
+		lm := l.Word(tn)
+		if lm != "" && lm != tn {
+			if g, ok := types[lm]; ok && g.Number != "" {
+				if g.Number == "plur" {
+					return g, true
+				}
+				// Plural Russian nominative forms of a singular product type (купальники, триммеры, пилы, ведра, кресла)
+				if strings.HasSuffix(tn, "ы") || strings.HasSuffix(tn, "и") ||
+					strings.HasSuffix(tn, "а") || strings.HasSuffix(tn, "я") {
+					return GramInfo{Gender: g.Gender, Number: "plur"}, true
+				}
 			}
+		}
+	}
+	// v0.5.0: Fallback to dictionary morphology (morph.tsv.gz) for nouns outside types.tsv
+	// (e.g. "Парка" -> femn/sing, "Пальто" -> neut/sing).
+	tn := normYo(tok)
+	if info := l.Analyze(tn); info.Known && info.POS == "NOUN" && info.HasNomnNoun {
+		if info.Pltm || info.Number == "plur" {
+			return GramInfo{Gender: info.Gender, Number: "plur"}, true
+		}
+		if info.Gender == "masc" || info.Gender == "femn" || info.Gender == "neut" {
+			return GramInfo{Gender: info.Gender, Number: "sing"}, true
 		}
 	}
 	return GramInfo{}, false
 }
 
 // TypeGram returns grammatical gender/number for a Russian product type name (singular or plural,
-// single-word or multi-word such as "купальники", "кофемашина", "стиральные машины").
+// single-word or multi-word such as "купальники", "кофемашина", "стиральные машины", "парка").
 func (l *Lemmatizer) TypeGram(typeName string) (GramInfo, bool) {
 	tn := strings.ToLower(strings.TrimSpace(typeName))
 	if tn == "" {
 		return GramInfo{}, false
 	}
 	types := l.getTypesMap()
-	if len(types) == 0 {
-		return GramInfo{}, false
-	}
-	if g, ok := types[tn]; ok && g.Number != "" {
-		return g, true
+	if len(types) > 0 {
+		if g, ok := types[tn]; ok && g.Number != "" {
+			return g, true
+		}
 	}
 	fields := strings.Fields(tn)
 	if len(fields) == 1 {
@@ -1330,6 +1488,13 @@ func (l *Lemmatizer) AgreeAdjectiveGram(adj string, gram GramInfo) (string, bool
 		return adj, false
 	}
 	form, ok := l.shared.adjForms.Load().Get(lemma, gender, gram.Number)
+	if !ok {
+		// v0.5.0: Fallback to paradigm-based adjective inflection when not present in adj_forms.tsv.gz
+		if inf, ok2 := l.InflectAdj(lemma, "nomn", gender, gram.Number, false); ok2 {
+			form = inf
+			ok = true
+		}
+	}
 	if !ok {
 		return adj, false
 	}

@@ -1,0 +1,430 @@
+name: Release PyPI Wheels & Sdist
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "Publish target (testpypi | pypi | dry-run)"
+        required: true
+        default: "testpypi"
+        type: choice
+        options:
+          - testpypi
+          - pypi
+          - dry-run
+
+permissions:
+  contents: read
+
+jobs:
+  build-sdist:
+    name: Build & verify sdist
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Verify release consistency & tag match
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          TARGET: ${{ inputs.target }}
+        run: |
+          python3 tools/release_check.py
+          python3 - <<'EOF'
+          import os, tomllib
+          from pathlib import Path
+          pkg_ver = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
+          event = os.environ.get("EVENT_NAME", "")
+          ref_type = os.environ.get("REF_TYPE", "")
+          ref_name = os.environ.get("REF_NAME", "")
+          target = os.environ.get("TARGET", "")
+          is_prod = (event == "push") or (event == "workflow_dispatch" and target == "pypi")
+          if is_prod:
+              expected_tag = f"v{pkg_ver}"
+              if ref_type != "tag" or ref_name != expected_tag:
+                  raise SystemExit(
+                      f"Production PyPI release requires exact git tag {expected_tag!r}, "
+                      f"got ref_type={ref_type!r}, ref_name={ref_name!r}"
+                  )
+          print(f"Release version/tag check OK: pkg_ver={pkg_ver}, event={event}, ref={ref_type}:{ref_name}")
+          EOF
+
+      - name: Build clean sdist
+        run: |
+          python -m pip install --upgrade pip "setuptools>=77.0.3" wheel build twine
+          python -m build --sdist --no-isolation -o dist .
+          python -m twine check dist/*.tar.gz
+          python3 - <<'EOF'
+          import tarfile, tomllib
+          from pathlib import Path
+          pkg_ver = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
+          tar_path = Path("dist") / f"rulemma-{pkg_ver}.tar.gz"
+          assert tar_path.is_file(), f"Expected sdist {tar_path} not found"
+          with tarfile.open(tar_path, "r:gz") as tf:
+              names = tf.getnames()
+          joined = "\n".join(names)
+          for required in ("THIRD_PARTY_LICENSES", "LICENSE", "capi/capi.go", "capi/free.c", "data/manifest.json", "data/lemmas.tsv.gz", "python/rulemma/client.py"):
+              assert any(n.endswith("/" + required) for n in names), f"Missing {required} in sdist"
+          for forbidden in ("/private/", "/raw_dicts/", "/tmp/", ".so", ".dylib", ".dll"):
+              assert forbidden not in joined, f"Forbidden path {forbidden!r} leaked into sdist"
+          print(f"sdist verified: {tar_path.name} ({tar_path.stat().st_size} bytes, {len(names)} entries)")
+          EOF
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rulemma-sdist
+          path: dist/rulemma-*.tar.gz
+          if-no-files-found: error
+
+  build-linux-wheels:
+    name: Build Linux wheel (${{ matrix.arch }})
+    needs: build-sdist
+    runs-on: ${{ matrix.runner }}
+    container:
+      image: quay.io/pypa/manylinux_2_28_${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            goarch: amd64
+            runner: ubuntu-latest
+          - arch: aarch64
+            goarch: arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: rulemma-sdist
+          path: sdist
+
+      - name: Install Go 1.23 inside manylinux_2_28
+        run: |
+          curl -fsSL "https://go.dev/dl/go1.23.6.linux-${{ matrix.goarch }}.tar.gz" -o /tmp/go.tar.gz
+          rm -rf /usr/local/go
+          tar -C /usr/local -xzf /tmp/go.tar.gz
+          echo "/usr/local/go/bin" >> "$GITHUB_PATH"
+          /usr/local/go/bin/go version
+
+      - name: Build manylinux wheel strictly from sdist
+        run: |
+          export PATH="/usr/local/go/bin:$PATH"
+          export CGO_ENABLED=1
+          PY=/opt/python/cp312-cp312/bin/python
+          "$PY" -m pip install --upgrade pip "setuptools>=77.0.3" wheel auditwheel twine
+          mkdir -p wheelhouse_raw wheelhouse
+          "$PY" -m pip wheel --no-build-isolation --no-deps -w wheelhouse_raw sdist/rulemma-*.tar.gz
+          "$PY" -m auditwheel repair --plat "manylinux_2_28_${{ matrix.arch }}" -w wheelhouse wheelhouse_raw/rulemma-*.whl
+          "$PY" -m auditwheel show wheelhouse/rulemma-*.whl
+          "$PY" -m twine check wheelhouse/rulemma-*.whl
+          ls -lh wheelhouse/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheel-linux-${{ matrix.arch }}
+          path: wheelhouse/rulemma-*.whl
+          if-no-files-found: error
+
+  build-macos-wheels:
+    name: Build macOS wheel (${{ matrix.plat }})
+    needs: build-sdist
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-14
+            goarch: arm64
+            deploy_target: "11.0"
+            plat: macosx_11_0_arm64
+          - runner: macos-15-intel
+            goarch: amd64
+            deploy_target: "10.15"
+            plat: macosx_10_15_x86_64
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: rulemma-sdist
+          path: sdist
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.23"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build macOS wheel strictly from sdist
+        env:
+          CGO_ENABLED: "1"
+          GOARCH: ${{ matrix.goarch }}
+          MACOSX_DEPLOYMENT_TARGET: ${{ matrix.deploy_target }}
+          CGO_CFLAGS: -mmacosx-version-min=${{ matrix.deploy_target }}
+          CGO_LDFLAGS: -mmacosx-version-min=${{ matrix.deploy_target }}
+          RULEMMA_PLAT_NAME: ${{ matrix.plat }}
+        run: |
+          python -m pip install --upgrade pip "setuptools>=77.0.3" wheel twine
+          mkdir -p wheelhouse
+          python -m pip wheel --no-build-isolation --no-deps -w wheelhouse sdist/rulemma-*.tar.gz
+          python -m twine check wheelhouse/rulemma-*.whl
+          ls -lh wheelhouse/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheel-${{ matrix.plat }}
+          path: wheelhouse/rulemma-*.whl
+          if-no-files-found: error
+
+  build-windows-wheel:
+    name: Build Windows wheel (win_amd64)
+    needs: build-sdist
+    runs-on: windows-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: rulemma-sdist
+          path: sdist
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.23"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build Windows wheel strictly from sdist
+        shell: pwsh
+        env:
+          CGO_ENABLED: "1"
+          GOARCH: "amd64"
+        run: |
+          gcc --version
+          python -m pip install --upgrade pip "setuptools>=77.0.3" wheel twine
+          New-Item -ItemType Directory -Force -Path wheelhouse | Out-Null
+          $sdist = (Get-ChildItem sdist\rulemma-*.tar.gz | Select-Object -First 1).FullName
+          python -m pip wheel --no-build-isolation --no-deps -w wheelhouse $sdist
+          python -m twine check wheelhouse\rulemma-*.whl
+          Get-ChildItem wheelhouse
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheel-win-amd64
+          path: wheelhouse/rulemma-*.whl
+          if-no-files-found: error
+
+  verify-wheels:
+    name: Verify clean wheel without Go (${{ matrix.label }})
+    needs:
+      - build-linux-wheels
+      - build-macos-wheels
+      - build-windows-wheel
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: linux-x86_64
+            runner: ubuntu-latest
+            artifact: wheel-linux-x86_64
+            is_windows: false
+          - label: linux-aarch64
+            runner: ubuntu-24.04-arm
+            artifact: wheel-linux-aarch64
+            is_windows: false
+          - label: macos-arm64
+            runner: macos-14
+            artifact: wheel-macosx_11_0_arm64
+            is_windows: false
+          - label: macos-x86_64
+            runner: macos-15-intel
+            artifact: wheel-macosx_10_15_x86_64
+            is_windows: false
+          - label: win-amd64
+            runner: windows-latest
+            artifact: wheel-win-amd64
+            is_windows: true
+    steps:
+      # Intentionally NO actions/checkout and NO actions/setup-go!
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: wheelhouse
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install wheel and run isolated smoke tests (POSIX)
+        if: ${{ !matrix.is_windows }}
+        run: |
+          # Ensure Go is not in PATH during wheel verification
+          export PATH=$(echo "$PATH" | tr ':' '\n' | grep -v '/go/bin' | paste -sd ':' -)
+          python -m venv /tmp/clean_venv
+          /tmp/clean_venv/bin/pip install --no-deps wheelhouse/rulemma-*.whl
+          cat > /tmp/verify_wheel.py <<'EOF'
+          import multiprocessing as mp
+          from pathlib import Path
+          import rulemma
+          from rulemma import RuLemma
+
+
+          def _spawn_worker(q):
+              with RuLemma(strict_version=True, require_native=True, expected_abi=1, require_manifest=True) as r:
+                  q.put(r.semantic_key("зимние кроссовки найк"))
+
+
+          def main():
+              with RuLemma(strict_version=True, require_native=True, expected_abi=1, require_manifest=True) as r:
+                  assert r.backend == "native"
+                  pkg = Path(rulemma.__file__).parent
+                  assert (pkg / "THIRD_PARTY_LICENSES").is_file()
+                  assert (pkg / "LICENSE").is_file()
+                  assert (Path(r.data_dir) / "manifest.json").is_file()
+                  assert r.word("пеллетах") == "пеллета"
+                  assert r.key("витамин с", semantic=True, profile="technical") == "витамин с"
+                  assert r.key("робот\u2013пылесос", semantic=False, profile="technical") == "робот-пылесос"
+                  assert r.agree_adjective("мужской", "Парка") == ("мужская", True)
+                  assert r.inflect_phrase("роботы-пылесосы Roborock", "nomn", "sing") == ("робот-пылесос Roborock", True)
+                  assert r.inflect("человек-паук", "gent", "sing") == ("человека-паука", True)
+                  assert r.is_known_batch(["", "кофемашина"]) == [False, True]
+                  assert r.normalize_homoglyphs_batch(["я\nты", "5cм"]) == ["я\nты", "5см"]
+                  assert len(r.fingerprint(profile="technical")) == 64
+                  vi = r.version_info()
+                  assert len(vi["overrides_sha256"]) == 64
+                  print("Clean POSIX wheel OK:", vi)
+
+              ctx = mp.get_context("spawn")
+              q = ctx.Queue()
+              p = ctx.Process(target=_spawn_worker, args=(q,))
+              p.start()
+              p.join(timeout=30)
+              assert p.exitcode == 0 and q.get(timeout=5) == "зима кроссовок найк"
+
+
+          if __name__ == "__main__":
+              main()
+          EOF
+          (cd /tmp && /tmp/clean_venv/bin/python /tmp/verify_wheel.py)
+
+      - name: Install wheel in Unicode path without MinGW in PATH (Windows)
+        if: ${{ matrix.is_windows }}
+        shell: pwsh
+        run: |
+          # Strip MinGW/MSYS/Go directories from PATH to confirm rulemma.dll is self-contained
+          $cleanPath = ($env:PATH -split ';' | Where-Object { $_ -and ($_ -notmatch '(?i)(mingw|msys|chocolatey\\bin|strawberry|\\go\\bin)') }) -join ';'
+          $env:PATH = $cleanPath
+          $venvDir = "C:\Temp\тест_rulemma_юникод"
+          New-Item -ItemType Directory -Force -Path "C:\Temp" | Out-Null
+          python -m venv $venvDir
+          $whl = (Get-ChildItem wheelhouse\rulemma-*.whl | Select-Object -First 1).FullName
+          & "$venvDir\Scripts\pip.exe" install --no-deps $whl
+          @'
+          import multiprocessing as mp
+          from pathlib import Path
+          import rulemma
+          from rulemma import RuLemma
+
+
+          def _spawn_worker(q):
+              with RuLemma(strict_version=True, require_native=True, expected_abi=1, require_manifest=True) as r:
+                  q.put(r.semantic_key("зимние кроссовки найк"))
+
+
+          def main():
+              with RuLemma(strict_version=True, require_native=True, expected_abi=1, require_manifest=True) as r:
+                  assert r.backend == "native"
+                  pkg = Path(rulemma.__file__).parent
+                  assert (pkg / "THIRD_PARTY_LICENSES").is_file()
+                  assert (pkg / "LICENSE").is_file()
+                  assert r.word("пеллетах") == "пеллета"
+                  assert r.key("витамин с", semantic=True, profile="technical") == "витамин с"
+                  assert r.agree_adjective("мужской", "Парка") == ("мужская", True)
+                  assert r.inflect("человек-паук", "gent", "sing") == ("человека-паука", True)
+                  assert r.is_known_batch(["", "кофемашина"]) == [False, True]
+                  assert r.normalize_homoglyphs_batch(["я\nты", "5cм"]) == ["я\nты", "5см"]
+                  assert len(r.fingerprint(profile="technical")) == 64
+                  print("Clean Windows Unicode-path wheel OK:", r.version_info())
+
+              ctx = mp.get_context("spawn")
+              q = ctx.Queue()
+              p = ctx.Process(target=_spawn_worker, args=(q,))
+              p.start()
+              p.join(timeout=30)
+              assert p.exitcode == 0 and q.get(timeout=5) == "зима кроссовок найк"
+
+
+          if __name__ == "__main__":
+              main()
+          '@ | Set-Content -Path C:\Temp\verify_wheel.py -Encoding UTF8
+          Push-Location C:\Temp
+          & "$venvDir\Scripts\python.exe" C:\Temp\verify_wheel.py
+          Pop-Location
+
+  publish-testpypi:
+    name: Publish to TestPyPI (OIDC)
+    needs:
+      - build-sdist
+      - verify-wheels
+    if: github.event_name == 'workflow_dispatch' && inputs.target == 'testpypi'
+    runs-on: ubuntu-latest
+    environment:
+      name: testpypi
+      url: https://test.pypi.org/p/rulemma
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: all-dist
+          merge-multiple: true
+
+      - name: Record SHA-256 checksums
+        run: |
+          (cd all-dist && sha256sum rulemma-* | tee ../SHA256SUMS.txt)
+
+      - name: Publish to TestPyPI via OIDC
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          repository-url: https://test.pypi.org/legacy/
+          packages-dir: all-dist/
+          skip-existing: true
+
+  publish-pypi:
+    name: Publish to PyPI (OIDC)
+    needs:
+      - build-sdist
+      - verify-wheels
+    if: >-
+      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
+      (github.event_name == 'workflow_dispatch' && inputs.target == 'pypi' && github.ref_type == 'tag')
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/p/rulemma
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: all-dist
+          merge-multiple: true
+
+      - name: Record SHA-256 checksums
+        run: |
+          (cd all-dist && sha256sum rulemma-* | tee ../SHA256SUMS.txt)
+
+      - name: Publish to PyPI via OIDC
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: all-dist/
+          skip-existing: false

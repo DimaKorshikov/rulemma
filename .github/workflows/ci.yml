@@ -36,10 +36,15 @@ jobs:
       - name: Run Python native, golden & example tests
         run: make test-py
 
-      - name: Test pip install, platform wheel & bundled manifest
+      - name: Build sdist -> wheel cleanly and verify installed package from /tmp
         run: |
-          python -m pip install --upgrade pip setuptools wheel
-          pip wheel --no-build-isolation --no-deps -w /tmp/wheelhouse .
-          ls -lh /tmp/wheelhouse/
-          pip install --no-deps /tmp/wheelhouse/rulemma-*.whl
-          (cd /tmp && python -c "from pathlib import Path; import rulemma; from rulemma import RuLemma, normalize_phrase; r = RuLemma(strict_version=True); assert r.backend == 'native'; assert r.abi_version == 1; assert r.library_version == rulemma.__version__; assert (Path(r.data_dir) / 'manifest.json').exists(); assert r.semantic_key('зимние кроссовки') == r.semantic_key('кроссовки на зиму'); assert r.semantic_key('зимние ботинки б/у', profile='technical') == 'б/у ботинок зима'; assert r.prep_governs('с', 'цинком') is True; assert r.inflect_phrase('стиральная машина LG F2V5', 'accs') == ('стиральную машину LG F2V5', True); assert r.agree_number(21, 'товар') == '21 товар'; assert r.lemma_key('Купить кроссовки в Москве', stopwords={'в', 'москва'}) == 'кроссовок купить'; assert normalize_phrase('Чёрная, 35 см!') == 'черная 35 см'; print('pip install OK:', r.version_info(), r.stats())")
+          python -m pip install --upgrade pip "setuptools>=77.0.3" wheel build twine
+          rm -rf /tmp/dist_check /tmp/wheelhouse_check
+          python -m build --sdist --no-isolation -o /tmp/dist_check .
+          twine check /tmp/dist_check/*.tar.gz
+          # Build wheel strictly from extracted sdist (no repo leftovers)
+          pip wheel --no-build-isolation --no-deps -w /tmp/wheelhouse_check /tmp/dist_check/rulemma-*.tar.gz
+          twine check /tmp/wheelhouse_check/*.whl
+          ls -lh /tmp/dist_check /tmp/wheelhouse_check
+          pip install --no-deps --force-reinstall /tmp/wheelhouse_check/rulemma-*.whl
+          (cd /tmp && python -c "import multiprocessing as mp; from pathlib import Path; import rulemma; from rulemma import RuLemma, normalize_phrase; r = RuLemma(strict_version=True, require_native=True, expected_abi=1, require_manifest=True); assert r.backend == 'native'; pkg = Path(rulemma.__file__).parent; assert (pkg / 'THIRD_PARTY_LICENSES').is_file(); assert (pkg / 'LICENSE').is_file(); assert (Path(r.data_dir) / 'manifest.json').is_file(); assert len(r.fingerprint(profile='technical')) == 64; assert r.semantic_key('зимние кроссовки') == r.semantic_key('кроссовки на зиму'); assert r.semantic_key('зимние ботинки б/у', profile='technical') == 'б/у ботинок зима'; assert r.key('витамин с', semantic=True, profile='technical') == 'витамин с'; assert r.key('робот–пылесос', semantic=False, profile='technical') == 'робот-пылесос'; assert r.agree_adjective('мужской', 'Парка') == ('мужская', True); assert r.inflect_phrase('роботы-пылесосы Roborock', 'nomn', 'sing') == ('робот-пылесос Roborock', True); assert r.prep_governs('с', 'цинком') is True; assert r.agree_number(21, 'товар') == '21 товар'; assert normalize_phrase('Чёрная, 35 см!') == 'черная 35 см'; print('sdist->wheel install OK:', r.version_info(), r.stats())")

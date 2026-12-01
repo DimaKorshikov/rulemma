@@ -78,21 +78,23 @@ class NativeLib:
         global _LOADED_PID
         check_fork_safety()
         self.path = lib_path
-        lib = ctypes.CDLL(str(lib_path))
+        dll_dir_handle = None
+        if platform.system() == "Windows" and hasattr(os, "add_dll_directory"):
+            try:
+                dll_dir_handle = os.add_dll_directory(str(lib_path.resolve().parent))
+            except OSError:
+                dll_dir_handle = None
+        try:
+            lib = ctypes.CDLL(str(lib_path))
+        finally:
+            if dll_dir_handle is not None:
+                dll_dir_handle.close()
         if _LOADED_PID is None:
             _LOADED_PID = os.getpid()
         self._lib = lib
-        # Use libc free() directly instead of crossing the Go CGO boundary a second time just to free C.CString!
-        self._libc_free = None
-        try:
-            libc = ctypes.CDLL(None)
-            libc.free.argtypes = [ctypes.c_void_p]
-            libc.free.restype = None
-            self._libc_free = libc.free
-        except Exception:
-            self._libc_free = None
 
         # Always declare restype = c_void_p for heap-allocated *char so ctypes does NOT lose the pointer before free!
+        # All C strings allocated inside Go/CGO MUST be freed via rulemma_free_str (portable across Linux/macOS/Windows).
         lib.rulemma_last_error.argtypes = []
         lib.rulemma_last_error.restype = ctypes.c_void_p
 
@@ -133,6 +135,58 @@ class NativeLib:
         if self._has_with_overrides_json:
             lib.rulemma_with_overrides_json.argtypes = [ctypes.c_int64, ctypes.c_char_p]
             lib.rulemma_with_overrides_json.restype = ctypes.c_int64
+
+        self._has_load_ex2 = hasattr(lib, "rulemma_load_ex2")
+        if self._has_load_ex2:
+            lib.rulemma_load_ex2.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.POINTER(ctypes.c_void_p)]
+            lib.rulemma_load_ex2.restype = ctypes.c_int64
+
+        self._has_with_overrides_err = hasattr(lib, "rulemma_with_overrides_err")
+        if self._has_with_overrides_err:
+            lib.rulemma_with_overrides_err.argtypes = [ctypes.c_int64, ctypes.c_char_p, ctypes.POINTER(ctypes.c_void_p)]
+            lib.rulemma_with_overrides_err.restype = ctypes.c_int64
+
+        self._has_with_overrides_json_err = hasattr(lib, "rulemma_with_overrides_json_err")
+        if self._has_with_overrides_json_err:
+            lib.rulemma_with_overrides_json_err.argtypes = [ctypes.c_int64, ctypes.c_char_p, ctypes.POINTER(ctypes.c_void_p)]
+            lib.rulemma_with_overrides_json_err.restype = ctypes.c_int64
+
+        self._has_v05_meta = (
+            hasattr(lib, "rulemma_version_info_json")
+            and hasattr(lib, "rulemma_fingerprint")
+            and hasattr(lib, "rulemma_normalize_homoglyphs_batch")
+            and hasattr(lib, "rulemma_noun_to_adjs")
+            and hasattr(lib, "rulemma_adj_noun_pairs_json")
+            and hasattr(lib, "rulemma_is_known_batch")
+        )
+        if self._has_v05_meta:
+            lib.rulemma_version_info_json.argtypes = [ctypes.c_int64]
+            lib.rulemma_version_info_json.restype = ctypes.c_void_p
+
+            lib.rulemma_fingerprint.argtypes = [ctypes.c_int64, ctypes.c_char_p]
+            lib.rulemma_fingerprint.restype = ctypes.c_void_p
+
+            lib.rulemma_normalize_homoglyphs_batch.argtypes = [
+                ctypes.c_char_p,
+                ctypes.c_int,
+                ctypes.c_int,
+                ctypes.POINTER(ctypes.c_int),
+            ]
+            lib.rulemma_normalize_homoglyphs_batch.restype = ctypes.c_void_p
+
+            lib.rulemma_noun_to_adjs.argtypes = [ctypes.c_int64, ctypes.c_char_p]
+            lib.rulemma_noun_to_adjs.restype = ctypes.c_void_p
+
+            lib.rulemma_adj_noun_pairs_json.argtypes = [ctypes.c_int64]
+            lib.rulemma_adj_noun_pairs_json.restype = ctypes.c_void_p
+
+            lib.rulemma_is_known_batch.argtypes = [
+                ctypes.c_int64,
+                ctypes.c_char_p,
+                ctypes.c_int,
+                ctypes.POINTER(ctypes.c_int),
+            ]
+            lib.rulemma_is_known_batch.restype = ctypes.c_void_p
 
         lib.rulemma_free.argtypes = [ctypes.c_int64]
         lib.rulemma_free.restype = None
@@ -302,10 +356,7 @@ class NativeLib:
         lib.rulemma_batch.restype = ctypes.c_void_p
 
     def _free_ptr(self, ptr: int) -> None:
-        if self._libc_free is not None:
-            self._libc_free(ptr)
-        else:
-            self._lib.rulemma_free_str(ptr)
+        self._lib.rulemma_free_str(ptr)
 
     def _take_str(self, ptr: int | None) -> str:
         if not ptr:
@@ -335,6 +386,14 @@ class NativeLib:
         for p in paths:
             if "\x00" in p:
                 raise ValueError("overrides path must not contain NUL byte")
+        if self._has_load_ex2:
+            ov_b = json.dumps(paths, ensure_ascii=False).encode("utf-8") if paths else None
+            err_ptr = ctypes.c_void_p(0)
+            h = int(self._lib.rulemma_load_ex2(data_dir.encode("utf-8"), ov_b, ctypes.byref(err_ptr)))
+            err = self._take_str(err_ptr.value) if err_ptr.value else ""
+            if h == 0:
+                raise RuntimeError(f"rulemma_load_ex2 failed ({data_dir}): {err}")
+            return h
         if len(paths) > 1:
             if not self._has_load_ex:
                 raise RuntimeError("Multiple overrides files require librulemma v0.4.4+ (rebuild with: make build-lib)")
@@ -353,13 +412,20 @@ class NativeLib:
 
     def with_overrides(self, handle: int, paths: Sequence[str]) -> int:
         check_fork_safety()
-        if not self._has_with_overrides:
+        if not self._has_with_overrides and not self._has_with_overrides_err:
             raise RuntimeError("with_overrides() requires librulemma v0.4.4+ (rebuild with: make build-lib)")
         clean = [os.fspath(p) for p in paths if os.fspath(p)]
         for p in clean:
             if "\x00" in p:
                 raise ValueError("overrides path must not contain NUL byte")
         ov_b = json.dumps(clean, ensure_ascii=False).encode("utf-8") if clean else None
+        if self._has_with_overrides_err:
+            err_ptr = ctypes.c_void_p(0)
+            h = int(self._lib.rulemma_with_overrides_err(handle, ov_b, ctypes.byref(err_ptr)))
+            err = self._take_str(err_ptr.value) if err_ptr.value else ""
+            if h == 0:
+                raise RuntimeError(f"rulemma_with_overrides failed: {err}")
+            return h
         h = int(self._lib.rulemma_with_overrides(handle, ov_b))
         if h == 0:
             err = self._take_str(self._lib.rulemma_last_error())
@@ -368,7 +434,7 @@ class NativeLib:
 
     def with_overrides_map(self, handle: int, entries: dict[str, str]) -> int:
         check_fork_safety()
-        if not self._has_with_overrides_json:
+        if not self._has_with_overrides_json and not self._has_with_overrides_json_err:
             raise RuntimeError("with_overrides_map() requires librulemma v0.4.4+ (rebuild with: make build-lib)")
         validated: dict[str, str] = {}
         for k, v in entries.items():
@@ -378,6 +444,13 @@ class NativeLib:
                 raise ValueError("override keys and values must not contain NUL byte")
             validated[k] = v
         payload = json.dumps(validated, ensure_ascii=False).encode("utf-8")
+        if self._has_with_overrides_json_err:
+            err_ptr = ctypes.c_void_p(0)
+            h = int(self._lib.rulemma_with_overrides_json_err(handle, payload, ctypes.byref(err_ptr)))
+            err = self._take_str(err_ptr.value) if err_ptr.value else ""
+            if h == 0:
+                raise RuntimeError(f"rulemma_with_overrides_json failed: {err}")
+            return h
         h = int(self._lib.rulemma_with_overrides_json(handle, payload))
         if h == 0:
             err = self._take_str(self._lib.rulemma_last_error())
@@ -643,3 +716,59 @@ class NativeLib:
         if not self._has_v03_inflect:
             raise RuntimeError("librulemma does not export rulemma_preposition; rebuild with: make build-lib")
         return self._take_str(self._lib.rulemma_preposition(prep.encode("utf-8"), next_word.encode("utf-8")))
+
+    def version_info_json(self, handle: int) -> dict[str, Any]:
+        check_fork_safety()
+        if not self._has_v05_meta:
+            return {}
+        raw = self._take_str(self._lib.rulemma_version_info_json(handle))
+        return json.loads(raw) if raw else {}
+
+    def fingerprint(self, handle: int, opts: dict[str, Any]) -> str:
+        check_fork_safety()
+        if not self._has_v05_meta:
+            raise RuntimeError("fingerprint() requires librulemma v0.5.0+ (rebuild with: make build-lib)")
+        opts_b = json.dumps(opts, ensure_ascii=False).encode("utf-8")
+        return self._take_str(self._lib.rulemma_fingerprint(handle, opts_b))
+
+    def normalize_homoglyphs_batch(self, texts: list[str], workers: int) -> list[str]:
+        check_fork_safety()
+        if not texts:
+            return []
+        if not self._has_v05_meta:
+            return [self.normalize_homoglyphs(t) for t in texts]
+        payload = json.dumps([str(t) for t in texts], ensure_ascii=False).encode("utf-8")
+        out_len = ctypes.c_int(0)
+        ptr = self._lib.rulemma_normalize_homoglyphs_batch(payload, len(payload), int(workers), ctypes.byref(out_len))
+        if not ptr:
+            raise RuntimeError(self._last_error() or "rulemma_normalize_homoglyphs_batch failed")
+        raw = self._take_bytes_n(ptr, int(out_len.value))
+        return json.loads(raw) if raw else []
+
+    def noun_to_adjs(self, handle: int, noun: str) -> list[str]:
+        check_fork_safety()
+        if not self._has_v05_meta:
+            raise RuntimeError("noun_to_adjs() requires librulemma v0.5.0+ (rebuild with: make build-lib)")
+        raw = self._take_str(self._lib.rulemma_noun_to_adjs(handle, noun.encode("utf-8")))
+        return json.loads(raw) if raw else []
+
+    def adj_noun_pairs(self, handle: int) -> dict[str, str]:
+        check_fork_safety()
+        if not self._has_v05_meta:
+            raise RuntimeError("adj_noun_pairs() requires librulemma v0.5.0+ (rebuild with: make build-lib)")
+        raw = self._take_str(self._lib.rulemma_adj_noun_pairs_json(handle))
+        return json.loads(raw) if raw else {}
+
+    def is_known_batch(self, handle: int, words: list[str]) -> list[bool]:
+        check_fork_safety()
+        if not words:
+            return []
+        if not self._has_v05_meta:
+            return [self.lookup_word(handle, w)[1] in ("override", "dict") for w in words]
+        payload = json.dumps([str(w) for w in words], ensure_ascii=False).encode("utf-8")
+        out_len = ctypes.c_int(0)
+        ptr = self._lib.rulemma_is_known_batch(handle, payload, len(payload), ctypes.byref(out_len))
+        if not ptr:
+            raise RuntimeError(self._last_error() or "rulemma_is_known_batch failed")
+        flags = self._take_bytes_n(ptr, int(out_len.value))
+        return [ch == "1" for ch in flags]

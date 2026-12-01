@@ -3,6 +3,46 @@
 Все заметные изменения в `rulemma` фиксируются в этом файле.
 Формат основан на [Keep a Changelog](https://keepachangelog.com/ru/1.1.0/), а проект следует [Semantic Versioning 2.0.0](https://semver.org/lang/ru/).
 
+## [0.5.0] - 2026-12-01
+
+Минорный релиз стабильности поставки и контрактов: публикация готовых колёс (wheels) для PyPI под 5 платформ (`Linux x86_64/aarch64`, `macOS arm64/x86_64`, `Windows win_amd64`), строгий реестр лицензий `THIRD_PARTY_LICENSES`, детерминированный `Fingerprint` для кэшей и HTTP-сервисов, переносимое освобождение C-строк и пакет доработок по итогам обкатки в промышленных пайплайнах (**100% обратная совместимость** Go API, C-ABI `v1`, Python API, CLI и формата словарей `data/*.tsv.gz` `schema_version=1`, `dict_version: 2026.12.1`).
+
+### Добавлено
+
+- **Готовая дистрибуция на PyPI (5 wheels + sdist) и юридическая чистота (`setup.py`, `pyproject.toml`, `MANIFEST.in`, `THIRD_PARTY_LICENSES`, `.github/workflows/release-pypi.yml`):**
+  - Добавлен явный реестр лицензий и происхождения таблиц `THIRD_PARTY_LICENSES` (MIT для кода и `overrides.tsv` / `tools/modern_ru_lexicon.py`, CC BY-SA 3.0 для производных словарных таблиц OpenCorpora, Unicode-3.0 для эталона CLDR 49, BSD-3-Clause для рантайма Go), включаемый в каждый wheel, sdist и WASM-артефакт.
+  - Переписан `setup.py`: нативная библиотека (`librulemma.so` / `librulemma.dylib` / `rulemma.dll`) собирается с `-buildvcs=false -trimpath -ldflags="-s -w"` (на Windows дополнительно `-extldflags "-static-libgcc"`) напрямую в `build_lib` без загрязнения исходного дерева, а при отсутствии Go или обязательных файлов данных/лицензий сборка немедленно завершается ошибкой. Обновлён `pyproject.toml` (`setuptools>=77.0.3`, `license = "MIT"`, `license-files`, Windows classifier).
+  - Добавлен workflow `.github/workflows/release-pypi.yml` с матрицей сборки 5 платформенных wheels (`manylinux_2_28_x86_64`, `manylinux_2_28_aarch64`, `macosx_11_0_arm64`, `macosx_10_15_x86_64`, `win_amd64`) строго из чистого `sdist`, проверкой установки готовых wheels на чистых раннерах без Go/checkout (включая Unicode-путь без MinGW на Windows) и публикацией через OIDC Trusted Publishing (`TestPyPI` → `PyPI`).
+- **Детерминированный `Fingerprint`, расширенный `VersionInfo` и строгий контракт конструктора (`fingerprint.go`, `capi/capi.go`, `python/rulemma/client.py`, `cmd/rulemma/main.go`):**
+  - Go API: добавлены `VersionInfo()` (`Version`, `ABIVersion`, `DictVersion`, `DictSchemaVersion`, `DictSHA256`, `OverridesPaths`, `OverridesSHA256`, `OverridesCount`, `SuffixFallback`), `OverridesPaths()`, `OverridesSHA256()`, `DictSHA256()` и `Fingerprint(opts KeyOptions)` — единый SHA-256 по движку, ABI, манифесту словаря, всем активным слоям переопределений (`overrides.tsv` + `WithOverrides` + `WithOverridesMap`) и нормализованным опциям ключей.
+  - Python API: полноценный парсер SemVer 2.0 (с pre-release и build metadata) и новые keyword-only проверки в `RuLemma(...)`: `min_dict_version`, `require_native`, `expected_abi`, `require_manifest`. Расширен `version_info()` (`dict_sha256`, `overrides_paths`, `overrides_sha256`, `overrides_count`, `lib_path`, `lib_sha256`) и добавлен метод `lem.fingerprint(...)`, побитово совпадающий с Go.
+  - CLI (`cmd/rulemma info`): добавлены флаг `--json` и вывод `ov_sha256` / `fingerprint`.
+- **Потокобезопасные ошибки и переносимость C-ABI `v1` (`capi/capi.go`, `capi/free.c`, `python/rulemma/_native.py`):**
+  - Все C-строки в Python-обёртке теперь освобождаются строго через экспортированную `rulemma_free_str` (удалён непереносимый `ctypes.CDLL(None).free`), а сама `rulemma_free_str` перенесена в чистый C (`capi/free.c`), чтобы освобождать память из того же CRT на Linux/macOS/Windows без второго CGO-перехода в рантайм Go; добавлена поддержка `os.add_dll_directory` на Windows.
+  - В C-ABI `v1` (строго аддитивно, `ABIVersion = 1`) добавлены потокобезопасные варианты `rulemma_load_ex2`, `rulemma_with_overrides_err`, `rulemma_with_overrides_json_err` с возвратом ошибки через `outErr **C.char`, а также `rulemma_version_info_json`, `rulemma_fingerprint`, `rulemma_normalize_homoglyphs_batch`, `rulemma_noun_to_adjs`, `rulemma_adj_noun_pairs_json`, `rulemma_is_known_batch`.
+- **Пакетная очистка омоглифов и инспекция словаря без чтения внутренних `.tsv.gz` (`technical.go`, `lemmatizer.go`, `arena.go`, `python/rulemma/client.py`):**
+  - Добавлены `NormalizeHomoglyphsBatch` (Go / C-ABI / Python `lem.normalize_homoglyphs_batch`), `IsKnown` / `IsKnownBatch`, `NounToAdjs` и `AdjNounPairs` (с нулевым расходом дополнительной RAM поверх существующих арен).
+
+### Исправлено
+
+- **Технический профиль токенизации и ключей (`technical.go`):**
+  - В `TokenizeTechnical` добавлена нормализация внутрисловных Unicode-тире (`U+2010..U+2015`, `U+2212`, `U+FE58`, `U+FE63`, `U+FF0D` → `-`), благодаря чему `робот–пылесос` == `робот-пылесос` и `P–6000` == `P-6000`.
+  - В `TokenizeTechnical` поддержаны однобуквенные спецификаторы в нижнем регистре после якорных слов (`витамин а`, `витамин с`, `витамин с 1000`, `класс а`, `категория в`, `группа в`, `серия с`, `usb c`) с унификацией лат/кир гомоглифов после кириллических якорей (`витамин C` == `витамин с`, `класс A` == `класс а`) и защитой предложных групп (`витамины с цинком`, `витамины в капсулах`, `класс в школе`).
+  - В `KeyWithOptions` явно переданные пользовательские `stopwords` теперь удаляют числовые токены (например, `stopwords={"2026"}` в `profile="technical"`), сохраняя защиту `keep_words`, дефолтных стоп-слов и единиц измерения (`12 в 2026` сохраняет `в`).
+- **Согласование прилагательных и склонение дефисных существительных (`lemmatizer.go`, `inflect.go`, `tools/build_dicts.py`):**
+  - `TypeGram` и `AgreeAdjective` теперь используют `morph.tsv.gz` и `paradigms.tsv.gz` как резерв за пределами `types.tsv.gz` и получили системное исправление рода для 18 однословных типов в `data/types.tsv.gz` (`agree_adjective("мужской", "Парка")` → `("мужская", True)`, `гарнитура`, `бита`, `стропа`, `улей`, `фата`, `дин-рейка`, `худи`).
+  - В `Inflect` и `InflectPhrase` поддержано склонение 2-частных дефисных существительных (`роботы-пылесосы Roborock` → `робот-пылесос Roborock`, `сплит-системы Haier` → `сплит-система Haier`, `мини-пилы аккумуляторные` → `мини-пила аккумуляторная`, `кресла-качалки` → `кресло-качалка`) при полном сохранении неизменяемых первых частей составных единиц измерения (`2 киловатт-часа`, `5 ньютон-метров`, `5 фунт-сил`).
+  - В `fallbackSuffix` добавлено безопасное восстановление глаголов 1-го лица мн. ч. на `-иваем/-ываем` (`перекрашиваем` → `перекрашивать`).
+- **Словарная чистка (`tools/build_dicts.py`, `tools/build_adj_noun.py`, `tools/modern_ru_lexicon.py`, `data/overrides.tsv`, `dict_version: 2026.12.1`):**
+  - Закрыты оставшиеся падежные искажения `*-лет-* -> *-год` (`пеллетах -> пелгод`, `каллетах -> калгод`, `роллетами -> ролгод`) с жёсткой проверкой инварианта на этапе сборки.
+  - Заблокированы ложная пара `материнский -> материнство` в `data/adj_noun.tsv.gz` (`3 959` пар), OOV-урезания до 2 букв (`сеам -> се`, `теам -> те`, `ноах -> но`), фейковые `Name` на `-а` для `-овой/-евой/-ной` (`нитевой`, `ветвевой`, `липоевой`, `койевой`), ложные беглые гласные в `fix_oov_masc_gent_self_lemma` (`хорека -> хорек`) и коллизии `COMP,V-ej` против `NOUN` (`перечней -> перечень`).
+  - Добавлены полные парадигмы для `пеллета`, `излив`, `вырыв`, `тэн`, `хаб`, `кофемашина` и `10` общетехнических/официальных неизменяемых аббревиатур (`пнд`, `пдф`, `пнг`, `бу`, `инн`, `осаго`, `каско`, `снилс`, `огрн`, `дпс`); в `data/overrides.tsv` (`516` правил) добавлены `половой`, `семенной`, `ухе -> ухо`, `спила -> спил`, `перечней -> перечень`, `излив`.
+  - **Словари `data/` (`dict_version: 2026.12.1`):** `225 180` лемм, `74 419` форм прилагательных, `4 669` товарных типов, `3 959` пар `adj_noun`, `138 556` записей `morph`, `12 344` омонима `alt_lemmas`, `45 605` записей `paradigms` (`349` парадигм на `45 256` лемм), `516` правил `overrides.tsv` (`2.7 МБ`).
+
+### Изменения поведения на спорных омонимах
+
+- Приоритет отдан доминирующим общеязыковым значениям для `половой -> половой` (ранее устаревшее существительное `полова`), `семенной -> семенной` (ранее имя `Семенна`), `ухе -> ухо` (ранее `уха`), `спила -> спил` (ранее `спить`), `излив -> излив` (ранее деепричастие `излить`) и `перекрашиваем -> перекрашивать` (ранее оставалось без изменений).
+
 ## [0.4.4] - 2026-11-30
 
 Патч-релиз многослойных переопределений (`WithOverrides` без дублирования памяти), системной чистки словарей и доработок технического профиля (**100% обратная совместимость** Go API, C-ABI `v1`, Python API, CLI и формата словарей `data/*.tsv.gz` `schema_version=1`, `dict_version: 2026.11.9`).
@@ -343,6 +383,7 @@
 - Нативные Python-биндинги (`ctypes` → `librulemma.so`/`.dylib`) и потоковый CLI (`info`, `lemmatize`, `tsv`, `bench`, `seoname`).
 - Воспроизводимый бенчмарк против `pymorphy3`, `Natasha`, `simplemma`, `pymystem3` и `SnowballStemmer`.
 
+[0.5.0]: https://github.com/DimaKorshikov/rulemma/compare/v0.4.4...v0.5.0
 [0.4.4]: https://github.com/DimaKorshikov/rulemma/compare/v0.4.3...v0.4.4
 [0.4.3]: https://github.com/DimaKorshikov/rulemma/compare/v0.4.2...v0.4.3
 [0.4.2]: https://github.com/DimaKorshikov/rulemma/compare/v0.4.1...v0.4.2

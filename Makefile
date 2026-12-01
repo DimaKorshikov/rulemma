@@ -23,6 +23,7 @@ build-lib:
 
 build-wasm:
 	mkdir -p bin/wasm
+	cp -f LICENSE THIRD_PARTY_LICENSES bin/wasm/
 	GOOS=js GOARCH=wasm $(GO) build -trimpath -ldflags="-s -w" -o bin/wasm/rulemma-thin.wasm ./cmd/rulemma-wasm
 	GOOS=js GOARCH=wasm $(GO) build -trimpath -ldflags="-s -w" -tags "wasm_embed,rulemma_core" -o bin/wasm/rulemma-core.wasm ./cmd/rulemma-wasm
 	GOOS=js GOARCH=wasm $(GO) build -trimpath -ldflags="-s -w" -tags "wasm_embed" -o bin/wasm/rulemma-full.wasm ./cmd/rulemma-wasm

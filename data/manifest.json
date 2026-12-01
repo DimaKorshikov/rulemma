@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "dict_version": "2026.11.9",
+  "dict_version": "2026.12.1",
   "engine_min_version": "0.3.0",
   "files": {
     "lemmas": "lemmas.tsv.gz",
@@ -13,23 +13,23 @@
     "overrides": "overrides.tsv"
   },
   "counts": {
-    "lemmas": 225147,
+    "lemmas": 225180,
     "adj_forms": 74419,
     "types": 4669,
-    "adj_noun": 3960,
-    "morph": 138497,
-    "alt_lemmas": 12342,
-    "paradigms": 45600,
-    "overrides": 510
+    "adj_noun": 3959,
+    "morph": 138556,
+    "alt_lemmas": 12344,
+    "paradigms": 45605,
+    "overrides": 516
   },
   "sha256": {
-    "lemmas.tsv.gz": "a924457428bef55af4c265e29c97a43471481fe811defbeb6c786de4c3c61edc",
-    "adj_forms.tsv.gz": "9f442b21259c77a7283c40a92483a68d1d3d0996aa6de86baedd5c364601f280",
-    "types.tsv.gz": "1eeed32d6d54114087571fea296712909840ab2c8221e5ad9c8051e99f59f8e2",
-    "adj_noun.tsv.gz": "11df30ea587b7cbe71da11be3b940f4d76062f4a0630eeda63026dc2eba9196b",
-    "morph.tsv.gz": "7d08efed5875f7167a04569ddf818b98b9aea2d7b2a08744e768aaf36b19034d",
-    "alt_lemmas.tsv.gz": "02a81e9572e68a8aecc994b7eb41035504dfbd8bc0a8399f49d214fc0c917a63",
-    "paradigms.tsv.gz": "22d594c3374c6be40c07329ee1673cabc1eee3b0e40e275716f9feb54b620dbb",
-    "overrides.tsv": "ba63c27d412ae3c6bb697550601d29adb5111131e01d5ab707f1eef7d9447ae0"
+    "lemmas.tsv.gz": "fde75c7c99b690161509e268d0a1a5ba4ba944942cfd8cb139ee29d595f42b80",
+    "adj_forms.tsv.gz": "861f4f7c0448043cf8eba9824ac32bbf24e5ce4d33bda6da744ae427af475e26",
+    "types.tsv.gz": "8329d8e26d558e7dd0e3ccddb9b8398c1395f6914157bbe53e216b3749c9fb05",
+    "adj_noun.tsv.gz": "d5ea1d64beb3f6b5c8a1b1ac8b992bec60c1ee65e06544fbeb298578e0528b15",
+    "morph.tsv.gz": "552242258864d72b32c6d8c6e59d85e48560785a7821c7c677914e9cd65ca5d8",
+    "alt_lemmas.tsv.gz": "1d9b47250b97405c9307e1098f6a029a994c768842f397f390f70e71b65fde8e",
+    "paradigms.tsv.gz": "36f2388e9b1453384e8c7954f4236f5e929209395f7dd469bbc582da465d71d9",
+    "overrides.tsv": "6f19e9fc14856f7e5d637685eda9d26055b0f20d485e3f39a4b5c04f760b3f78"
   }
 }

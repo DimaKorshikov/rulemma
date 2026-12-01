@@ -533,3 +533,10 @@
 муз	муз	abbreviation музыкальный (not gen plur of муза)
 риг	риг	technical noun риг (not gen plur of рига)
 пеллет	пеллета	gen plur of пеллета (aligns with пеллеты -> пеллета)
+# --- v0.5.0 general-language disambiguation fixes ---
+половой	половой	adjective половой (not archaic noun полова)
+семенной	семенной	adjective семенной (not archaic female name Семенна)
+ухе	ухо	loc of ухо (dominant vs fish soup уха)
+спила	спил	gen of спил (спил дерева, dominant vs rare verb спить)
+перечней	перечень	gen plur of перечень (not comparative перечный)
+излив	излив	technical/plumbing noun излив (not gerund излить)

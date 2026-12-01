@@ -36,7 +36,7 @@ class TestRuLemmaPython(unittest.TestCase):
 
     def test_backend_version_and_abi(self) -> None:
         self.assertEqual(self.lem.backend, "native")
-        self.assertEqual(__version__, "0.4.4")
+        self.assertEqual(__version__, "0.5.0")
         self.assertEqual(self.lem.abi_version, 1)
         self.assertEqual(self.lem.library_version, __version__)
         st = self.lem.stats()
@@ -990,6 +990,202 @@ class TestRuLemmaPython(unittest.TestCase):
             h_ws = int(native_lib.rulemma_with_overrides(self.lem._handle, b' []'))
             self.assertNotEqual(h_ws, 0, "C-ABI must accept JSON array with leading whitespace")
             native_lib.rulemma_free(h_ws)
+
+    def test_v050_stability_fingerprint_and_consumer_fixes(self) -> None:
+        from concurrent.futures import ThreadPoolExecutor
+        from rulemma.client import _parse_dict_version, _parse_semver, _semver_lt
+
+        # 1. Portable C-string freeing (no libc CDLL(None).free) & thread-safe error exports
+        self.assertFalse(hasattr(self.lem._native, "_libc_free"))
+        self.assertTrue(self.lem._native._has_load_ex2)
+        self.assertTrue(self.lem._native._has_v05_meta)
+
+        # 2. Strict SemVer 2.0 (with pre-release) & constructor contract validation
+        self.assertTrue(_semver_lt("0.5.0-rc.1", "0.5.0"))
+        self.assertTrue(_semver_lt("0.5.0-alpha.1", "0.5.0-beta.1"))
+        self.assertFalse(_semver_lt("0.5.0", "0.5.0-rc.1"))
+        self.assertFalse(_semver_lt("0.5.0+build.1", "0.5.0+build.2"))
+
+        with RuLemma(
+            min_version="0.5.0-rc.1",
+            strict_version=True,
+            min_dict_version="2026.12.1",
+            require_native=True,
+            expected_abi=1,
+            require_manifest=True,
+        ) as strict_lem:
+            vi = strict_lem.version_info()
+            self.assertEqual(vi["package_version"], "0.5.0")
+            self.assertEqual(vi["library_version"], "0.5.0")
+            self.assertEqual(vi["abi_version"], 1)
+            self.assertEqual(len(vi["dict_sha256"]), 64)
+            self.assertEqual(len(vi["overrides_sha256"]), 64)
+            self.assertEqual(len(vi["lib_sha256"]), 64)
+            self.assertEqual(vi["overrides_paths"], [])
+            self.assertTrue(vi["lib_path"])
+
+        with self.assertRaises(RuntimeError):
+            RuLemma(min_dict_version="2099.1.1")
+        with self.assertRaises(RuntimeError):
+            RuLemma(expected_abi=99)
+        with self.assertRaises(RuntimeError):
+            RuLemma(prefer_native=False, require_native=True)
+
+        # 3. Deterministic fingerprint across layers and options
+        fp_def = self.lem.fingerprint()
+        fp_tech1 = self.lem.fingerprint(profile="technical")
+        fp_tech2 = self.lem.fingerprint(profile="technical", normalize_homoglyphs=True, split_number_unit=True)
+        self.assertEqual(len(fp_def), 64)
+        self.assertEqual(fp_tech1, fp_tech2)
+        self.assertNotEqual(fp_def, fp_tech1)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ov_path = Path(tmp) / "extra.tsv"
+            ov_path.write_text("брендик\tбрендик\n", encoding="utf-8")
+            with self.lem.with_overrides(ov_path) as c1, self.lem.with_overrides_map({"брендик": "брендик"}) as c2:
+                vi1 = c1.version_info()
+                vi2 = c2.version_info()
+                self.assertEqual(vi1["overrides_paths"], [str(ov_path)])
+                self.assertEqual(vi1["overrides_sha256"], vi2["overrides_sha256"])
+                self.assertNotEqual(vi1["overrides_sha256"], self.lem.version_info()["overrides_sha256"])
+                self.assertEqual(c1.fingerprint(profile="technical"), c2.fingerprint(profile="technical"))
+                self.assertNotEqual(c1.fingerprint(profile="technical"), fp_tech1)
+
+        # 4. Consumer-reported dictionary, technical & inflection fixes
+        self.assertEqual(self.lem.word("пеллетах"), "пеллета")
+        self.assertEqual(self.lem.word("половой"), "половой")
+        self.assertEqual(self.lem.word("семенной"), "семенной")
+        self.assertEqual(self.lem.word("перечней"), "перечень")
+        self.assertEqual(self.lem.word("излив"), "излив")
+        self.assertEqual(self.lem.word("перекрашиваем"), "перекрашивать")
+        self.assertEqual(self.lem.word("хорека"), "хорека")
+        self.assertEqual(self.lem.word("сеам"), "сеам")
+        self.assertEqual(self.lem.adj_to_noun("материнский"), ("материнский", False))
+        self.assertEqual(self.lem.agree_adjective("мужской", "Парка"), ("мужская", True))
+        self.assertEqual(self.lem.inflect_phrase("роботы-пылесосы Roborock", "nomn", "sing"), ("робот-пылесос Roborock", True))
+        self.assertEqual(self.lem.inflect_phrase("сплит-системы Haier", "nomn", "sing"), ("сплит-система Haier", True))
+        self.assertEqual(self.lem.inflect_phrase("кофемашины DeLonghi", "nomn", "sing"), ("кофемашина DeLonghi", True))
+
+        # Technical dashes, lowercase specifiers, custom year stopwords
+        self.assertEqual(
+            self.lem.key("робот\u2013пылесос p\u20146000", semantic=True, profile="technical", compact_codes=True),
+            self.lem.key("робот-пылесос p-6000", semantic=True, profile="technical", compact_codes=True),
+        )
+        self.assertEqual(self.lem.key("витамин с", semantic=True, profile="technical"), "витамин с")
+        self.assertEqual(self.lem.key("витамин C", semantic=True, profile="technical"), "витамин с")
+        self.assertEqual(self.lem.key("витамин с 1000", semantic=True, profile="technical"), "1000 витамин с")
+        self.assertEqual(self.lem.key("витамины с цинком", semantic=True, profile="technical"), "витамин цинк")
+        self.assertEqual(
+            self.lem.key("рейтинг кресел для дома 2026", semantic=True, profile="technical", stopwords={"2026", "рейтинг", "для"}),
+            "дом кресло",
+        )
+
+        # 5. Batch homoglyphs & dictionary inspection APIs
+        homos = self.lem.normalize_homoglyphs_batch(["рrо 10 cм", "intеl соrе"] * 300)
+        self.assertEqual(len(homos), 600)
+        self.assertEqual(homos[0], "pro 10 см")
+        self.assertEqual(homos[1], "intel core")
+
+        adjs = self.lem.noun_to_adjs("зимы")
+        self.assertIn("зимний", adjs)
+        pairs = self.lem.adj_noun_pairs()
+        self.assertEqual(pairs.get("зимний"), "зима")
+        self.assertNotIn("материнский", pairs)
+        self.assertEqual(self.lem.is_known_batch(["зимние", "пвх", "абракадабра12345"]), [True, True, False])
+
+        # 6. ThreadPoolExecutor concurrent safety
+        def _worker(i: int) -> str:
+            return self.lem.key(f"витамин с {i} робот\u2013пылесос", semantic=True, profile="technical")
+
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            res = list(pool.map(_worker, range(200)))
+        self.assertEqual(len(res), 200)
+        self.assertEqual(res[100], "100 витамин робот-пылесос с")
+
+        # 7. Release-audit regression checks (P1-1, P1-3, P1-4, P1-5, P2-3)
+        # P1-1: collision-free Fingerprint + whitespace Profile parity
+        self.assertNotEqual(
+            self.lem.fingerprint(stopwords=["чай", "сок"]),
+            self.lem.fingerprint(stopwords=["сок,чай"]),
+        )
+        self.assertNotEqual(
+            self.lem.fingerprint(stopwords=None),
+            self.lem.fingerprint(stopwords=["<default>"]),
+        )
+        self.assertNotEqual(
+            self.lem.fingerprint(stopwords=None),
+            self.lem.fingerprint(stopwords=[]),
+        )
+        self.assertEqual(
+            self.lem.fingerprint(profile=" technical "),
+            self.lem.fingerprint(profile="technical"),
+        )
+        self.assertEqual(
+            self.lem.key("витамин с 1000", semantic=True, profile=" technical "),
+            self.lem.key("витамин с 1000", semantic=True, profile="technical"),
+        )
+
+        # P1-3: 1-to-1 batch parity with single-item calls (empty strings and embedded newlines)
+        self.assertEqual(self.lem.is_known_batch([]), [])
+        self.assertEqual(self.lem.is_known_batch([""]), [False])
+        self.assertEqual(self.lem.is_known_batch(["", "кофемашина", "я\nты"]), [False, True, False])
+        self.assertEqual(self.lem.normalize_homoglyphs_batch([]), [])
+        self.assertEqual(self.lem.normalize_homoglyphs_batch([""]), [""])
+        self.assertEqual(
+            self.lem.normalize_homoglyphs_batch(["я\nты", "Кабель 5cм", ""]),
+            ["я\nты", "Кабель 5см", ""],
+        )
+
+        # P1-4: CLI fallback parity for version validation and arbitrary-option fingerprint()
+        with RuLemma(prefer_native=False, min_version="0.5.0", strict_version=True, min_dict_version="2026.12.1") as cli_lem:
+            self.assertEqual(cli_lem.backend, "cli")
+            self.assertEqual(cli_lem.library_version, "0.5.0")
+            self.assertEqual(cli_lem.version_info()["dict_sha256"], self.lem.version_info()["dict_sha256"])
+            self.assertEqual(cli_lem.version_info()["overrides_sha256"], self.lem.version_info()["overrides_sha256"])
+            self.assertEqual(cli_lem.fingerprint(), self.lem.fingerprint())
+            self.assertEqual(
+                cli_lem.fingerprint(
+                    semantic=True,
+                    profile="technical",
+                    stopwords=["чай", "сок"],
+                    keep_words=["пластик"],
+                    preserve_prep_bindings=True,
+                ),
+                self.lem.fingerprint(
+                    semantic=True,
+                    profile="technical",
+                    stopwords=["чай", "сок"],
+                    keep_words=["пластик"],
+                    preserve_prep_bindings=True,
+                ),
+            )
+        with self.assertRaises(RuntimeError):
+            RuLemma(prefer_native=False, min_version="9.9.9")
+        # Pass 2/3 regression (P1-4): CLI backend must surface load errors immediately,
+        # even when the missing filename itself contains 'flag provided but not defined'
+        for bad_ov in (
+            "/nonexistent/rulemma_missing_overrides.tsv",
+            "/nonexistent/flag provided but not defined.tsv",
+        ):
+            with self.assertRaises(RuntimeError) as ctx_err:
+                RuLemma(
+                    prefer_native=False,
+                    overrides=bad_ov,
+                    strict_version=True,
+                    require_manifest=True,
+                )
+            self.assertIn(bad_ov, str(ctx_err.exception))
+
+        # P1-5: compound noun inflection preserves ordinary nouns while protecting SI units
+        self.assertEqual(self.lem.inflect("человек-паук", "gent", "sing"), ("человека-паука", True))
+        self.assertEqual(self.lem.agree_number(2, "киловатт-час"), "2 киловатт-часа")
+        self.assertEqual(self.lem.agree_number(5, "ньютон-метр"), "5 ньютон-метров")
+
+        # P2-3: ASCII-only digits in SemVer & dict_version parsers
+        with self.assertRaises(ValueError):
+            _parse_semver("1\u0662.0.0")
+        with self.assertRaises(ValueError):
+            _parse_dict_version("2026.\u0661\u0662.1")
 
     def test_batch_and_latency(self) -> None:
         batch = ["зимние кроссовки найк", "кроссовки на зиму найк", "спрей от комаров детский", "кофемашина хуавей"] * 2500

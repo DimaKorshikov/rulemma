@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 // Paradigm word flags (must match tools/build_dicts.py).
@@ -252,6 +253,139 @@ func isPureCyrillicWord(s string) bool {
 	return hasCyr
 }
 
+// invariableHyphenPrefixes are first parts of hyphenated Russian compound nouns that stay
+// uninflected while the right noun inflects (e.g. сплит-системы->сплит-система, мини-пилы->мини-пила).
+var invariableHyphenPrefixes = map[string]struct{}{
+	"сплит": {}, "мини": {}, "макси": {}, "смарт": {}, "интернет": {}, "онлайн": {}, "офлайн": {}, "оффлайн": {},
+	"бизнес": {}, "видео": {}, "аудио": {}, "авто": {}, "эко": {}, "био": {}, "электро": {}, "турбо": {},
+	"термо": {}, "гидро": {}, "вибро": {}, "пневмо": {}, "микро": {}, "нано": {}, "макро": {}, "моно": {},
+	"поли": {}, "фото": {}, "радио": {}, "теле": {}, "кино": {}, "мото": {}, "вело": {}, "авиа": {}, "аэро": {},
+	"аква": {}, "гео": {}, "нео": {}, "евро": {}, "экспресс": {}, "мастер": {}, "пресс": {}, "веб": {},
+	"топ": {}, "супер": {}, "мега": {}, "гипер": {}, "ультра": {}, "мульти": {}, "лазер": {}, "флеш": {},
+	"кросс": {}, "стрит": {}, "лайт": {}, "фаст": {}, "хот": {}, "колд": {}, "арт": {}, "спа": {},
+	"гриль": {}, "бар": {}, "кофе": {}, "чай": {}, "блок": {}, "тест": {}, "чек": {}, "прайс": {},
+	"бренд": {}, "старт": {}, "стоп": {}, "проф": {}, "спец": {}, "гос": {}, "глав": {}, "зам": {},
+	"ген": {}, "нац": {}, "соц": {}, "орг": {}, "фин": {}, "юр": {}, "физ": {}, "мат": {}, "хим": {},
+	"мех": {}, "пром": {}, "мед": {}, "вет": {}, "зоо": {}, "тех": {}, "крем": {}, "гель": {},
+	"шампунь": {}, "спрей": {}, "маска": {}, "бальзам": {}, "лосьон": {}, "вице": {}, "экс": {}, "штаб": {},
+	"южно": {}, "северно": {}, "восточно": {}, "западно": {}, "ново": {}, "старо": {}, "усть": {},
+	"тонно": {}, "машино": {}, "человеко": {}, "пассажиро": {}, "грузо": {},
+}
+
+// invariableHyphenUnitLeft / invariableHyphenUnitRight identify compound SI / technical
+// measurement units whose first noun component stays uninflected only when paired with a
+// measurement unit right component (e.g. "киловатт-час", "ньютон-метр", "фунт-сила", "ампер-час"),
+// avoiding false hits on ordinary compound nouns such as "человек-паук".
+var invariableHyphenUnitLeft = map[string]struct{}{
+	"киловатт": {}, "ватт": {}, "мегаватт": {}, "гигаватт": {}, "милливатт": {},
+	"ампер": {}, "миллиампер": {}, "вольт": {}, "киловольт": {}, "ньютон": {}, "фунт": {},
+	"килограмм": {}, "грамм": {}, "тонна": {}, "метр": {}, "сантиметр": {}, "миллиметр": {},
+	"литр": {}, "джоуль": {}, "паскаль": {}, "кельвин": {},
+}
+
+var invariableHyphenUnitRight = map[string]struct{}{
+	"час": {}, "метр": {}, "сила": {}, "фут": {}, "ампер": {}, "вольт": {},
+	"секунда": {}, "минута": {}, "день": {}, "год": {}, "километр": {}, "ватт": {},
+}
+
+func isInvariableHyphenFirstPart(lLow, rLm string) bool {
+	if _, ok := invariableHyphenPrefixes[lLow]; ok {
+		return true
+	}
+	if _, okL := invariableHyphenUnitLeft[lLow]; okL {
+		if _, okR := invariableHyphenUnitRight[rLm]; okR {
+			return true
+		}
+	}
+	return false
+}
+
+func splitTwoPartHyphenNoun(word string) (left, right string, ok bool) {
+	if strings.Count(word, "-") != 1 {
+		return "", "", false
+	}
+	idx := strings.IndexByte(word, '-')
+	left, right = word[:idx], word[idx+1:]
+	if utf8.RuneCountInString(left) < 2 || utf8.RuneCountInString(right) < 2 {
+		return "", "", false
+	}
+	lLow := normYo(strings.ToLower(left))
+	// Never inflect hyphenated adverbs ("по-моему", "во-первых", "кое-кто")
+	if lLow == "по" || lLow == "во" || lLow == "кое" {
+		return "", "", false
+	}
+	return left, right, true
+}
+
+func (l *Lemmatizer) hyphenatedNounMeta(low string, ps *paradigmStore) (paradigmRef, bool) {
+	left, right, ok := splitTwoPartHyphenNoun(low)
+	if !ok {
+		return paradigmRef{}, false
+	}
+	rLm := l.Word(right)
+	rRef, rFound := ps.getWord(rLm)
+	if !rFound || rRef.flags&pfKindMask != pfKindNoun {
+		return paradigmRef{}, false
+	}
+	if isInvariableHyphenFirstPart(left, rLm) {
+		return rRef, true
+	}
+	lLm := l.Word(left)
+	lRef, lFound := ps.getWord(lLm)
+	if lFound && lRef.flags&pfKindMask == pfKindNoun && lRef.flags&pfFixd == 0 {
+		// Both parts are declinable nouns (робот-пылесос, кресло-качалка, диван-кровать):
+		// head grammatical gender comes from the left noun unless left is frozen singular before plural right.
+		if left == lLm {
+			if rBits, hasR := l.morphBits(right); hasR && int((rBits&morphNumberMask)>>morphNumberShift) == 2 {
+				return rRef, true
+			}
+		}
+		return lRef, true
+	}
+	return rRef, true
+}
+
+func (l *Lemmatizer) inflectHyphenated(trimmed, targetCase, targetNumber string, ps *paradigmStore) (string, bool) {
+	left, right, ok := splitTwoPartHyphenNoun(trimmed)
+	if !ok {
+		return trimmed, false
+	}
+	lLow := normYo(strings.ToLower(left))
+	rLow := normYo(strings.ToLower(right))
+	rLm := l.Word(rLow)
+	rRef, rFound := ps.getWord(rLm)
+	if !rFound || rRef.flags&pfKindMask != pfKindNoun {
+		return trimmed, false
+	}
+	rInf, rOK := l.Inflect(right, targetCase, targetNumber)
+	if !rOK {
+		return trimmed, false
+	}
+	// Decide whether left part also inflects or stays invariable
+	inflectLeft := false
+	if !isInvariableHyphenFirstPart(lLow, rLm) {
+		lLm := l.Word(lLow)
+		if lRef, lFound := ps.getWord(lLm); lFound && lRef.flags&pfKindMask == pfKindNoun && lRef.flags&pfFixd == 0 {
+			// If left is bare singular lemma while right is explicitly plural (e.g. "флеш-карты"), keep left invariable
+			leftFrozenSing := false
+			if lLow == lLm {
+				if rBits, hasR := l.morphBits(rLow); hasR && int((rBits&morphNumberMask)>>morphNumberShift) == 2 {
+					leftFrozenSing = true
+				}
+			}
+			if !leftFrozenSing {
+				inflectLeft = true
+			}
+		}
+	}
+	if inflectLeft {
+		if lInf, lOK := l.Inflect(left, targetCase, targetNumber); lOK {
+			return lInf + "-" + rInf, true
+		}
+	}
+	return left + "-" + rInf, true
+}
+
 // Inflect inflects a single Russian noun or adjective/participle to targetCase
 // ("nomn", "gent", "datv", "accs", "ablt", "loct") and optional targetNumber ("sing", "plur", or "" to preserve).
 // Indeclinable (Fixd), pluralia tantum (Pltm), singularia tantum (Sgtm), Latin tokens, and SKU codes are protected.
@@ -273,6 +407,9 @@ func (l *Lemmatizer) Inflect(word, targetCase, targetNumber string) (string, boo
 	lm := l.Word(low)
 
 	ref, found := ps.getWord(lm)
+	if !found && strings.ContainsRune(trimmed, '-') {
+		return l.inflectHyphenated(trimmed, targetCase, targetNumber, ps)
+	}
 	if !found {
 		return trimmed, false
 	}
@@ -463,6 +600,12 @@ func (l *Lemmatizer) analyzePhraseSpan(fields []string, ps *paradigmStore) (meta
 		}
 		lm := l.Word(low)
 		ref, hasP := ps.getWord(lm)
+		if !hasP && strings.ContainsRune(low, '-') {
+			if href, ok := l.hyphenatedNounMeta(low, ps); ok {
+				ref = href
+				hasP = true
+			}
+		}
 		m := phraseTokMeta{
 			orig:  f,
 			low:   low,
@@ -660,7 +803,14 @@ func (l *Lemmatizer) InflectPhrase(phrase, targetCase, targetNumber string) (str
 	if head.ref.flags&pfPltm != 0 {
 		effNum = "plur"
 	} else if effNum == "" {
-		if bits, has := l.morphBits(head.low); has {
+		morphLookup := head.low
+		bits, has := l.morphBits(morphLookup)
+		if !has && strings.ContainsRune(morphLookup, '-') {
+			if idx := strings.LastIndexByte(morphLookup, '-'); idx >= 0 && idx+1 < len(morphLookup) {
+				bits, has = l.morphBits(morphLookup[idx+1:])
+			}
+		}
+		if has {
 			nCode := int((bits & morphNumberMask) >> morphNumberShift)
 			if nCode == 2 {
 				effNum = "plur"

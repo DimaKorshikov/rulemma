@@ -160,22 +160,102 @@ func mustLoadStopWords(spec string) map[string]struct{} {
 	return stop
 }
 
+type cliKeyOptionsJSON struct {
+	Semantic             bool     `json:"semantic"`
+	Profile              string   `json:"profile"`
+	StopWords            []string `json:"stopwords"`
+	HasStopWords         bool     `json:"has_stopwords"`
+	NormalizeHomoglyphs  bool     `json:"normalize_homoglyphs"`
+	SplitHyphens         bool     `json:"split_hyphens"`
+	SplitNumberUnit      bool     `json:"split_number_unit"`
+	CompactCodes         bool     `json:"compact_codes"`
+	PreservePrepBindings bool     `json:"preserve_prep_bindings"`
+	BindPurposePrep      bool     `json:"bind_purpose_prep"`
+	KeepWords            []string `json:"keep_words"`
+	ExcludeAdjToNoun     []string `json:"exclude_adj_to_noun"`
+}
+
+func decodeCLIKeyOptionsJSON(raw string) (rulemma.KeyOptions, error) {
+	if strings.TrimSpace(raw) == "" {
+		return rulemma.KeyOptions{}, nil
+	}
+	var cfg cliKeyOptionsJSON
+	if err := json.Unmarshal([]byte(raw), &cfg); err != nil {
+		return rulemma.KeyOptions{}, err
+	}
+	opts := rulemma.KeyOptions{
+		Semantic: cfg.Semantic,
+		Profile:  cfg.Profile,
+		Tokenizer: rulemma.TokenizerOptions{
+			NormalizeHomoglyphs: cfg.NormalizeHomoglyphs,
+			SplitHyphens:        cfg.SplitHyphens,
+			SplitNumberUnit:     cfg.SplitNumberUnit,
+			CompactCodes:        cfg.CompactCodes,
+		},
+		PreservePrepBindings: cfg.PreservePrepBindings,
+		BindPurposePrep:      cfg.BindPurposePrep,
+	}
+	if cfg.HasStopWords {
+		opts.StopWords = rulemma.MakeStopWords(cfg.StopWords)
+	}
+	if len(cfg.KeepWords) > 0 {
+		opts.KeepWords = rulemma.MakeStopWords(cfg.KeepWords)
+	}
+	if len(cfg.ExcludeAdjToNoun) > 0 {
+		opts.ExcludeAdjToNoun = rulemma.MakeStopWords(cfg.ExcludeAdjToNoun)
+	}
+	return opts, nil
+}
+
 func cmdInfo(args []string) {
 	fs := flag.NewFlagSet("info", flag.ExitOnError)
 	dataDir := fs.String("data", defaultDataDir(), "Path to data directory")
+	asJSON := fs.Bool("json", false, "Output machine-readable JSON (version_info, stats, fingerprints)")
+	noPreload := fs.Bool("no-preload", false, "Skip eager Preload() of optional morph/paradigm tables")
+	optsJSON := fs.String("opts-json", "", "Optional JSON KeyOptions object for computing custom 'fingerprint'")
 	var overrides multiFlag
 	fs.Var(&overrides, "overrides", "Optional extra overrides TSV/TSV.GZ (repeatable)")
 	fs.Parse(args)
 
+	customOpts, err := decodeCLIKeyOptionsJSON(*optsJSON)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "invalid --opts-json: %v\n", err)
+		os.Exit(1)
+	}
+
 	lem, dur := mustLoad(*dataDir, overrides)
-	lem.Preload()
+	if !*noPreload {
+		lem.Preload()
+	}
 	st := lem.Stats()
+	vi := lem.VersionInfo()
+	fpDefault := lem.Fingerprint(rulemma.KeyOptions{})
+	fpTech := lem.Fingerprint(rulemma.KeyOptions{Semantic: true, Profile: "technical"})
+	fpCustom := fpDefault
+	if strings.TrimSpace(*optsJSON) != "" {
+		fpCustom = lem.Fingerprint(customOpts)
+	}
+	if *asJSON {
+		payload := map[string]any{
+			"version_info":        vi,
+			"stats":               st,
+			"fingerprint":         fpCustom,
+			"fingerprint_default": fpDefault,
+			"fingerprint_tech":    fpTech,
+			"load_ms":             dur.Milliseconds(),
+		}
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		_ = enc.Encode(payload)
+		return
+	}
 	fmt.Printf("version:   %s (abi=%d)\ndata_dir:  %s\nlemmas:    %d\ntypes:     %d\nadj_forms: %d\nadj_noun:  %d\noverrides: %d\nmorph:     %d\nalt_lem:   %d\nparadigms: %d (%d lemmas)\nload_time: %v\n",
 		rulemma.Version, rulemma.ABIVersion, *dataDir, st.Lemmas, st.Types, st.AdjForms, st.AdjNoun, st.Overrides,
 		st.Morph, st.AltLemmas, st.Paradigms, st.ParadigmWords, dur.Round(time.Millisecond))
-	if m, err := rulemma.LoadManifest(*dataDir); err == nil {
-		fmt.Printf("dict_ver:  %s (schema=%d)\n", m.DictVersion, m.SchemaVersion)
+	if vi.DictVersion != "" {
+		fmt.Printf("dict_ver:  %s (schema=%d)\n", vi.DictVersion, vi.DictSchemaVersion)
 	}
+	fmt.Printf("ov_sha256: %s\nfingerprint: %s\n", vi.OverridesSHA256, fpCustom)
 }
 
 type cliKeyFlags struct {
