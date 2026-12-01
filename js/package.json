@@ -1,0 +1,80 @@
+{
+  "name": "rulemma",
+  "version": "0.6.0",
+  "description": "Fast Russian lemmatizer, query key normalizer, morphology analyzer, and inflector (Go WebAssembly for Node.js, browsers, and Web Workers)",
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "homepage": "https://rulemma.ru/",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/DimaKorshikov/rulemma.git",
+    "directory": "js"
+  },
+  "bugs": {
+    "url": "https://github.com/DimaKorshikov/rulemma/issues"
+  },
+  "keywords": [
+    "russian",
+    "nlp",
+    "lemmatizer",
+    "morphology",
+    "inflection",
+    "ecommerce",
+    "seo",
+    "wasm",
+    "webassembly",
+    "typescript"
+  ],
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.mjs",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "browser": {
+        "types": "./dist/browser.d.mts",
+        "default": "./dist/browser.mjs"
+      },
+      "import": {
+        "types": "./dist/index.d.mts",
+        "default": "./dist/index.mjs"
+      },
+      "require": {
+        "types": "./dist/index.d.cts",
+        "default": "./dist/index.cjs"
+      }
+    },
+    "./browser": {
+      "types": "./dist/browser.d.mts",
+      "import": "./dist/browser.mjs"
+    },
+    "./wasm": "./wasm/rulemma-thin.wasm",
+    "./wasm_exec.js": "./wasm/wasm_exec.js",
+    "./data/*": "./data/*"
+  },
+  "files": [
+    "dist/",
+    "wasm/rulemma-thin.wasm",
+    "wasm/wasm_exec.js",
+    "wasm/package.json",
+    "data/lemmas.tsv.gz",
+    "data/adj_forms.tsv.gz",
+    "data/types.tsv.gz",
+    "data/adj_noun.tsv.gz",
+    "data/morph.tsv.gz",
+    "data/alt_lemmas.tsv.gz",
+    "data/paradigms.tsv.gz",
+    "data/overrides.tsv",
+    "data/manifest.json",
+    "LICENSE",
+    "THIRD_PARTY_LICENSES",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "test": "node --test test/*.test.mjs"
+  }
+}

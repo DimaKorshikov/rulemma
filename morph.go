@@ -156,14 +156,14 @@ type morphStore struct {
 	altLemmas *compactStrMap
 }
 
-func loadMorphFS(fsys fs.FS) (*compactU32Map, error) {
+func loadMorphFS(fsys fs.FS) (*compactU32Map, string, string, error) {
 	name := firstExistingFS(fsys, "morph.tsv.gz", "morph.tsv")
 	if name == "" {
-		return nil, nil
+		return nil, "", "", nil
 	}
-	rc, err := openMaybeGzipFS(fsys, name)
+	rc, finalize, err := openHashedMaybeGzipFS(fsys, name)
 	if err != nil {
-		return nil, fmt.Errorf("open %s: %w", name, err)
+		return nil, "", "", fmt.Errorf("open %s: %w", name, err)
 	}
 	defer rc.Close()
 
@@ -186,20 +186,24 @@ func loadMorphFS(fsys fs.FS) (*compactU32Map, error) {
 		out.putBytes(line[:tab], v)
 	}
 	if err := sc.Err(); err != nil {
-		return nil, fmt.Errorf("scan %s: %w", name, err)
+		return nil, "", "", fmt.Errorf("scan %s: %w", name, err)
+	}
+	sumHex, err := finalize()
+	if err != nil {
+		return nil, "", "", fmt.Errorf("hash %s: %w", name, err)
 	}
 	out.freeze()
-	return out, nil
+	return out, name, sumHex, nil
 }
 
-func loadAltLemmasFS(fsys fs.FS) (*compactStrMap, error) {
+func loadAltLemmasFS(fsys fs.FS) (*compactStrMap, string, string, error) {
 	name := firstExistingFS(fsys, "alt_lemmas.tsv.gz", "alt_lemmas.tsv")
 	if name == "" {
-		return nil, nil
+		return nil, "", "", nil
 	}
-	rc, err := openMaybeGzipFS(fsys, name)
+	rc, finalize, err := openHashedMaybeGzipFS(fsys, name)
 	if err != nil {
-		return nil, fmt.Errorf("open %s: %w", name, err)
+		return nil, "", "", fmt.Errorf("open %s: %w", name, err)
 	}
 	defer rc.Close()
 
@@ -218,10 +222,14 @@ func loadAltLemmasFS(fsys fs.FS) (*compactStrMap, error) {
 		out.putBytes(line[:tab], line[tab+1:], false)
 	}
 	if err := sc.Err(); err != nil {
-		return nil, fmt.Errorf("scan %s: %w", name, err)
+		return nil, "", "", fmt.Errorf("scan %s: %w", name, err)
+	}
+	sumHex, err := finalize()
+	if err != nil {
+		return nil, "", "", fmt.Errorf("hash %s: %w", name, err)
 	}
 	out.freeze()
-	return out, nil
+	return out, name, sumHex, nil
 }
 
 func parseAltCandidates(raw string) []Candidate {

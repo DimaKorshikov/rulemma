@@ -4,10 +4,12 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
+	"fmt"
 	"hash"
 	"io"
 	"io/fs"
 	"sort"
+	"strings"
 )
 
 // VersionInfo describes the exact engine, ABI, dictionary manifest, and active override layers
@@ -61,40 +63,73 @@ func sha256FSFile(fsys fs.FS, name string) (string, bool) {
 	return hex.EncodeToString(h.Sum(nil)), true
 }
 
-func initTableSHA256(fsys fs.FS, manifest *Manifest) map[string]string {
-	out := make(map[string]string, 8)
+var tableFileCandidates = map[string][]string{
+	"lemmas":     {"lemmas.tsv.gz", "lemmas.tsv", "lemmas.json.gz", "lemmas.json"},
+	"adj_forms":  {"adj_forms.tsv.gz", "adj_forms.tsv", "adj_forms.json.gz", "adj_forms.json"},
+	"types":      {"types.tsv.gz", "types.tsv", "types.json.gz", "types.json"},
+	"adj_noun":   {"adj_noun.tsv.gz", "adj_noun.tsv"},
+	"morph":      {"morph.tsv.gz", "morph.tsv"},
+	"alt_lemmas": {"alt_lemmas.tsv.gz", "alt_lemmas.tsv"},
+	"paradigms":  {"paradigms.tsv.gz", "paradigms.tsv"},
+	"overrides":  {"overrides.tsv"},
+}
+
+func tableKeyForFilename(clean string) (string, bool) {
+	switch clean {
+	case "adj_forms.tsv.gz", "adj_forms.tsv", "adj_forms.json.gz", "adj_forms.json":
+		return "adj_forms", true
+	case "types.tsv.gz", "types.tsv", "types.json.gz", "types.json":
+		return "types", true
+	case "adj_noun.tsv.gz", "adj_noun.tsv":
+		return "adj_noun", true
+	case "morph.tsv.gz", "morph.tsv":
+		return "morph", true
+	case "alt_lemmas.tsv.gz", "alt_lemmas.tsv":
+		return "alt_lemmas", true
+	case "paradigms.tsv.gz", "paradigms.tsv":
+		return "paradigms", true
+	default:
+		return "", false
+	}
+}
+
+func verifyManifestTableSHA(manifest *Manifest, tableKey, fname, sumHex string) error {
+	if manifest == nil || len(manifest.SHA256) == 0 || fname == "" {
+		return nil
+	}
+	if expected := manifest.SHA256[fname]; expected != "" {
+		if !strings.EqualFold(expected, sumHex) {
+			return fmt.Errorf("manifest sha256 mismatch for %s: got %s, expected %s", fname, sumHex, expected)
+		}
+		return nil
+	}
+	for _, cand := range tableFileCandidates[tableKey] {
+		if cand != fname && manifest.SHA256[cand] != "" {
+			return fmt.Errorf("manifest expects %s for table %s, got %s", cand, tableKey, fname)
+		}
+	}
+	return nil
+}
+
+func initLazyTableSHA256(fsys fs.FS, manifest *Manifest, dst map[string]string) error {
 	if fsys == nil {
-		return out
+		return nil
 	}
-	candidates := []struct {
-		key   string
-		names []string
-	}{
-		{"lemmas", []string{"lemmas.tsv.gz", "lemmas.tsv", "lemmas.json.gz", "lemmas.json"}},
-		{"adj_forms", []string{"adj_forms.tsv.gz", "adj_forms.tsv", "adj_forms.json.gz", "adj_forms.json"}},
-		{"types", []string{"types.tsv.gz", "types.tsv", "types.json.gz", "types.json"}},
-		{"adj_noun", []string{"adj_noun.tsv.gz", "adj_noun.tsv"}},
-		{"morph", []string{"morph.tsv.gz", "morph.tsv"}},
-		{"alt_lemmas", []string{"alt_lemmas.tsv.gz", "alt_lemmas.tsv"}},
-		{"paradigms", []string{"paradigms.tsv.gz", "paradigms.tsv"}},
-		{"overrides", []string{"overrides.tsv"}},
-	}
-	for _, c := range candidates {
-		fname := firstExistingFS(fsys, c.names...)
+	for _, key := range []string{"morph", "alt_lemmas", "paradigms"} {
+		fname := firstExistingFS(fsys, tableFileCandidates[key]...)
 		if fname == "" {
 			continue
 		}
-		if manifest != nil && manifest.SHA256 != nil {
-			if sum := manifest.SHA256[fname]; sum != "" {
-				out[c.key] = sum
-				continue
-			}
+		sum, ok := sha256FSFile(fsys, fname)
+		if !ok {
+			return fmt.Errorf("compute sha256 for %s", fname)
 		}
-		if sum, ok := sha256FSFile(fsys, fname); ok {
-			out[c.key] = sum
+		if err := verifyManifestTableSHA(manifest, key, fname, sum); err != nil {
+			return err
 		}
+		dst[key] = sum
 	}
-	return out
+	return nil
 }
 
 // computeEffectiveOverridesSHA256 hashes the sorted effective override table (base overrides + overlay)

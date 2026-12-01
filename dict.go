@@ -4,6 +4,8 @@ import (
 	"bufio"
 	"bytes"
 	"compress/gzip"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -133,6 +135,44 @@ func (g *gzipReadCloser) Close() error {
 	return err2
 }
 
+type teeReadCloser struct {
+	r io.Reader
+	f io.Closer
+}
+
+func (t *teeReadCloser) Read(p []byte) (int, error) { return t.r.Read(p) }
+func (t *teeReadCloser) Close() error               { return t.f.Close() }
+
+// openHashedMaybeGzipFS opens a file from fsys once, hashing the exact raw bytes read from the
+// file handle (before optional gunzip) so verification and parsing operate on identical bytes.
+func openHashedMaybeGzipFS(fsys fs.FS, name string) (io.ReadCloser, func() (string, error), error) {
+	f, err := fsys.Open(name)
+	if err != nil {
+		return nil, nil, err
+	}
+	h := sha256.New()
+	tr := io.TeeReader(f, h)
+	var rc io.ReadCloser
+	if strings.HasSuffix(name, ".gz") {
+		br := bufio.NewReaderSize(tr, 32*1024)
+		gz, err := gzip.NewReader(br)
+		if err != nil {
+			f.Close()
+			return nil, nil, err
+		}
+		rc = &gzipReadCloser{gz: gz, f: f}
+	} else {
+		rc = &teeReadCloser{r: tr, f: f}
+	}
+	finalize := func() (string, error) {
+		if _, err := io.Copy(io.Discard, tr); err != nil {
+			return "", err
+		}
+		return hex.EncodeToString(h.Sum(nil)), nil
+	}
+	return rc, finalize, nil
+}
+
 func firstExistingFS(fsys fs.FS, names ...string) string {
 	for _, n := range names {
 		if _, err := fs.Stat(fsys, n); err == nil {
@@ -149,27 +189,31 @@ func trimCR(b []byte) []byte {
 	return b
 }
 
-func loadLemmasFS(fsys fs.FS, label string) (*compactStrMap, error) {
+func loadLemmasFS(fsys fs.FS, label string) (*compactStrMap, string, string, error) {
 	name := firstExistingFS(fsys, "lemmas.tsv.gz", "lemmas.tsv", "lemmas.json.gz", "lemmas.json")
 	if name == "" {
-		return nil, fmt.Errorf("lemmas dictionary not found in %s", label)
+		return nil, "", "", fmt.Errorf("lemmas dictionary not found in %s", label)
 	}
-	rc, err := openMaybeGzipFS(fsys, name)
+	rc, finalize, err := openHashedMaybeGzipFS(fsys, name)
 	if err != nil {
-		return nil, fmt.Errorf("open %s: %w", name, err)
+		return nil, "", "", fmt.Errorf("open %s: %w", name, err)
 	}
 	defer rc.Close()
 
 	if strings.Contains(name, ".json") {
 		var m map[string]string
 		if err := json.NewDecoder(rc).Decode(&m); err != nil {
-			return nil, fmt.Errorf("decode %s: %w", name, err)
+			return nil, "", "", fmt.Errorf("decode %s: %w", name, err)
+		}
+		sumHex, err := finalize()
+		if err != nil {
+			return nil, "", "", fmt.Errorf("hash %s: %w", name, err)
 		}
 		out := newCompactStrMap(len(m), len(m)*20+64)
 		for k, v := range m {
 			out.putString(strings.ToLower(k), normYo(strings.ToLower(v)), true)
 		}
-		return out, nil
+		return out, name, sumHex, nil
 	}
 
 	out := newCompactStrMap(226000, 5620*1024)
@@ -195,9 +239,13 @@ func loadLemmasFS(fsys fs.FS, label string) (*compactStrMap, error) {
 		out.putBytes(w, l, true)
 	}
 	if err := sc.Err(); err != nil {
-		return nil, fmt.Errorf("scan %s: %w", name, err)
+		return nil, "", "", fmt.Errorf("scan %s: %w", name, err)
 	}
-	return out, nil
+	sumHex, err := finalize()
+	if err != nil {
+		return nil, "", "", fmt.Errorf("hash %s: %w", name, err)
+	}
+	return out, name, sumHex, nil
 }
 
 func applyOverridesReader(lemmas *compactStrMap, overrides map[string]struct{}, r io.Reader) (int, error) {
@@ -236,13 +284,21 @@ func applyOverrides(lemmas *compactStrMap, overrides map[string]struct{}, path s
 	return applyOverridesReader(lemmas, overrides, rc)
 }
 
-func applyOverridesFS(lemmas *compactStrMap, overrides map[string]struct{}, fsys fs.FS, name string) (int, error) {
-	rc, err := openMaybeGzipFS(fsys, name)
+func applyOverridesFS(lemmas *compactStrMap, overrides map[string]struct{}, fsys fs.FS, name string) (int, string, error) {
+	rc, finalize, err := openHashedMaybeGzipFS(fsys, name)
 	if err != nil {
-		return 0, err
+		return 0, "", err
 	}
 	defer rc.Close()
-	return applyOverridesReader(lemmas, overrides, rc)
+	n, err := applyOverridesReader(lemmas, overrides, rc)
+	if err != nil {
+		return 0, "", err
+	}
+	sumHex, err := finalize()
+	if err != nil {
+		return 0, "", err
+	}
+	return n, sumHex, nil
 }
 
 func readOverridesMapReader(dst map[string]string, r io.Reader) (int, error) {
@@ -278,28 +334,32 @@ func readOverridesMapFile(dst map[string]string, path string) (int, error) {
 	return readOverridesMapReader(dst, rc)
 }
 
-func loadAdjFormsFS(fsys fs.FS) (*adjFormsTable, error) {
+func loadAdjFormsFS(fsys fs.FS) (*adjFormsTable, string, string, error) {
 	name := firstExistingFS(fsys, "adj_forms.tsv.gz", "adj_forms.tsv", "adj_forms.json.gz", "adj_forms.json")
 	if name == "" {
-		return nil, nil
+		return nil, "", "", nil
 	}
-	rc, err := openMaybeGzipFS(fsys, name)
+	rc, finalize, err := openHashedMaybeGzipFS(fsys, name)
 	if err != nil {
-		return nil, fmt.Errorf("open %s: %w", name, err)
+		return nil, "", "", fmt.Errorf("open %s: %w", name, err)
 	}
 	defer rc.Close()
 
 	if strings.Contains(name, ".json") {
 		var m map[string]string
 		if err := json.NewDecoder(rc).Decode(&m); err != nil {
-			return nil, fmt.Errorf("decode %s: %w", name, err)
+			return nil, "", "", fmt.Errorf("decode %s: %w", name, err)
+		}
+		sumHex, err := finalize()
+		if err != nil {
+			return nil, "", "", fmt.Errorf("hash %s: %w", name, err)
 		}
 		out := newAdjFormsTable(len(m)/4+16, len(m)*24+64)
 		for k, v := range m {
 			out.putComposite([]byte(k), []byte(v))
 		}
 		out.freeze()
-		return out, nil
+		return out, name, sumHex, nil
 	}
 
 	out := newAdjFormsTable(19000, 1800*1024)
@@ -317,10 +377,14 @@ func loadAdjFormsFS(fsys fs.FS) (*adjFormsTable, error) {
 		out.putComposite(line[:tab], line[tab+1:])
 	}
 	if err := sc.Err(); err != nil {
-		return nil, err
+		return nil, "", "", err
+	}
+	sumHex, err := finalize()
+	if err != nil {
+		return nil, "", "", fmt.Errorf("hash %s: %w", name, err)
 	}
 	out.freeze()
-	return out, nil
+	return out, name, sumHex, nil
 }
 
 func internGenderBytes(b []byte) string {
@@ -351,27 +415,31 @@ func internNumberBytes(b []byte) string {
 	}
 }
 
-func loadTypesFS(fsys fs.FS) (map[string]GramInfo, error) {
+func loadTypesFS(fsys fs.FS) (map[string]GramInfo, string, string, error) {
 	name := firstExistingFS(fsys, "types.tsv.gz", "types.tsv", "types.json.gz", "types.json")
 	if name == "" {
-		return map[string]GramInfo{}, nil
+		return map[string]GramInfo{}, "", "", nil
 	}
-	rc, err := openMaybeGzipFS(fsys, name)
+	rc, finalize, err := openHashedMaybeGzipFS(fsys, name)
 	if err != nil {
-		return nil, fmt.Errorf("open %s: %w", name, err)
+		return nil, "", "", fmt.Errorf("open %s: %w", name, err)
 	}
 	defer rc.Close()
 
 	if strings.Contains(name, ".json") {
 		var m map[string]GramInfo
 		if err := json.NewDecoder(rc).Decode(&m); err != nil {
-			return nil, fmt.Errorf("decode %s: %w", name, err)
+			return nil, "", "", fmt.Errorf("decode %s: %w", name, err)
+		}
+		sumHex, err := finalize()
+		if err != nil {
+			return nil, "", "", fmt.Errorf("hash %s: %w", name, err)
 		}
 		out := make(map[string]GramInfo, len(m))
 		for k, v := range m {
 			out[strings.ToLower(k)] = v
 		}
-		return out, nil
+		return out, name, sumHex, nil
 	}
 
 	out := make(map[string]GramInfo, 4800)
@@ -402,17 +470,24 @@ func loadTypesFS(fsys fs.FS) (map[string]GramInfo, error) {
 			Number: internNumberBytes(numB),
 		}
 	}
-	return out, sc.Err()
+	if err := sc.Err(); err != nil {
+		return nil, "", "", err
+	}
+	sumHex, err := finalize()
+	if err != nil {
+		return nil, "", "", fmt.Errorf("hash %s: %w", name, err)
+	}
+	return out, name, sumHex, nil
 }
 
-func loadAdjNounFS(fsys fs.FS) (*compactStrMap, error) {
+func loadAdjNounFS(fsys fs.FS) (*compactStrMap, string, string, error) {
 	name := firstExistingFS(fsys, "adj_noun.tsv.gz", "adj_noun.tsv")
 	if name == "" {
-		return nil, nil
+		return nil, "", "", nil
 	}
-	rc, err := openMaybeGzipFS(fsys, name)
+	rc, finalize, err := openHashedMaybeGzipFS(fsys, name)
 	if err != nil {
-		return nil, fmt.Errorf("open %s: %w", name, err)
+		return nil, "", "", fmt.Errorf("open %s: %w", name, err)
 	}
 	defer rc.Close()
 
@@ -436,10 +511,14 @@ func loadAdjNounFS(fsys fs.FS) (*compactStrMap, error) {
 		}
 	}
 	if err := sc.Err(); err != nil {
-		return nil, err
+		return nil, "", "", err
+	}
+	sumHex, err := finalize()
+	if err != nil {
+		return nil, "", "", fmt.Errorf("hash %s: %w", name, err)
 	}
 	out.freeze()
-	return out, nil
+	return out, name, sumHex, nil
 }
 
 func parseHexUint32Bytes(b []byte) (uint32, bool) {

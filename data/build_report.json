@@ -1,27 +1,27 @@
 {
-  "total_lemmas": 225180,
-  "total_adj_forms": 74419,
+  "total_lemmas": 225317,
+  "total_adj_forms": 74431,
   "prtf_adj_forms_added": 6532,
   "total_types": 4669,
-  "total_morph": 138556,
-  "total_alt_lemmas": 12344,
+  "total_morph": 138721,
+  "total_alt_lemmas": 12343,
   "total_paradigms": 349,
-  "total_paradigm_words": 45256,
-  "overrides_applied": 516,
+  "total_paradigm_words": 45278,
+  "overrides_applied": 535,
   "extra_words_added": 49950,
   "rule_stats": {
     "guard_2_char": 651,
-    "identity": 75937,
+    "identity": 75944,
     "fix_oov_verb_adjs": 6157,
     "fix_oov_propn": 6083,
-    "oov_regular_inflect": 10856,
+    "oov_regular_inflect": 10855,
     "fix_oov_fake_femn_gent": 4525,
-    "known_default": 57755,
-    "rule_adj_form": 26615,
+    "known_default": 57758,
+    "rule_adj_form": 26608,
     "fix_known_name_plur_gent": 756,
     "fix_oov_strip_a": 3226,
     "known_adj": 7528,
-    "override": 516,
+    "override": 535,
     "fix_oov_indecl": 2219,
     "fix_oov_suppletive_tail": 82,
     "fix_prtf_to_adj": 3861,
@@ -36,7 +36,7 @@
     "fix_known_adjs_vs_noun": 168,
     "fix_known_vs_propn": 62,
     "fix_oov_nye_spelling": 54,
-    "fix_prefer_oy_adj": 50,
+    "fix_prefer_oy_adj": 54,
     "fix_nye_spelling": 66,
     "fix_known_impr_grnd_vs_noun": 33,
     "allow_2_char": 20,
@@ -52,18 +52,18 @@
     "fix_oov_consonant_u": 232,
     "fix_oov_prtf_nny": 100,
     "fix_adj_vs_surname": 83,
-    "modern_ru_added": 6292,
-    "modern_ru_updated": 98,
-    "ensure_canonical_target_lemma": 10529,
+    "modern_ru_added": 6410,
+    "modern_ru_updated": 134,
+    "ensure_canonical_target_lemma": 10527,
     "fix_types_gender": 18
   },
   "sizes_kb": {
-    "lemmas.tsv.gz": 1198.6,
+    "lemmas.tsv.gz": 1199.1,
     "adj_forms.tsv.gz": 482.1,
     "types.tsv.gz": 24.3,
-    "morph.tsv.gz": 604.7,
+    "morph.tsv.gz": 605.4,
     "alt_lemmas.tsv.gz": 129.7,
-    "paradigms.tsv.gz": 218.0
+    "paradigms.tsv.gz": 218.2
   },
   "changed_vs_raw_sample": [
     [
@@ -367,5 +367,5 @@
       "авббшв"
     ]
   ],
-  "seconds": 101.3
+  "seconds": 134.0
 }

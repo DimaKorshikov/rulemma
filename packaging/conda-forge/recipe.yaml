@@ -1,0 +1,79 @@
+# conda-forge recipe (rattler-build v1 format) for rulemma
+# Submit via PR to https://github.com/conda-forge/staged-recipes
+# (replace source.sha256 with the PyPI sdist SHA-256 of the published release).
+schema_version: 1
+
+context:
+  name: rulemma
+  version: "0.6.0"
+
+package:
+  name: ${{ name|lower }}
+  version: ${{ version }}
+
+source:
+  url: https://pypi.org/packages/source/${{ name[0] }}/${{ name }}/${{ name }}-${{ version }}.tar.gz
+  sha256: REPLACE_WITH_PYPI_SDIST_SHA256
+
+build:
+  number: 0
+  script:
+    - if: unix
+      then:
+        - export CGO_ENABLED=1
+        - '"$PYTHON" -m pip install . -vv --no-deps --no-build-isolation'
+    - if: win
+      then:
+        - set CGO_ENABLED=1
+        - '"%PYTHON%" -m pip install . -vv --no-deps --no-build-isolation'
+
+requirements:
+  build:
+    - if: build_platform != target_platform
+      then:
+        - python
+        - cross-python_${{ target_platform }}
+        - setuptools >=77.0.3
+        - wheel
+    - if: unix
+      then:
+        - ${{ compiler('c') }}
+        - ${{ stdlib('c') }}
+    - if: win
+      then:
+        - ${{ compiler('m2w64_c') }}
+        - ${{ stdlib('m2w64_c') }}
+    - ${{ compiler('go-cgo') }}
+  host:
+    - python
+    - pip
+    - setuptools >=77.0.3
+    - wheel
+  run:
+    - python
+
+tests:
+  - python:
+      imports:
+        - rulemma
+      pip_check: true
+  - script:
+      - python -c "from rulemma import RuLemma; r = RuLemma(require_native=True); assert r.word('кроссовками') == 'кроссовок'; assert r.semantic_key('купить деревянный стол') == 'дерево стол'; assert r.agree_number(5, 'товар') == '5 товаров'; r.close()"
+
+about:
+  homepage: https://rulemma.ru/
+  repository: https://github.com/DimaKorshikov/rulemma
+  summary: Fast Russian lemmatizer, query key normalizer, morphology analyzer, and inflector (Go CGO + Python)
+  description: |
+    rulemma is a fast, compact, dictionary-and-rule Russian morphology engine written in Go
+    with zero-dependency native Python bindings (ctypes -> librulemma shared library).
+    Provides lemmatization, lemma_key/semantic_key query deduplication, technical query normalization,
+    morphological analysis, and phrase/number inflection.
+  license: MIT
+  license_file:
+    - LICENSE
+    - THIRD_PARTY_LICENSES
+
+extra:
+  recipe-maintainers:
+    - DimaKorshikov

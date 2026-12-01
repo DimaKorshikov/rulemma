@@ -1,0 +1,462 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import { createRequire } from "node:module";
+import path from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+import zlib from "node:zlib";
+
+import { ALL_TABLES, CORE_TABLES, createRuLemma } from "../dist/index.mjs";
+import { createRuLemma as createRuLemmaBrowser } from "../dist/browser.mjs";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const JS_DIR = path.resolve(__dirname, "..");
+const REPO_ROOT = path.resolve(JS_DIR, "..");
+const require = createRequire(import.meta.url);
+
+function loadTsv(relPath) {
+  const txt = fs.readFileSync(path.join(REPO_ROOT, relPath), "utf8");
+  return txt
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l && !l.startsWith("#"))
+    .map((l) => l.split("\t"));
+}
+
+test("100% parity on golden_lemmas.tsv and golden_modern_ru.tsv", async () => {
+  const lem = await createRuLemma();
+  try {
+    const goldenLemmas = loadTsv("tests/golden/golden_lemmas.tsv");
+    assert.ok(goldenLemmas.length > 900, `expected >900 golden lemmas, got ${goldenLemmas.length}`);
+    for (const [word, expected] of goldenLemmas) {
+      assert.equal(lem.word(word), expected, `golden_lemmas mismatch for ${word}`);
+    }
+
+    const goldenModern = loadTsv("tests/golden/golden_modern_ru.tsv");
+    assert.ok(goldenModern.length > 350, `expected >350 modern lemmas, got ${goldenModern.length}`);
+    for (const [word, expected] of goldenModern) {
+      assert.equal(lem.word(word), expected, `golden_modern_ru mismatch for ${word}`);
+    }
+  } finally {
+    lem.close();
+  }
+});
+
+test("100% parity on golden_ecommerce.tsv and golden_contrastive_pairs.tsv", async () => {
+  const lem = await createRuLemma();
+  try {
+    const ecomRows = loadTsv("tests/golden/golden_ecommerce.tsv");
+    for (const row of ecomRows) {
+      const [kind, inputA, inputB, expected] = row;
+      if (kind === "lemmatize") {
+        assert.equal(lem.lemmatize(inputA), expected, `lemmatize: ${inputA}`);
+      } else if (kind === "lemma_key") {
+        assert.equal(lem.lemmaKey(inputA), expected, `lemma_key: ${inputA}`);
+      } else if (kind === "semantic_key") {
+        assert.equal(lem.semanticKey(inputA), expected, `semantic_key: ${inputA}`);
+      } else if (kind === "semantic_key_eq") {
+        assert.equal(lem.semanticKey(inputA), lem.semanticKey(inputB), `eq: ${inputA} vs ${inputB}`);
+      } else if (kind === "semantic_key_neq") {
+        assert.notEqual(lem.semanticKey(inputA), lem.semanticKey(inputB), `neq: ${inputA} vs ${inputB}`);
+      } else if (kind === "agree_adjective") {
+        assert.equal(lem.agreeAdjective(inputA, inputB).result, expected, `agree_adj: ${inputA} + ${inputB}`);
+      }
+    }
+
+    // Verify golden_contrastive_pairs.tsv with the same strict criteria as tests/test_python.py
+    const contrastiveRows = loadTsv("tests/golden/golden_contrastive_pairs.tsv");
+    const equivPairs = contrastiveRows.filter((r) => r[0] === "equiv");
+    const diffPairs = contrastiveRows.filter((r) => r[0] === "diff");
+    assert.equal(equivPairs.length, 25, `expected 25 equiv pairs, got ${equivPairs.length}`);
+    assert.equal(diffPairs.length, 25, `expected 25 diff pairs, got ${diffPairs.length}`);
+
+    const techOpts = { semantic: true, profile: "technical", splitHyphens: true, compactCodes: true };
+    const bindOpts = { ...techOpts, preservePrepBindings: true };
+    const strictOpts = { ...bindOpts, bindPurposePrep: true };
+    const tpTech = equivPairs.filter(([, , a, b]) => lem.key(a, techOpts) === lem.key(b, techOpts)).length;
+    const fpSem = diffPairs.filter(([, , a, b]) => lem.semanticKey(a) === lem.semanticKey(b)).length;
+    const fpBind = diffPairs.filter(([, , a, b]) => lem.key(a, bindOpts) === lem.key(b, bindOpts)).length;
+    const fpStrict = diffPairs.filter(([, , a, b]) => lem.key(a, strictOpts) === lem.key(b, strictOpts)).length;
+    assert.ok(tpTech >= 20, `expected >=20 contrastive equiv matches, got ${tpTech}`);
+    assert.ok(fpBind < fpSem, `expected preservePrepBindings to reduce FP (${fpBind} < ${fpSem})`);
+    assert.ok(fpStrict < fpBind, `expected bindPurposePrep to reduce FP further (${fpStrict} < ${fpBind})`);
+    assert.ok(fpStrict <= 8, `expected <=8 strict FP, got ${fpStrict}`);
+    assert.notEqual(
+      lem.key("зеркальный пластик", { keepWords: ["пластик"] }),
+      lem.key("пластиковое зеркало", { keepWords: ["пластик"] })
+    );
+
+    // Technical profile, batches, and contrastive checks
+    assert.equal(
+      lem.key("двигатель 3000об", { profile: "technical", semantic: true }),
+      lem.key("двигатель 3000 об", { profile: "technical", semantic: true })
+    );
+    assert.equal(
+      lem.key("блок питания 24в 2а", { profile: "technical", semantic: true }),
+      lem.key("блок питания 24 в 2 а", { profile: "technical", semantic: true })
+    );
+    assert.notEqual(
+      lem.key("кофе без сахара с молоком", { profile: "technical", preservePrepBindings: true }),
+      lem.key("кофе с сахаром без молока", { profile: "technical", preservePrepBindings: true })
+    );
+    assert.notEqual(
+      lem.key("пластиковые окна", { profile: "technical", bindPurposePrep: true }),
+      lem.key("пластик для окон", { profile: "technical", bindPurposePrep: true })
+    );
+  } finally {
+    lem.close();
+  }
+});
+
+test("full API coverage: morphology, inflection, agreement, batches, homoglyphs, SEO", async () => {
+  const lem = await createRuLemma();
+  try {
+    // Word lookup & known batch
+    const lk = lem.lookupWord("кроссовками");
+    assert.equal(lk.lemma, "кроссовок");
+    assert.equal(lk.source, "dict");
+    assert.equal(lem.isKnown("кроссовками"), true);
+    assert.equal(lem.isKnown("абвгдейка123"), false);
+    assert.deepEqual(lem.isKnownBatch(["кроссовками", "абвгдейка123", "столы"]), [true, false, true]);
+
+    // Homoglyphs
+    assert.equal(lem.normalizeHomoglyphs("cм 50"), "см 50");
+    assert.deepEqual(lem.normalizeHomoglyphsBatch(["cм", "кaбель"]), ["см", "кабель"]);
+
+    // Batch lemmatize, keysBatch, lemmatizeAll
+    const qs = ["зимние куртки женские", "купить деревянный стол"];
+    assert.deepEqual(lem.lemmatizeBatch(qs), ["зимний куртка женский", "купить деревянный стол"]);
+    assert.deepEqual(lem.keysBatch(qs, { semantic: true, profile: "default" }), [
+      "женщина зима куртка",
+      "дерево стол",
+    ]);
+    assert.deepEqual(lem.keysBatch(qs, { semantic: false, profile: "default" }), [
+      "женский зимний куртка",
+      "деревянный стол",
+    ]);
+    const all3 = lem.lemmatizeAll(qs);
+    assert.equal(all3.length, 2);
+    assert.deepEqual(all3[1], ["купить деревянный стол", "деревянный стол", "дерево стол"]);
+
+    // Tokenize technical
+    const toks = lem.tokenizeTechnical("кабель 3х2,5 мм 12 В");
+    assert.ok(toks.some((t) => t.text === "3x2.5" && t.is_tech));
+    assert.ok(toks.some((t) => t.text === "в" && t.is_tech));
+
+    // Analyze, candidates, prepGoverns
+    const info = lem.analyze("пил");
+    assert.equal(info.known, true);
+    assert.equal(info.is_homonym, true);
+    assert.ok(lem.wordCandidates("пил").length >= 2);
+    assert.equal(lem.prepGoverns("без", "сахара"), true);
+    assert.equal(lem.prepGoverns("без", "сахаром"), false);
+
+    // Inflect, InflectAdj, InflectPhrase, AllForms, AgreeNumber, AgreeAdjective, TypeGram, Preposition, SEO
+    assert.equal(lem.inflect("машина", "gent").result, "машины");
+    assert.equal(lem.inflectAdj("синий", "gent", "femn", "sing").result, "синей");
+    assert.equal(lem.inflectPhrase("подставка для турки", "accs").result, "подставку для турки");
+    assert.equal(lem.inflectPhrase("цветы поштучно", "accs").result, "цветы поштучно");
+    assert.equal(lem.inflectPhrase("лава-лампа", "accs").result, "лава-лампу");
+    assert.ok(lem.allForms("дом").includes("домов"));
+    assert.equal(lem.agreeNumber(5, "cd-проигрыватель"), "5 cd-проигрывателей");
+    assert.equal(lem.agreeNumber(2, "фитнес-браслет"), "2 фитнес-браслета");
+    assert.equal(lem.agreeNumber(3, "биоурна"), "3 биоурны");
+    assert.equal(lem.agreeAdjective("оцинкованный", "Маркер-краска").result, "оцинкованный");
+    assert.equal(lem.agreeAdjective("черный", "Нож-шинковка").result, "чёрный");
+    assert.deepEqual(lem.typeGram("кофемашина"), { gender: "femn", number: "sing", ok: true });
+    assert.equal(lem.preposition("в", "вторник"), "во");
+    const seo = lem.buildSeoName("Сумка кожаная", "Сумка", ["синий", "женский", "кожаный"], 100);
+    assert.equal(seo.seo_name, "Сумка кожаная, синяя, женская");
+    assert.equal(seo.added, 2);
+    assert.equal(seo.agreed, 2);
+  } finally {
+    lem.close();
+  }
+});
+
+test("bit-exact VersionInfo & Fingerprint parity with Go CLI", async () => {
+  const cliBin = path.join(REPO_ROOT, "bin", "rulemma");
+  if (!fs.existsSync(cliBin)) {
+    return; // skipped only when CLI binary hasn't been built separately
+  }
+  const cliInfo = JSON.parse(
+    execFileSync(cliBin, ["info", "--data", path.join(REPO_ROOT, "data"), "--json", "--no-preload"], {
+      encoding: "utf8",
+    })
+  );
+  const cliTechInfo = JSON.parse(
+    execFileSync(
+      cliBin,
+      [
+        "info",
+        "--data",
+        path.join(REPO_ROOT, "data"),
+        "--json",
+        "--no-preload",
+        "--opts-json",
+        JSON.stringify({
+          semantic: true,
+          profile: "technical",
+          normalize_homoglyphs: true,
+          split_number_unit: true,
+          compact_codes: true,
+        }),
+      ],
+      { encoding: "utf8" }
+    )
+  );
+
+  const lem = await createRuLemma();
+  try {
+    const vi = lem.versionInfo();
+    const cliVi = cliInfo.version_info;
+    assert.equal(vi.version, cliVi.version);
+    assert.equal(vi.abi_version, cliVi.abi_version);
+    assert.equal(vi.dict_version, cliVi.dict_version);
+    assert.equal(vi.dict_sha256, cliVi.dict_sha256);
+    assert.equal(vi.overrides_sha256, cliVi.overrides_sha256);
+    assert.equal(lem.fingerprint(), cliInfo.fingerprint);
+    assert.equal(
+      lem.fingerprint({ semantic: true, profile: "technical", compactCodes: true }),
+      cliTechInfo.fingerprint
+    );
+  } finally {
+    lem.close();
+  }
+});
+
+test("multi-instance handles, zero-copy withOverrides (map, TSV, gzip), and close isolation", async () => {
+  const [a, b] = await Promise.all([createRuLemma(), createRuLemma({ overrides: { битой: "бита" } })]);
+  assert.notEqual(a.word("битой"), b.word("битой"));
+  assert.equal(b.word("битой"), "бита");
+
+  const c = a.withOverrides({ "супербренд": "супербренд", "квазитокен": "квазилемма" });
+  const tsvBytes = Buffer.from("# comment\nтестбренд\tтестбренд\n", "utf8");
+  const gzBytes = zlib.gzipSync(Buffer.from("гзбренд\tгзбренд\n", "utf8"));
+  const d = c.withOverrides([tsvBytes, gzBytes]);
+
+  assert.equal(a.word("квазитокен"), "квазитокен");
+  assert.equal(c.word("квазитокен"), "квазилемма");
+  assert.equal(d.word("тестбренд"), "тестбренд");
+  assert.equal(d.word("гзбренд"), "гзбренд");
+  assert.notEqual(a.fingerprint(), c.fingerprint());
+  assert.notEqual(c.fingerprint(), d.fingerprint());
+
+  // Closing child does not affect parent or siblings
+  d.close();
+  assert.equal(d.closed, true);
+  assert.throws(() => d.word("дом"), /closed/i);
+  d.close(); // idempotent
+
+  assert.equal(c.word("квазитокен"), "квазилемма");
+  assert.equal(a.word("кроссовками"), "кроссовок");
+  c.close();
+  b.close();
+  a.close();
+});
+
+test("lazy table loading (tables: 'core' -> loadTable)", async () => {
+  const lem = await createRuLemma({ tables: "core" });
+  try {
+    assert.equal(lem.word("кроссовками"), "кроссовок");
+    assert.equal(lem.stats().ParadigmWords, 0);
+    const morphBytes = fs.readFileSync(path.join(JS_DIR, "data", "morph.tsv.gz"));
+    const altBytes = fs.readFileSync(path.join(JS_DIR, "data", "alt_lemmas.tsv.gz"));
+    const parBytes = fs.readFileSync(path.join(JS_DIR, "data", "paradigms.tsv.gz"));
+    lem.loadTable("morph.tsv.gz", morphBytes);
+    lem.loadTable("alt_lemmas.tsv.gz", altBytes);
+    const st = lem.loadTable("paradigms.tsv.gz", parBytes);
+    assert.ok(st.ParadigmWords > 40000);
+    assert.equal(lem.inflect("машина", "gent").result, "машины");
+  } finally {
+    lem.close();
+  }
+});
+
+test("CommonJS require() + ESM simultaneous isolation (no dual-package clobbering) & browser entrypoint", async () => {
+  const cjs = require("../dist/index.cjs");
+  const lemEsm = await createRuLemma({ overrides: { стол: "шкаф" } });
+  const lemCjs = await cjs.createRuLemma({ overrides: { стол: "тумба" } });
+  try {
+    assert.equal(lemEsm.word("стол"), "шкаф");
+    assert.equal(lemCjs.word("стол"), "тумба");
+    assert.equal(lemCjs.word("коуши"), "коуш");
+    assert.equal(lemCjs.semanticKey("купить деревянный стол"), "дерево тумба");
+    // Closing CJS instance must keep ESM instance alive and intact
+    lemCjs.close();
+    assert.equal(lemEsm.word("стол"), "шкаф");
+  } finally {
+    lemCjs.close();
+    lemEsm.close();
+  }
+
+  // Exercise browser entrypoint with explicit byte buffers (no fetch needed)
+  const wasmBytes = fs.readFileSync(path.join(JS_DIR, "wasm", "rulemma-thin.wasm"));
+  const files = {};
+  for (const name of CORE_TABLES) {
+    files[name] = fs.readFileSync(path.join(JS_DIR, "data", name));
+  }
+  const lemBrowser = await createRuLemmaBrowser({ wasm: wasmBytes, files });
+  try {
+    assert.equal(lemBrowser.word("левел"), "левел");
+    assert.equal(ALL_TABLES.length, 9);
+  } finally {
+    lemBrowser.close();
+  }
+});
+
+test("audit P0/P1 regressions: detached ArrayBuffer survival, TS parity, bad option rejection", async () => {
+  const lem = await createRuLemma();
+  try {
+    // P1-5: wordCandidates("") returns empty array [], never null
+    assert.deepEqual(lem.wordCandidates(""), []);
+    // P1-5: key(..., { profile: "default" }) keeps Python parity (splitNumberUnit=true, normalizeHomoglyphs=true)
+    assert.equal(lem.key("кабель 5см", { profile: "default" }), "5 кабель см");
+
+    // P0-3 & Pass2 P1-1: detached ArrayBuffer / Uint8Array / DataView must not crash WASM or wipe tables,
+    // even on JS engines without ArrayBuffer.prototype.detached (e.g. Node.js 18).
+    lem.analyze("стол");
+    const morphBefore = lem.stats().Morph;
+    assert.ok(morphBefore > 100000, `expected loaded morph table, got ${morphBefore}`);
+
+    const ab1 = new ArrayBuffer(16);
+    const u8View = new Uint8Array(ab1);
+    structuredClone(ab1, { transfer: [ab1] });
+    assert.throws(() => lem.loadTable("morph.tsv.gz", ab1), /detached/i);
+
+    const ab2 = new ArrayBuffer(16);
+    const dvView = new DataView(ab2);
+    structuredClone(ab2, { transfer: [ab2] });
+
+    // Direct raw WASM bridge call with a real LIVE handle (not a stale id!) must return ok:false without throwing or wiping morph
+    const rawFiles = {};
+    for (const name of [...CORE_TABLES, "morph.tsv.gz"]) {
+      rawFiles[name] = new Uint8Array(fs.readFileSync(path.join(JS_DIR, "data", name)));
+    }
+    const createdRaw = JSON.parse(globalThis.rulemmaCreate(rawFiles));
+    assert.equal(createdRaw.ok, true);
+    const liveHandle = createdRaw.data.handle;
+    assert.ok(Number.isInteger(liveHandle) && liveHandle > 0);
+    // Warm up morph on raw handle and check its count
+    JSON.parse(globalThis.rulemmaCallH(liveHandle, "analyze", "стол"));
+    const rawMorphBefore = JSON.parse(globalThis.rulemmaCallH(liveHandle, "stats", "")).data.Morph;
+    assert.ok(rawMorphBefore > 100000);
+
+    const detachedDesc = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "detached");
+    try {
+      if (detachedDesc && detachedDesc.configurable) {
+        delete ArrayBuffer.prototype.detached;
+      }
+      // JS wrapper must reject detached Uint8Array & DataView even without ArrayBuffer.prototype.detached
+      assert.throws(() => lem.loadTable("morph.tsv", u8View), /detached/i);
+      assert.throws(() => lem.loadTable("morph.tsv", dvView), /detached/i);
+
+      // Direct raw WASM bridge calls with LIVE handle must return ok:false without throwing or wiping morph
+      const rawU8Resp = JSON.parse(globalThis.rulemmaLoadTableH(liveHandle, "morph.tsv", u8View));
+      assert.equal(rawU8Resp.ok, false);
+      assert.doesNotMatch(rawU8Resp.error || "", /invalid handle/i);
+
+      const rawDvResp = JSON.parse(globalThis.rulemmaLoadTableH(liveHandle, "morph.tsv", dvView));
+      assert.equal(rawDvResp.ok, false);
+      assert.doesNotMatch(rawDvResp.error || "", /invalid handle/i);
+    } finally {
+      if (detachedDesc && detachedDesc.configurable) {
+        Object.defineProperty(ArrayBuffer.prototype, "detached", detachedDesc);
+      }
+      const rawMorphAfter = JSON.parse(globalThis.rulemmaCallH(liveHandle, "stats", "")).data.Morph;
+      globalThis.rulemmaFree(liveHandle);
+      assert.equal(rawMorphAfter, rawMorphBefore);
+    }
+    // Morph table must remain intact and WASM runtime alive
+    assert.equal(lem.stats().Morph, morphBefore);
+    assert.equal(lem.word("кроссовками"), "кроссовок");
+
+    // Pass2 P1-6: HTTP(S) dataBaseUrl with query params must preserve pathname AND query string (ESM, CJS, Browser)
+    const cjs = require("../dist/index.cjs");
+    const origFetch = globalThis.fetch;
+    const requestedUrls = [];
+    globalThis.fetch = async (url) => {
+      const s = url instanceof URL ? url.href : String(url);
+      requestedUrls.push(s);
+      const parsed = new URL(s);
+      const fname = path.basename(parsed.pathname);
+      const localPath = fname.endsWith(".wasm")
+        ? path.join(JS_DIR, "wasm", fname)
+        : path.join(JS_DIR, "data", fname);
+      const bytes = fs.readFileSync(localPath);
+      return { ok: true, status: 200, arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) };
+    };
+    try {
+      const lemUrl = await createRuLemma({
+        tables: "core",
+        dataBaseUrl: new URL("https://testing.invalid/dict?token=sample"),
+      });
+      lemUrl.close();
+      assert.ok(
+        requestedUrls.includes("https://testing.invalid/dict/lemmas.tsv.gz?token=sample"),
+        `expected ESM /dict/lemmas.tsv.gz?token=sample in ${JSON.stringify(requestedUrls)}`
+      );
+
+      requestedUrls.length = 0;
+      const lemCjsUrl = await cjs.createRuLemma({
+        tables: "core",
+        dataBaseUrl: new URL("https://testing.invalid/dict?token=sample"),
+      });
+      lemCjsUrl.close();
+      assert.ok(
+        requestedUrls.includes("https://testing.invalid/dict/lemmas.tsv.gz?token=sample"),
+        `expected CJS /dict/lemmas.tsv.gz?token=sample in ${JSON.stringify(requestedUrls)}`
+      );
+
+      requestedUrls.length = 0;
+      const lemBrowserUrl = await createRuLemmaBrowser({
+        wasmUrl: "https://testing.invalid/wasm/rulemma-thin.wasm?token=sample",
+        dataBaseUrl: "https://testing.invalid/dict?token=sample",
+        tables: "core",
+      });
+      lemBrowserUrl.close();
+      assert.ok(
+        requestedUrls.includes("https://testing.invalid/dict/lemmas.tsv.gz?token=sample"),
+        `expected browser /dict/lemmas.tsv.gz?token=sample in ${JSON.stringify(requestedUrls)}`
+      );
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+
+    // P1-6: invalid options fail cleanly without unhandled rejections
+    let unhandled = 0;
+    const onUnhandled = () => {
+      unhandled++;
+    };
+    process.on("unhandledRejection", onUnhandled);
+    try {
+      await assert.rejects(() => createRuLemmaBrowser({}), /wasmUrl|dataBaseUrl/i);
+      await assert.rejects(() => createRuLemma({ tables: 123 }), /tables must be/i);
+      await new Promise((r) => setTimeout(r, 20));
+      assert.equal(unhandled, 0, "expected zero unhandled rejections on invalid options");
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+    }
+  } finally {
+    lem.close();
+  }
+});
+
+test("backward-compatible legacy global singleton API", async () => {
+  const files = {};
+  for (const name of CORE_TABLES) {
+    files[name] = new Uint8Array(fs.readFileSync(path.join(JS_DIR, "data", name)));
+  }
+  const initResp = JSON.parse(globalThis.rulemmaInit(files));
+  assert.equal(initResp.ok, true);
+  const wResp = JSON.parse(globalThis.rulemmaCall("word", "кроссовками"));
+  assert.equal(wResp.ok, true);
+  assert.equal(wResp.data.lemma, "кроссовок");
+  const parBytes = new Uint8Array(fs.readFileSync(path.join(JS_DIR, "data", "paradigms.tsv.gz")));
+  const ltResp = JSON.parse(globalThis.rulemmaLoadTable("paradigms.tsv.gz", parBytes));
+  assert.equal(ltResp.ok, true);
+  const infResp = JSON.parse(globalThis.rulemmaCall("inflect_phrase", "подставка для турки\taccs"));
+  assert.equal(infResp.ok, true);
+  assert.equal(infResp.data.result, "подставку для турки");
+});

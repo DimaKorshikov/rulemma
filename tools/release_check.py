@@ -57,6 +57,19 @@ def check_versions(errors: list[str]) -> tuple[str, int, int]:
     if init_ver != go_ver:
         errors.append(f"Version mismatch: version.go={go_ver!r} != python/rulemma/__init__.py={init_ver!r}")
 
+    js_pkg_path = ROOT / "js/package.json"
+    if js_pkg_path.is_file():
+        js_ver = str(json.loads(js_pkg_path.read_text(encoding="utf-8")).get("version", ""))
+        if js_ver != go_ver:
+            errors.append(f"Version mismatch: version.go={go_ver!r} != js/package.json={js_ver!r}")
+
+    conda_recipe = ROOT / "packaging/conda-forge/recipe.yaml"
+    if conda_recipe.is_file():
+        m_conda = re.search(r'(?m)^\s*version:\s*"([^"]+)"', conda_recipe.read_text(encoding="utf-8"))
+        conda_ver = m_conda.group(1) if m_conda else ""
+        if conda_ver != go_ver:
+            errors.append(f"Version mismatch: version.go={go_ver!r} != packaging/conda-forge/recipe.yaml={conda_ver!r}")
+
     manifest = json.loads((ROOT / "data/manifest.json").read_text(encoding="utf-8"))
     if manifest.get("schema_version") != go_schema:
         errors.append(
@@ -186,9 +199,12 @@ def check_repo_hygiene(errors: list[str]) -> None:
     except Exception:
         return
 
-    forbidden_prefixes = ("private/", "raw_dicts/", "bin/", "build/", "dist/", "python/rulemma/data/")
+    forbidden_prefixes = (
+        "private/", "raw_dicts/", "bin/", "build/", "dist/", "python/rulemma/data/",
+        "js/wasm/", "js/data/", "js/dist/", "js/node_modules/",
+    )
     forbidden_names = {"AGENTS.md", "CLAUDE.md", "GEMINI.md"}
-    forbidden_suffixes = (".so", ".dylib", ".dll", ".pyc", ".egg-info")
+    forbidden_suffixes = (".so", ".dylib", ".dll", ".pyc", ".egg-info", ".wasm", ".tgz")
     path_leak_re = re.compile(r"(/home/[a-zA-Z0-9._-]+/|/Users/[a-zA-Z0-9._-]+/|C:\\Users\\)")
 
     for req_file in ("LICENSE", "THIRD_PARTY_LICENSES", "MANIFEST.in"):

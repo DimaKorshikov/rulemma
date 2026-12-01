@@ -8,6 +8,13 @@ build/
 dist/
 *.egg-info/
 python/rulemma/data/
+js/wasm/
+js/data/
+js/dist/
+js/node_modules/
+js/LICENSE
+js/THIRD_PARTY_LICENSES
+js/*.tgz
 
 # Python & benchmark venvs
 __pycache__/

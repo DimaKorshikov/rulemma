@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "dict_version": "2026.12.1",
+  "dict_version": "2026.12.2",
   "engine_min_version": "0.3.0",
   "files": {
     "lemmas": "lemmas.tsv.gz",
@@ -13,23 +13,23 @@
     "overrides": "overrides.tsv"
   },
   "counts": {
-    "lemmas": 225180,
-    "adj_forms": 74419,
+    "lemmas": 225317,
+    "adj_forms": 74431,
     "types": 4669,
-    "adj_noun": 3959,
-    "morph": 138556,
-    "alt_lemmas": 12344,
-    "paradigms": 45605,
-    "overrides": 516
+    "adj_noun": 3955,
+    "morph": 138721,
+    "alt_lemmas": 12343,
+    "paradigms": 45627,
+    "overrides": 535
   },
   "sha256": {
-    "lemmas.tsv.gz": "fde75c7c99b690161509e268d0a1a5ba4ba944942cfd8cb139ee29d595f42b80",
-    "adj_forms.tsv.gz": "861f4f7c0448043cf8eba9824ac32bbf24e5ce4d33bda6da744ae427af475e26",
-    "types.tsv.gz": "8329d8e26d558e7dd0e3ccddb9b8398c1395f6914157bbe53e216b3749c9fb05",
-    "adj_noun.tsv.gz": "d5ea1d64beb3f6b5c8a1b1ac8b992bec60c1ee65e06544fbeb298578e0528b15",
-    "morph.tsv.gz": "552242258864d72b32c6d8c6e59d85e48560785a7821c7c677914e9cd65ca5d8",
-    "alt_lemmas.tsv.gz": "1d9b47250b97405c9307e1098f6a029a994c768842f397f390f70e71b65fde8e",
-    "paradigms.tsv.gz": "36f2388e9b1453384e8c7954f4236f5e929209395f7dd469bbc582da465d71d9",
-    "overrides.tsv": "6f19e9fc14856f7e5d637685eda9d26055b0f20d485e3f39a4b5c04f760b3f78"
+    "lemmas.tsv.gz": "f1637bd8d55dc9c5e9674d2447d7fb58701dab6f3d4b837f26b68a75c5307747",
+    "adj_forms.tsv.gz": "3be2fe45d0ce2eca3e32685aba266dbcebe35e965f6cce6e179de0ee9041cba6",
+    "types.tsv.gz": "95fd1a33d595b82ac1af24b967262fa5c93b799ffd424fb54a7e8922b63b4ae5",
+    "adj_noun.tsv.gz": "f0e7baccb20311344de9adfdd151da040805a22d533de4b8bd44acf5bd05e314",
+    "morph.tsv.gz": "3de988e9b04ee784e2682ec9849beee70e7d9d1a4d4b90c8814bb8ab957fe2ef",
+    "alt_lemmas.tsv.gz": "a633dc011d20ce7b388b5d4fdf1307ed7dd762d010937fe856a529011ba07324",
+    "paradigms.tsv.gz": "fd1d8be55bc32893487b73deffc8cabc188525fdb179442f94573b19bfea4291",
+    "overrides.tsv": "ed11c29025d861e39a394d6a097916583d43aead5d5eaa765751230f532ae3d1"
   }
 }

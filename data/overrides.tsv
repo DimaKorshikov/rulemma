@@ -540,3 +540,23 @@
 спила	спил	gen of спил (спил дерева, dominant vs rare verb спить)
 перечней	перечень	gen plur of перечень (not comparative перечный)
 излив	излив	technical/plumbing noun излив (not gerund излить)
+# --- v0.5.3 eval-corpus & inbox general-language disambiguation fixes ---
+орал	орать	past masc of verb орать (not archaic plow орало)
+рыл	рыть	past masc of verb рыть (not OOV identity)
+подгузники-трусики	подгузники-трусики	plural compound garment name (preserves pluralia tantum трусики)
+подгузников-трусиков	подгузники-трусики	gen plur of подгузники-трусики
+подгузникам-трусикам	подгузники-трусики	dat plur of подгузники-трусики
+подгузниками-трусиками	подгузники-трусики	ins plur of подгузники-трусики
+подгузниках-трусиках	подгузники-трусики	loc plur of подгузники-трусики
+губной	губной	stressed -ой adjective губной (губная помада / гармоника)
+губная	губной	femn of губной
+губное	губной	neut of губной
+губные	губной	plur of губной
+губного	губной	gen masc/neut of губной
+губных	губной	gen/loc plur of губной
+дневной	дневной	stressed -ой adjective дневной (дневной свет / крем)
+дневная	дневной	femn of дневной
+дневное	дневной	neut of дневной
+дневные	дневной	plur of дневной
+дневного	дневной	gen masc/neut of дневной
+дневных	дневной	gen/loc plur of дневной

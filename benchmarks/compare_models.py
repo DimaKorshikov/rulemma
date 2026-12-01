@@ -183,18 +183,30 @@ def run_worker(worker: str, batch_size: int) -> list[dict]:
         dedup_lk = eval_dedup(dedup_pairs, rl.lemma_key)
         dedup_sk = eval_dedup(dedup_pairs, rl.semantic_key)
 
-        t0 = time.perf_counter()
-        for q in single_2k:
-            _ = rl.lemmatize(q)
-        lat_us = (time.perf_counter() - t0) * 1e6 / len(single_2k)
+        # Warmup + median of 3 runs to filter OS scheduler jitter on sub-50ms windows
+        _ = rl.lemmatize(single_2k[0])
+        single_dts = []
+        for _ in range(3):
+            t0 = time.perf_counter()
+            for q in single_2k:
+                _ = rl.lemmatize(q)
+            single_dts.append(time.perf_counter() - t0)
+        lat_us = sorted(single_dts)[1] * 1e6 / len(single_2k)
 
-        t0 = time.perf_counter()
-        _ = rl.lemmatize_batch(batch_queries)
-        qps_batch = len(batch_queries) / (time.perf_counter() - t0)
+        _ = rl.lemmatize_batch(batch_queries[:256])
+        batch_dts = []
+        for _ in range(3):
+            t0 = time.perf_counter()
+            _ = rl.lemmatize_batch(batch_queries)
+            batch_dts.append(time.perf_counter() - t0)
+        qps_batch = len(batch_queries) / sorted(batch_dts)[1]
 
-        t0 = time.perf_counter()
-        _ = rl.semantic_keys(batch_queries)
-        qps_sem = len(batch_queries) / (time.perf_counter() - t0)
+        sem_dts = []
+        for _ in range(3):
+            t0 = time.perf_counter()
+            _ = rl.semantic_keys(batch_queries)
+            sem_dts.append(time.perf_counter() - t0)
+        qps_sem = len(batch_queries) / sorted(sem_dts)[1]
 
         rss_peak = peak_rss_mb()
         rl.close()
@@ -241,11 +253,14 @@ def run_worker(worker: str, batch_size: int) -> list[dict]:
         lat_uncached_us = (time.perf_counter() - t0) * 1e6 / 500
         qps_uncached = 1e6 / lat_uncached_us
 
-        pm_word_cached.cache_clear()
-        t0 = time.perf_counter()
-        for q in batch_queries:
-            _ = " ".join(pm_word_cached(t) for t in TOK_RE.findall(q.lower()))
-        dt_cached = time.perf_counter() - t0
+        cached_dts = []
+        for _ in range(3):
+            pm_word_cached.cache_clear()
+            t0 = time.perf_counter()
+            for q in batch_queries:
+                _ = " ".join(pm_word_cached(t) for t in TOK_RE.findall(q.lower()))
+            cached_dts.append(time.perf_counter() - t0)
+        dt_cached = sorted(cached_dts)[1]
         qps_cached = len(batch_queries) / dt_cached
         lat_cached_us = dt_cached * 1e6 / len(batch_queries)
         rss_peak = peak_rss_mb()
@@ -452,10 +467,13 @@ def run_worker(worker: str, batch_size: int) -> list[dict]:
         eco_acc, eco_miss = eval_word_acc(ecom_hard, simp_word)
         dedup_simp = eval_dedup(dedup_pairs, lambda s: generic_key(s, simp_word))
 
-        t0 = time.perf_counter()
-        for q in single_2k:
-            _ = " ".join(simp_word(t) for t in TOK_RE.findall(q.lower()))
-        dt_simp = time.perf_counter() - t0
+        simp_dts = []
+        for _ in range(3):
+            t0 = time.perf_counter()
+            for q in single_2k:
+                _ = " ".join(simp_word(t) for t in TOK_RE.findall(q.lower()))
+            simp_dts.append(time.perf_counter() - t0)
+        dt_simp = sorted(simp_dts)[1]
         rss_peak = peak_rss_mb()
 
         return [{

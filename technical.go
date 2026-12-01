@@ -323,9 +323,16 @@ var (
 
 	unambiguousShortUnits = map[string]struct{}{
 		"л": {}, "г": {}, "м": {}, "ч": {}, "v": {}, "w": {}, "l": {}, "g": {}, "m": {},
+		"вт": {}, "квт": {}, "ма": {}, "ач": {}, "мач": {}, "гц": {}, "мкф": {},
 	}
 	ambiguousShortUnits = map[string]struct{}{
-		"в": {}, "а": {},
+		"в": {}, "а": {}, "об": {},
+	}
+	// Electrical units that legitimately pair with a preceding "в"/"а" measurement
+	// (e.g. "24 в 2 а", "12 в 50 вт", "12 в 7 ач"), unlike general counters ("3 в 1 шт").
+	electricalFollowUnits = map[string]struct{}{
+		"а": {}, "ма": {}, "ач": {}, "мач": {}, "вт": {}, "квт": {}, "в": {},
+		"гц": {}, "ом": {}, "ком": {}, "мкф": {},
 	}
 	boundPrepositions = map[string]struct{}{
 		"от": {}, "до": {},
@@ -334,7 +341,7 @@ var (
 		"и": {}, "или": {}, "а": {}, "с": {}, "со": {}, "для": {}, "на": {}, "по": {},
 		"из": {}, "от": {}, "до": {}, "под": {}, "к": {}, "у": {}, "о": {}, "об": {},
 		"без": {}, "не": {}, "купить": {}, "цена": {}, "цены": {}, "недорого": {}, "дешево": {},
-		"фото": {}, "отзывы": {}, "отзыв": {}, "вольт": {}, "ампер": {}, "ватт": {},
+		"фото": {}, "отзывы": {}, "отзыв": {}, "вольт": {}, "ампер": {}, "ватт": {}, "мин": {},
 		"гц": {}, "ма": {}, "ач": {}, "мач": {}, "аккумулятор": {}, "блок": {}, "питание": {},
 		"зарядка": {}, "адаптер": {}, "двигатель": {}, "насос": {}, "лента": {}, "лампа": {},
 	}
@@ -486,8 +493,9 @@ func isUnitToken(s string) bool {
 type rawTechItem struct {
 	norm      string
 	orig      string
-	kind      string // "tech", "tech_num", "word"
-	isDecimal bool
+	kind           string // "tech", "tech_num", "word"
+	isDecimal      bool
+	afterClauseSep bool
 }
 
 // TokenizeTechnical splits text into tokens preserving technical e-commerce tokens:
@@ -519,12 +527,18 @@ func TokenizeTechnical(text string, opts TokenizerOptions) []TechToken {
 	var raw []rawTechItem
 	n := len(src)
 	i := 0
+	pendingClauseSep := false
 	for i < n {
 		r, sz := utf8.DecodeRuneInString(src[i:])
 		if !isWordRune(r) {
+			if r == ',' || r == ';' {
+				pendingClauseSep = true
+			}
 			i += sz
 			continue
 		}
+		clauseSep := pendingClauseSep
+		pendingClauseSep = false
 		rest := src[i:]
 
 		// 1. Slash abbreviations: б/у, в/ч, ж/д, х/б, б/н
@@ -795,9 +809,9 @@ func TokenizeTechnical(text string, opts TokenizerOptions) []TechToken {
 		}
 
 		if isAllDigits(low) {
-			raw = append(raw, rawTechItem{norm: low, orig: sub, kind: "tech_num"})
+			raw = append(raw, rawTechItem{norm: low, orig: sub, kind: "tech_num", afterClauseSep: clauseSep})
 		} else {
-			raw = append(raw, rawTechItem{norm: low, orig: sub, kind: "word"})
+			raw = append(raw, rawTechItem{norm: low, orig: sub, kind: "word", afterClauseSep: clauseSep})
 		}
 	}
 
@@ -822,6 +836,55 @@ func TokenizeTechnical(text string, opts TokenizerOptions) []TechToken {
 		raw = merged
 	}
 
+	// Precompute contextual unit flags for ambiguous short units ("в"/"а"/"об") in a single
+	// right-to-left O(n) pass so lookahead uses the exact same classification decision as the
+	// token itself (preventing both "12 а 2 в школе" mismatches and quadratic rescans).
+	ambUnit := make([]bool, len(raw))
+	isConfirmedElec := func(pos int) bool {
+		if pos <= 0 || pos >= len(raw) || raw[pos-1].kind != "tech_num" {
+			return false
+		}
+		tok := raw[pos]
+		if tok.afterClauseSep {
+			return false
+		}
+		if _, ok := electricalFollowUnits[tok.norm]; !ok {
+			return false
+		}
+		if tok.kind == "tech" {
+			return true
+		}
+		if _, isAmb := ambiguousShortUnits[tok.norm]; isAmb {
+			return ambUnit[pos]
+		}
+		return true
+	}
+	for idx := len(raw) - 1; idx >= 0; idx-- {
+		it := raw[idx]
+		if it.kind != "word" || idx == 0 || raw[idx-1].kind != "tech_num" {
+			continue
+		}
+		if _, isAmb := ambiguousShortUnits[it.norm]; !isAmb {
+			continue
+		}
+		prev := &raw[idx-1]
+		var nxt *rawTechItem
+		if idx+1 < len(raw) {
+			nxt = &raw[idx+1]
+		}
+		nxtHasElecUnit := isConfirmedElec(idx + 2)
+		isOrigUpper := !isAllCaps && it.orig != strings.ToLower(it.orig)
+		isCommaConjunction := it.afterClauseSep && !isOrigUpper && (it.norm == "а" || it.norm == "в")
+		isPrepositionPattern := isCommaConjunction || ((it.norm == "в" || (it.norm == "а" && !isOrigUpper)) &&
+			nxt != nil && nxt.kind == "tech_num" && len(nxt.norm) <= 2 && !nxtHasElecUnit)
+		ambUnit[idx] = !isPrepositionPattern && (isOrigUpper ||
+			prev.isDecimal ||
+			nxt == nil ||
+			nxt.kind == "tech" ||
+			nxt.kind == "tech_num" ||
+			func() bool { _, ok := unitFollowOK[nxt.norm]; return ok }())
+	}
+
 	// Third pass: contextual unit classification ("12 В" / "3,3 В" vs "3 в 1" vs "42 в москве")
 	out := make([]TechToken, 0, len(raw))
 	for idx, it := range raw {
@@ -844,26 +907,15 @@ func TokenizeTechnical(text string, opts TokenizerOptions) []TechToken {
 			continue
 		}
 
-		// Unambiguous single-letter units after number ("5 л", "100 г", "2 м")
-		if _, isU := unambiguousShortUnits[it.norm]; isU && prev != nil && prev.kind == "tech_num" {
+		// Unambiguous units after number ("5 л", "100 г", "2 м", "48 вт", "7 ач")
+		if _, isU := unambiguousShortUnits[it.norm]; isU && !it.afterClauseSep && prev != nil && prev.kind == "tech_num" {
 			out = append(out, TechToken{Text: it.norm, Orig: it.orig, IsTech: true})
 			continue
 		}
 
-		// Ambiguous single-letter units "в"/"а" after number:
-		// "3 в 1" / "2 в 1" -> preposition (nxt is small integer tech_num like "1", "2")
-		// "12 В", "3,3 В", "12 в 2026", "12 в аккумулятор", "220 в" (at end) -> unit (IsTech=true!)
-		// "ботинки 42 в москве" -> preposition (lowercase, integer prev, followed by non-unit word)
+		// Ambiguous short units "в"/"а"/"об" after number (classified above in O(n) right-to-left pass).
 		if _, isAmb := ambiguousShortUnits[it.norm]; isAmb && prev != nil && prev.kind == "tech_num" {
-			isPrepositionPattern := nxt != nil && nxt.kind == "tech_num" && len(nxt.norm) <= 2
-			isOrigUpper := !isAllCaps && it.orig != strings.ToLower(it.orig)
-			isUnit := !isPrepositionPattern && (isOrigUpper ||
-				prev.isDecimal ||
-				nxt == nil ||
-				nxt.kind == "tech" ||
-				nxt.kind == "tech_num" ||
-				func() bool { _, ok := unitFollowOK[nxt.norm]; return ok }())
-			out = append(out, TechToken{Text: it.norm, Orig: it.orig, IsTech: isUnit})
+			out = append(out, TechToken{Text: it.norm, Orig: it.orig, IsTech: ambUnit[idx]})
 			continue
 		}
 

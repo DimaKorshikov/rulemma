@@ -1,0 +1,105 @@
+name: Release npm Package (WASM + TypeScript)
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "Build & verify only (dry-run) or publish to npm"
+        type: choice
+        required: true
+        default: dry-run
+        options:
+          - dry-run
+          - npm
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version: "1.23"
+          cache: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+
+      - name: Verify tag matches js/package.json and release-check
+        run: |
+          python3 tools/release_check.py
+          if [[ "${GITHUB_REF_TYPE:-}" == "tag" || "${{ inputs.target }}" == "npm" ]]; then
+            PKG_VER=$(node -p "require('./js/package.json').version")
+            if [[ "${GITHUB_REF_TYPE:-}" != "tag" || "v${PKG_VER}" != "${GITHUB_REF_NAME}" ]]; then
+              echo "Publishing to npm requires running on tag v${PKG_VER} (got ref_type=${GITHUB_REF_TYPE:-}, ref=${GITHUB_REF_NAME:-})" >&2
+              exit 1
+            fi
+          fi
+
+      - name: Build CLI, WASM, npm package & run Node.js parity tests
+        run: make test-npm
+
+      - name: Pack tarball and verify clean install in /tmp (ESM + CJS)
+        run: |
+          rm -rf dist-npm /tmp/rulemma-npm-verify
+          mkdir -p dist-npm /tmp/rulemma-npm-verify
+          (cd js && npm pack --pack-destination "$GITHUB_WORKSPACE/dist-npm")
+          ls -lh dist-npm/*.tgz
+          cp dist-npm/*.tgz /tmp/rulemma-npm-verify/
+          cd /tmp/rulemma-npm-verify
+          npm init -y >/dev/null
+          npm install ./rulemma-*.tgz
+          node -e 'import("rulemma").then(async ({createRuLemma}) => { const l = await createRuLemma(); if (l.word("кроссовками") !== "кроссовок") process.exit(1); if (l.agreeNumber(5, "cd-проигрыватель") !== "5 cd-проигрывателей") process.exit(1); console.log("ESM verify OK:", l.versionInfo().version); l.close(); })'
+          node -e 'const {createRuLemma} = require("rulemma"); createRuLemma().then(l => { if (l.semanticKey("купить деревянный стол") !== "дерево стол") process.exit(1); console.log("CJS verify OK"); l.close(); })'
+
+      - name: Upload npm tarball artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: npm-tarball
+          path: dist-npm/*.tgz
+          if-no-files-found: error
+
+  publish-npm:
+    needs: build-and-verify
+    if: >-
+      (github.event_name == 'workflow_dispatch' && inputs.target == 'npm') ||
+      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && vars.ENABLE_NPM_PUBLISH == 'true')
+    runs-on: ubuntu-latest
+    environment:
+      name: npm
+      url: https://www.npmjs.com/package/rulemma
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: npm-tarball
+          path: dist-npm
+
+      - name: Set up Node.js for npm publish
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          registry-url: "https://registry.npmjs.org"
+
+      - name: Ensure npm >= 11.5.1 for OIDC Trusted Publishing
+        run: |
+          npm install -g "npm@^11.5.1"
+          npm --version
+
+      - name: Publish tarball to npm (Trusted Publishing OIDC or NPM_TOKEN)
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          npm publish dist-npm/rulemma-*.tgz --access public --provenance

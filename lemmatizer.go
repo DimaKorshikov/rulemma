@@ -6,7 +6,11 @@
 package rulemma
 
 import (
+	"bytes"
+	"compress/gzip"
+	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path"
@@ -63,6 +67,7 @@ const (
 // a Lemmatizer and any zero-copy overlay views created via WithOverrides.
 type sharedTables struct {
 	fsys          fs.FS
+	manifest      *Manifest
 	types         atomic.Pointer[map[string]GramInfo]
 	adjForms      atomic.Pointer[adjFormsTable]
 	adjToNoun     atomic.Pointer[compactStrMap]
@@ -75,6 +80,39 @@ type sharedTables struct {
 	paradigmStore atomic.Pointer[paradigmStore]
 	tableSHAMu    sync.RWMutex
 	tableSHA      map[string]string
+}
+
+func (s *sharedTables) clearTableSHA(key string) {
+	if s == nil {
+		return
+	}
+	s.tableSHAMu.Lock()
+	delete(s.tableSHA, key)
+	s.tableSHAMu.Unlock()
+}
+
+func (s *sharedTables) verifyLazyTable(key, fname, sumHex string) bool {
+	if s == nil {
+		return false
+	}
+	if err := verifyManifestTableSHA(s.manifest, key, fname, sumHex); err != nil {
+		s.clearTableSHA(key)
+		return false
+	}
+	s.tableSHAMu.Lock()
+	defer s.tableSHAMu.Unlock()
+	if s.tableSHA == nil {
+		s.tableSHA = make(map[string]string, 8)
+	}
+	if expected := s.tableSHA[key]; expected != "" {
+		if !strings.EqualFold(expected, sumHex) {
+			delete(s.tableSHA, key)
+			return false
+		}
+		return true
+	}
+	s.tableSHA[key] = sumHex
+	return true
 }
 
 func (s *sharedTables) snapshotTableSHA() map[string]string {
@@ -164,26 +202,62 @@ func LoadMemory(files map[string][]byte, opts Options) (*Lemmatizer, error) {
 }
 
 func loadFS(fsys fs.FS, label string, opts Options) (*Lemmatizer, error) {
+	manifest, err := LoadManifestFS(fsys)
+	if err != nil {
+		if !errors.Is(err, fs.ErrNotExist) {
+			return nil, err
+		}
+		manifest = nil
+	}
+
 	var (
-		typesMap  map[string]GramInfo
-		adjForms  *adjFormsTable
-		adjToNoun *compactStrMap
-		auxErr    error
-		wg        sync.WaitGroup
+		typesMap   map[string]GramInfo
+		typesSum   string
+		adjForms   *adjFormsTable
+		adjFormSum string
+		adjToNoun  *compactStrMap
+		adjNounSum string
+		auxErr     error
+		wg         sync.WaitGroup
 	)
 	loadAux := func() {
-		var err error
-		if typesMap, err = loadTypesFS(fsys); err != nil {
-			auxErr = err
+		var (
+			fname string
+			sum   string
+			lerr  error
+		)
+		if typesMap, fname, sum, lerr = loadTypesFS(fsys); lerr != nil {
+			auxErr = lerr
 			return
 		}
-		if adjForms, err = loadAdjFormsFS(fsys); err != nil {
-			auxErr = err
+		if fname != "" {
+			if lerr = verifyManifestTableSHA(manifest, "types", fname, sum); lerr != nil {
+				auxErr = lerr
+				return
+			}
+			typesSum = sum
+		}
+		if adjForms, fname, sum, lerr = loadAdjFormsFS(fsys); lerr != nil {
+			auxErr = lerr
 			return
 		}
-		if adjToNoun, err = loadAdjNounFS(fsys); err != nil {
-			auxErr = err
+		if fname != "" {
+			if lerr = verifyManifestTableSHA(manifest, "adj_forms", fname, sum); lerr != nil {
+				auxErr = lerr
+				return
+			}
+			adjFormSum = sum
+		}
+		if adjToNoun, fname, sum, lerr = loadAdjNounFS(fsys); lerr != nil {
+			auxErr = lerr
 			return
+		}
+		if fname != "" {
+			if lerr = verifyManifestTableSHA(manifest, "adj_noun", fname, sum); lerr != nil {
+				auxErr = lerr
+				return
+			}
+			adjNounSum = sum
 		}
 	}
 
@@ -196,8 +270,14 @@ func loadFS(fsys fs.FS, label string, opts Options) (*Lemmatizer, error) {
 		}()
 	}
 
-	lemmas, err := loadLemmasFS(fsys, label)
+	lemmas, lemmasFile, lemmasSum, err := loadLemmasFS(fsys, label)
 	if err != nil {
+		if parallel {
+			wg.Wait()
+		}
+		return nil, err
+	}
+	if err := verifyManifestTableSHA(manifest, "lemmas", lemmasFile, lemmasSum); err != nil {
 		if parallel {
 			wg.Wait()
 		}
@@ -205,14 +285,22 @@ func loadFS(fsys fs.FS, label string, opts Options) (*Lemmatizer, error) {
 	}
 	overrides := make(map[string]struct{}, 512)
 	ovCnt := 0
+	ovSum := ""
 	if _, err := fs.Stat(fsys, "overrides.tsv"); err == nil {
-		n, err := applyOverridesFS(lemmas, overrides, fsys, "overrides.tsv")
+		n, sum, err := applyOverridesFS(lemmas, overrides, fsys, "overrides.tsv")
 		if err != nil {
 			if parallel {
 				wg.Wait()
 			}
 			return nil, fmt.Errorf("load overrides.tsv: %w", err)
 		}
+		if err := verifyManifestTableSHA(manifest, "overrides", "overrides.tsv", sum); err != nil {
+			if parallel {
+				wg.Wait()
+			}
+			return nil, err
+		}
+		ovSum = sum
 		ovCnt += n
 	}
 	if opts.ExtraOverridesPath != "" {
@@ -236,10 +324,29 @@ func loadFS(fsys fs.FS, label string, opts Options) (*Lemmatizer, error) {
 		return nil, auxErr
 	}
 
-	manifest, _ := LoadManifestFS(fsys)
+	tableSHA := make(map[string]string, 8)
+	if lemmasSum != "" {
+		tableSHA["lemmas"] = lemmasSum
+	}
+	if typesSum != "" {
+		tableSHA["types"] = typesSum
+	}
+	if adjFormSum != "" {
+		tableSHA["adj_forms"] = adjFormSum
+	}
+	if adjNounSum != "" {
+		tableSHA["adj_noun"] = adjNounSum
+	}
+	if ovSum != "" {
+		tableSHA["overrides"] = ovSum
+	}
+	if err := initLazyTableSHA256(fsys, manifest, tableSHA); err != nil {
+		return nil, err
+	}
 	shared := &sharedTables{
 		fsys:     fsys,
-		tableSHA: initTableSHA256(fsys, manifest),
+		manifest: manifest,
+		tableSHA: tableSHA,
 	}
 	if len(typesMap) > 0 {
 		tm := typesMap
@@ -382,6 +489,78 @@ func (l *Lemmatizer) WithOverridesMap(entries map[string]string) (*Lemmatizer, e
 	}, nil
 }
 
+// WithOverridesBytes returns a lightweight zero-copy Lemmatizer sharing all base dictionary arenas
+// with the receiver, layered with one or more in-memory TSV or gzip-compressed TSV (.tsv.gz) override blobs.
+// Useful in WebAssembly, embedded, or service environments without local filesystem paths.
+// As with WithOverrides(paths...), later lines override earlier ones and OverridesCount reflects accepted TSV lines.
+// Each decompressed blob is capped at 32 MiB to guard against unbounded gzip expansion.
+func (l *Lemmatizer) WithOverridesBytes(blobs ...[]byte) (*Lemmatizer, error) {
+	const maxOverridesBlobBytes = 32 * 1024 * 1024
+	if l == nil || l.shared == nil {
+		return nil, fmt.Errorf("cannot layer overrides onto nil or uninitialized Lemmatizer")
+	}
+	overlay := make(map[string]string, len(l.overlay)+64)
+	for k, v := range l.overlay {
+		overlay[k] = v
+	}
+	added := 0
+	for i, blob := range blobs {
+		if len(blob) == 0 {
+			continue
+		}
+		var r io.Reader = bytes.NewReader(blob)
+		var gz *gzip.Reader
+		if len(blob) >= 2 && blob[0] == 0x1f && blob[1] == 0x8b {
+			var err error
+			gz, err = gzip.NewReader(bytes.NewReader(blob))
+			if err != nil {
+				return nil, fmt.Errorf("open gzip overrides blob #%d: %w", i, err)
+			}
+			r = gz
+		}
+		raw, err := io.ReadAll(io.LimitReader(r, maxOverridesBlobBytes+1))
+		if gz != nil {
+			_ = gz.Close()
+		}
+		if err != nil {
+			return nil, fmt.Errorf("read overrides blob #%d: %w", i, err)
+		}
+		if len(raw) > maxOverridesBlobBytes {
+			return nil, fmt.Errorf("overrides blob #%d exceeds maximum decompressed size (%d bytes)", i, maxOverridesBlobBytes)
+		}
+		if !utf8.Valid(raw) {
+			return nil, fmt.Errorf("invalid UTF-8 in overrides blob #%d", i)
+		}
+		if bytes.IndexByte(raw, 0) >= 0 {
+			return nil, fmt.Errorf("overrides blob #%d must not contain NUL byte", i)
+		}
+		n, err := readOverridesMapReader(overlay, bytes.NewReader(raw))
+		if err != nil {
+			return nil, fmt.Errorf("parse overrides blob #%d: %w", i, err)
+		}
+		added += n
+	}
+	if len(overlay) == 0 {
+		overlay = nil
+	}
+	var ovPaths []string
+	if len(l.overridesPaths) > 0 {
+		ovPaths = make([]string, len(l.overridesPaths))
+		copy(ovPaths, l.overridesPaths)
+	}
+	return &Lemmatizer{
+		shared:          l.shared,
+		lemmas:          l.lemmas,
+		overrides:       l.overrides,
+		overlay:         overlay,
+		overridesPaths:  ovPaths,
+		overridesSHA256: computeEffectiveOverridesSHA256(l.lemmas, l.overrides, overlay),
+		manifest:        l.manifest,
+		suffixFallback:  l.suffixFallback,
+		overridesCount:  l.overridesCount + added,
+	}, nil
+}
+
 // LoadTable loads or replaces an optional dictionary table from raw (plain or .gz) bytes
 // into an already initialized Lemmatizer (concurrency-safe). Useful for on-demand lazy loading
 // in WebAssembly browsers without bundling every table into the initial .wasm binary.
@@ -392,14 +571,27 @@ func (l *Lemmatizer) LoadTable(name string, data []byte) error {
 		return fmt.Errorf("cannot load table onto nil or uninitialized Lemmatizer")
 	}
 	clean := path.Base(strings.TrimSpace(name))
-	mfs := NewMemoryFS(map[string][]byte{clean: data})
+	if len(data) == 0 {
+		return fmt.Errorf("empty table data for %s", clean)
+	}
+	tableKey, ok := tableKeyForFilename(clean)
+	if !ok {
+		return fmt.Errorf("unsupported optional table %q", name)
+	}
 	sumHex := sha256HexBytes(data)
+	if err := verifyManifestTableSHA(l.manifest, tableKey, clean, sumHex); err != nil {
+		return err
+	}
+	mfs := NewMemoryFS(map[string][]byte{clean: data})
 
-	switch clean {
-	case "adj_forms.tsv.gz", "adj_forms.tsv", "adj_forms.json.gz", "adj_forms.json":
-		t, err := loadAdjFormsFS(mfs)
+	switch tableKey {
+	case "adj_forms":
+		t, _, _, err := loadAdjFormsFS(mfs)
 		if err != nil {
 			return err
+		}
+		if t == nil || t.Len() == 0 {
+			return fmt.Errorf("empty or malformed table %s", clean)
 		}
 		l.shared.tableSHAMu.Lock()
 		l.shared.adjForms.Store(t)
@@ -409,10 +601,13 @@ func (l *Lemmatizer) LoadTable(name string, data []byte) error {
 		l.shared.tableSHA["adj_forms"] = sumHex
 		l.shared.tableSHAMu.Unlock()
 		return nil
-	case "types.tsv.gz", "types.tsv", "types.json.gz", "types.json":
-		t, err := loadTypesFS(mfs)
+	case "types":
+		t, _, _, err := loadTypesFS(mfs)
 		if err != nil {
 			return err
+		}
+		if len(t) == 0 {
+			return fmt.Errorf("empty or malformed table %s", clean)
 		}
 		l.shared.tableSHAMu.Lock()
 		l.shared.types.Store(&t)
@@ -422,10 +617,13 @@ func (l *Lemmatizer) LoadTable(name string, data []byte) error {
 		l.shared.tableSHA["types"] = sumHex
 		l.shared.tableSHAMu.Unlock()
 		return nil
-	case "adj_noun.tsv.gz", "adj_noun.tsv":
-		t, err := loadAdjNounFS(mfs)
+	case "adj_noun":
+		t, _, _, err := loadAdjNounFS(mfs)
 		if err != nil {
 			return err
+		}
+		if t == nil || t.Len() == 0 {
+			return fmt.Errorf("empty or malformed table %s", clean)
 		}
 		l.shared.tableSHAMu.Lock()
 		l.shared.adjToNoun.Store(t)
@@ -435,12 +633,15 @@ func (l *Lemmatizer) LoadTable(name string, data []byte) error {
 		l.shared.tableSHA["adj_noun"] = sumHex
 		l.shared.tableSHAMu.Unlock()
 		return nil
-	case "morph.tsv.gz", "morph.tsv":
+	case "morph":
 		l.shared.morphMu.Lock()
 		defer l.shared.morphMu.Unlock()
-		m, err := loadMorphFS(mfs)
+		m, _, _, err := loadMorphFS(mfs)
 		if err != nil {
 			return err
+		}
+		if m == nil || m.Len() == 0 {
+			return fmt.Errorf("empty or malformed table %s", clean)
 		}
 		var alt *compactStrMap
 		if cur := l.shared.morphStore.Load(); cur != nil {
@@ -455,12 +656,15 @@ func (l *Lemmatizer) LoadTable(name string, data []byte) error {
 		l.shared.tableSHA["morph"] = sumHex
 		l.shared.tableSHAMu.Unlock()
 		return nil
-	case "alt_lemmas.tsv.gz", "alt_lemmas.tsv":
+	case "alt_lemmas":
 		l.shared.morphMu.Lock()
 		defer l.shared.morphMu.Unlock()
-		a, err := loadAltLemmasFS(mfs)
+		a, _, _, err := loadAltLemmasFS(mfs)
 		if err != nil {
 			return err
+		}
+		if a == nil || a.Len() == 0 {
+			return fmt.Errorf("empty or malformed table %s", clean)
 		}
 		var m *compactU32Map
 		if cur := l.shared.morphStore.Load(); cur != nil {
@@ -475,12 +679,15 @@ func (l *Lemmatizer) LoadTable(name string, data []byte) error {
 		l.shared.tableSHA["alt_lemmas"] = sumHex
 		l.shared.tableSHAMu.Unlock()
 		return nil
-	case "paradigms.tsv.gz", "paradigms.tsv":
+	case "paradigms":
 		l.shared.paradigmMu.Lock()
 		defer l.shared.paradigmMu.Unlock()
-		defs, words, err := loadParadigmsFS(mfs)
+		defs, words, _, _, err := loadParadigmsFS(mfs)
 		if err != nil {
 			return err
+		}
+		if words == nil || words.Len() == 0 {
+			return fmt.Errorf("empty or malformed table %s", clean)
 		}
 		l.shared.tableSHAMu.Lock()
 		l.shared.paradigmStore.Store(&paradigmStore{defs: defs, words: words})
@@ -518,13 +725,21 @@ func (l *Lemmatizer) ensureMorph() {
 			a = cur.altLemmas
 		}
 		if needMorph && m == nil {
-			if loaded, err := loadMorphFS(l.shared.fsys); err == nil && loaded.Len() > 0 {
-				m = loaded
+			if loaded, fname, sum, err := loadMorphFS(l.shared.fsys); err == nil && loaded != nil && loaded.Len() > 0 {
+				if l.shared.verifyLazyTable("morph", fname, sum) {
+					m = loaded
+				}
+			} else {
+				l.shared.clearTableSHA("morph")
 			}
 		}
 		if needAlt && a == nil {
-			if loaded, err := loadAltLemmasFS(l.shared.fsys); err == nil && loaded.Len() > 0 {
-				a = loaded
+			if loaded, fname, sum, err := loadAltLemmasFS(l.shared.fsys); err == nil && loaded != nil && loaded.Len() > 0 {
+				if l.shared.verifyLazyTable("alt_lemmas", fname, sum) {
+					a = loaded
+				}
+			} else {
+				l.shared.clearTableSHA("alt_lemmas")
 			}
 		}
 		if m != nil || a != nil {
@@ -552,8 +767,12 @@ func (l *Lemmatizer) ensureParadigms() {
 		return
 	}
 	if l.shared.fsys != nil {
-		if defs, words, err := loadParadigmsFS(l.shared.fsys); err == nil && words.Len() > 0 {
-			l.shared.paradigmStore.Store(&paradigmStore{defs: defs, words: words})
+		if defs, words, fname, sum, err := loadParadigmsFS(l.shared.fsys); err == nil && words != nil && words.Len() > 0 {
+			if l.shared.verifyLazyTable("paradigms", fname, sum) {
+				l.shared.paradigmStore.Store(&paradigmStore{defs: defs, words: words})
+			}
+		} else {
+			l.shared.clearTableSHA("paradigms")
 		}
 	}
 	l.shared.paradigmTried.Store(true)

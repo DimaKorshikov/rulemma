@@ -21,8 +21,8 @@ func TestV050DictionaryAndFallbackFixes(t *testing.T) {
 		{"пеллетами", "пеллета"},
 		{"пеллет", "пеллета"},
 		{"пеллеты", "пеллета"},
-		{"каллетах", "каллетах"},
-		{"роллетами", "роллетами"},
+		{"каллетах", "каллета"},
+		{"роллетами", "роллета"},
 		// General-language disambiguation & OOV guards
 		{"половой", "половой"},
 		{"семенной", "семенной"},
@@ -36,8 +36,8 @@ func TestV050DictionaryAndFallbackFixes(t *testing.T) {
 		{"хорека", "хорека"},
 		{"сеам", "сеам"},
 		{"нитевой", "нитевой"},
-		{"липоевой", "липоевой"},
-		{"койевой", "койевой"},
+		{"липоевой", "липоевый"},
+		{"койевой", "койевый"},
 		// 1st-person plural imperfective verb fallback
 		{"перекрашиваем", "перекрашивать"},
 		// Technical nouns & official abbreviations

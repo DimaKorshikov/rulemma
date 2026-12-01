@@ -86,6 +86,24 @@ MODERN_OC_FORCE_FORMS: frozenset[str] = frozenset({
     "пеллета", "пеллеты", "пеллете", "пеллету", "пеллетой", "пеллет", "пеллетам", "пеллетами", "пеллетах",
     "кофемашина", "кофемашины", "кофемашине", "кофемашину", "кофемашиной", "кофемашин", "кофемашинам", "кофемашинами", "кофемашинах",
     "инн",
+    # v0.5.3: curated eval-corpus & inbox general-language fixes over OpenCorpora artifacts
+    "каллета", "каллеты", "каллете", "каллету", "каллетой", "каллет", "каллетам", "каллетами", "каллетах",
+    "роллета", "роллеты", "роллете", "роллету", "роллетой", "роллет", "роллетам", "роллетами", "роллетах",
+    "пауч", "пауча", "паучу", "паучем", "пауче", "паучи", "паучей", "паучам", "паучами", "паучах",
+    "коуш", "коуша", "коушу", "коушем", "коуше", "коуши", "коушей", "коушам", "коушами", "коушах",
+    "левел", "левела", "левелу", "левелом", "левеле", "левелы", "левелов", "левелам", "левелами", "левелах",
+    "легинсы", "легинсов", "легинсам", "легинсами", "легинсах",
+    "леггинсы", "леггинсов", "леггинсам", "леггинсами", "леггинсах",
+    "трусики", "трусиков", "трусикам", "трусиками", "трусиках",
+    "беруши", "берушей", "берушам", "берушами", "берушах",
+    "хромакей", "хромакея", "хромакею", "хромакеем", "хромакее", "хромакеи", "хромакеев",
+    "липоевый", "липоевая", "липоевое", "липоевые", "липоевой", "липоевую", "липоевого", "липоевых",
+    "койевый", "койевая", "койевое", "койевые", "койевой", "койевую", "койевого", "койевых",
+    "холлофайберовый", "холлофайберовая", "холлофайберовое", "холлофайберовые", "холлофайберовых",
+    "гурме", "тетра", "белоснежка", "белоснежки", "белоснежке", "белоснежку", "белоснежкой",
+    "штангетка", "штангетки", "штангетке", "штангетку", "штангеткой", "штангеток", "штангеткам", "штангетками", "штангетках",
+    "бутса", "бутсы", "бутсе", "бутсу", "бутсой", "бутс", "бутсам", "бутсами", "бутсах",
+    "балетка", "балетки", "балетке", "балетку", "балеткой", "балеток", "балеткам", "балетками", "балетках",
 })
 
 
@@ -507,6 +525,23 @@ MODERN_NOUNS: tuple[ModernNounSpec, ...] = (
     ModernNounSpec("медосвидетельствование", "neut", force=True),
     ModernNounSpec("эскроу", "neut", kind="fixd", force=True),
     ModernNounSpec("разведданные", "", kind="pltm", gen_pl="разведданных", force=True),
+    # v0.5.3: curated eval-corpus & inbox general-language nouns
+    ModernNounSpec("каллета", "femn", gen_pl="каллет", force=True),
+    ModernNounSpec("роллета", "femn", gen_pl="роллет", force=True),
+    ModernNounSpec("пауч", "masc", force=True),
+    ModernNounSpec("коуш", "masc", force=True),
+    ModernNounSpec("левел", "masc", force=True),
+    ModernNounSpec("хромакей", "masc", force=True),
+    ModernNounSpec("легинсы", "", kind="pltm", gen_pl="легинсов", force=True),
+    ModernNounSpec("леггинсы", "", kind="pltm", gen_pl="леггинсов", force=True),
+    ModernNounSpec("трусики", "", kind="pltm", gen_pl="трусиков", force=True),
+    ModernNounSpec("беруши", "", kind="pltm", gen_pl="берушей", force=True),
+    ModernNounSpec("гурме", "neut", kind="fixd", force=True),
+    ModernNounSpec("тетра", "femn", gen_pl="тетр", force=True),
+    ModernNounSpec("белоснежка", "femn", gen_pl="белоснежек", force=True),
+    ModernNounSpec("штангетка", "femn", gen_pl="штангеток", force=True),
+    ModernNounSpec("бутса", "femn", gen_pl="бутс", force=True),
+    ModernNounSpec("балетка", "femn", gen_pl="балеток", force=True),
 )
 
 # --- 2. Modern Adjectives (full 26-slot declension + adj_forms agreement) ---
@@ -595,6 +630,9 @@ MODERN_ADJS: tuple[ModernAdjSpec, ...] = (
     ModernAdjSpec("зашкварный", force=True),
     ModernAdjSpec("масштабируемый", force=True),
     ModernAdjSpec("ремонтопригодный", force=True),
+    ModernAdjSpec("липоевый", force=True),
+    ModernAdjSpec("койевый", force=True),
+    ModernAdjSpec("холлофайберовый", force=True),
 )
 
 # --- 3. Modern Verbs (regular Russian conjugation generator -> lemmas & morph) ---
@@ -920,6 +958,10 @@ def decline_modern_noun(spec: ModernNounSpec) -> list[str]:
             st = lm[:-2]
             gp = spec.gen_pl or (st + "их")
             return [""] * 6 + [lm, gp, st + "им", lm, st + "ими", st + "их"]
+        if lm.endswith(("ы", "и")) and len(lm) >= 4:
+            st = lm[:-1]
+            gp = spec.gen_pl or (st + ("ей" if st[-1] in SIBILANTS else "ов"))
+            return [""] * 6 + [lm, gp, st + "ам", lm, st + "ами", st + "ах"]
         return [""] * 6 + [lm] * 6
 
     sing: list[str]

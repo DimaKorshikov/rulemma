@@ -78,7 +78,7 @@ semantic_key_neq	острый нож	нож острота	neq
 semantic_key_neq	сладкий перец	перец сладость	neq
 semantic_key_neq	громкая колонка	колонка громкость	neq
 
-# --- agree_adjective (25 cases incl. all 7 participles & pluralia tantum) ---
+# --- agree_adjective (31 cases incl. participles & pluralia tantum) ---
 agree_adjective	синие	Сумка	синяя
 agree_adjective	женские	Сумка	женская
 agree_adjective	красная	Холодильник	красный
