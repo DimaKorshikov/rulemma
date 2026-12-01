@@ -321,6 +321,9 @@ jobs:
       - name: Install wheel in Unicode path without MinGW in PATH (Windows)
         if: ${{ matrix.is_windows }}
         shell: pwsh
+        env:
+          PYTHONUTF8: "1"
+          PYTHONIOENCODING: "utf-8"
         run: |
           # Strip MinGW/MSYS/Go directories from PATH to confirm rulemma.dll is self-contained
           $cleanPath = ($env:PATH -split ';' | Where-Object { $_ -and ($_ -notmatch '(?i)(mingw|msys|chocolatey\\bin|strawberry|\\go\\bin)') }) -join ';'
@@ -355,7 +358,7 @@ jobs:
                   assert r.is_known_batch(["", "кофемашина"]) == [False, True]
                   assert r.normalize_homoglyphs_batch(["я\nты", "5cм"]) == ["я\nты", "5см"]
                   assert len(r.fingerprint(profile="technical")) == 64
-                  print("Clean Windows Unicode-path wheel OK:", r.version_info())
+                  print("Clean Windows Unicode-path wheel OK:", ascii(r.version_info()))
 
               ctx = mp.get_context("spawn")
               q = ctx.Queue()

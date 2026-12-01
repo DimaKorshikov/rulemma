@@ -327,9 +327,11 @@ def render_benchmark(theme_name: str, t: dict[str, str], results: dict) -> str:
     # Footer footnote
     fy = H - 16
     ru = models["rulemma"]
+    pm_rss = models["pymorphy3_cached"]["load_rss_mb"]
+    cmp_txt = "ниже" if ru["load_rss_mb"] < pm_rss else "на уровне"
     out.append(
         f'<text x="28" y="{fy}" font-family="{FONT}" font-size="10.5" fill="{t["muted"]}">'
-        f'*База RSS {esc(ru_short)} после загрузки: {ru["load_rss_mb"]:.1f} МБ (ниже pymorphy3 {models["pymorphy3_cached"]["load_rss_mb"]:.1f} МБ); '
+        f'*База RSS {esc(ru_short)} после загрузки: {ru["load_rss_mb"]:.1f} МБ ({cmp_txt} pymorphy3 {pm_rss:.1f} МБ); '
         f'†pymystem3: только Python-обёртка без дочернего C++ процесса mystem.</text>'
     )
     out.append("</svg>")

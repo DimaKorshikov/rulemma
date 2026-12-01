@@ -3,6 +3,18 @@
 Все заметные изменения в `rulemma` фиксируются в этом файле.
 Формат основан на [Keep a Changelog](https://keepachangelog.com/ru/1.1.0/), а проект следует [Semantic Versioning 2.0.0](https://semver.org/lang/ru/).
 
+## [0.5.2] - 2026-12-01
+
+Патч-релиз CI-проверки Windows wheel для публикации полного комплекта на PyPI (код ядра, C-ABI `v1` и словари `dict_version: 2026.12.1` полностью идентичны `v0.5.0`/`v0.5.1`).
+
+### Исправлено
+
+- **CI и проверка Windows wheel (`.github/workflows/release-pypi.yml`, `.github/workflows/ci.yml`):**
+  - В шаге проверки `win-amd64` wheel в Unicode-пути заданы `PYTHONUTF8=1` / `PYTHONIOENCODING=utf-8` и `ascii(...)` в диагностическом выводе `print()`, чтобы `cp1252`-консоль Windows не падала на кириллическом пути после успешного прохождения всех функциональных проверок `rulemma.dll`.
+  - В `.github/workflows/ci.yml` добавлено `cache: false` для `actions/setup-go@v7` (убрано предупреждение об отсутствии `go.sum`).
+- **Графики бенчмарка (`benchmarks/render_charts.py`, `assets/benchmark-*.svg`):**
+  - Уточнена формулировка в сноске графика RSS («на уровне pymorphy3», когда базовый RSS в бенчмарке >= `pymorphy3`).
+
 ## [0.5.1] - 2026-12-01
 
 Патч-релиз инфраструктуры публикации PyPI wheels (код ядра, C-ABI `v1` и словари `dict_version: 2026.12.1` полностью идентичны `v0.5.0`).
@@ -393,6 +405,7 @@
 - Нативные Python-биндинги (`ctypes` → `librulemma.so`/`.dylib`) и потоковый CLI (`info`, `lemmatize`, `tsv`, `bench`, `seoname`).
 - Воспроизводимый бенчмарк против `pymorphy3`, `Natasha`, `simplemma`, `pymystem3` и `SnowballStemmer`.
 
+[0.5.2]: https://github.com/DimaKorshikov/rulemma/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/DimaKorshikov/rulemma/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/DimaKorshikov/rulemma/compare/v0.4.4...v0.5.0
 [0.4.4]: https://github.com/DimaKorshikov/rulemma/compare/v0.4.3...v0.4.4

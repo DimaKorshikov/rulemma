@@ -11,7 +11,7 @@
   },
   "models": [
     {
-      "model": "rulemma 0.5.1 (Go CGO native)",
+      "model": "rulemma 0.5.2 (Go CGO native)",
       "key": "rulemma",
       "type": "Словарь + правила (Go, MIT)",
       "load_ms": 61.0,
