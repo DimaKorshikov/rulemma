@@ -158,6 +158,12 @@ test("full API coverage: morphology, inflection, agreement, batches, homoglyphs,
     assert.equal(lem.inflectPhrase("подставка для турки", "accs").result, "подставку для турки");
     assert.equal(lem.inflectPhrase("цветы поштучно", "accs").result, "цветы поштучно");
     assert.equal(lem.inflectPhrase("лава-лампа", "accs").result, "лава-лампу");
+    assert.equal(lem.inflect("шуруповёрт", "gent", "plur").result, "шуруповёртов");
+    assert.equal(lem.inflect("флягодержатель", "gent", "plur").result, "флягодержателей");
+    assert.equal(lem.inflectPhrase("авто палатка", "gent", "plur").result, "авто палаток");
+    assert.equal(lem.lemmatize("нож из нержавеющей стали"), "нож из нержавеющий сталь");
+    assert.equal(lem.semanticKey("кухонный нож стальной"), lem.semanticKey("нож для кухни из стали"));
+    assert.equal(lem.word("стали"), "стать");
     assert.ok(lem.allForms("дом").includes("домов"));
     assert.equal(lem.agreeNumber(5, "cd-проигрыватель"), "5 cd-проигрывателей");
     assert.equal(lem.agreeNumber(2, "фитнес-браслет"), "2 фитнес-браслета");

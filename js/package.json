@@ -1,6 +1,6 @@
 {
   "name": "rulemma",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "description": "Fast Russian lemmatizer, query key normalizer, morphology analyzer, and inflector (Go WebAssembly for Node.js, browsers, and Web Workers)",
   "license": "MIT",
   "type": "module",

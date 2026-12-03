@@ -1012,7 +1012,7 @@ func (l *Lemmatizer) lemmatizeTechTokens(toks []TechToken) string {
 		return ""
 	}
 	out := make([]string, 0, len(toks))
-	for _, tk := range toks {
+	for i, tk := range toks {
 		if tk.Text == "" {
 			continue
 		}
@@ -1020,7 +1020,7 @@ func (l *Lemmatizer) lemmatizeTechTokens(toks []TechToken) string {
 			out = append(out, tk.Text)
 			continue
 		}
-		if lm := l.Word(tk.Text); lm != "" {
+		if lm := l.wordInTechTokens(toks, i); lm != "" {
 			out = append(out, lm)
 		}
 	}
@@ -1121,7 +1121,7 @@ func (l *Lemmatizer) keyFromTokens(toks []TechToken, opts KeyOptions, stop map[s
 		}
 	}
 
-	for _, tk := range toks {
+	for i, tk := range toks {
 		t := tk.Text
 		if t == "" {
 			continue
@@ -1187,7 +1187,7 @@ func (l *Lemmatizer) keyFromTokens(toks []TechToken, opts KeyOptions, stop map[s
 			}
 		}
 
-		lm := l.Word(t)
+		lm := l.wordInTechTokens(toks, i)
 		if lm == "" {
 			continue
 		}

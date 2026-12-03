@@ -652,6 +652,7 @@ def smart_lemmatize(
             ("детях", "ребенок"),
             ("меньше", "маленький"),
             ("больше", "большой"),
+            ("велика", "большой"),
             ("сел", "сесть"),
             ("ела", "есть"),
         ):
@@ -743,6 +744,21 @@ def smart_lemmatize(
         #     while keeping productive -ии -> -ия (алоказии->алоказия, альстремерии->альстремерия).
         if wn.endswith("и") and not wn.endswith("ии") and top_nf == wn[:-1] + "я":
             stats["fix_oov_i_to_ya"] += 1
+            return wn
+
+        # 1i. v0.6.1: Guard against OOV hallucinations *-псы/*-пса/*-псов -> *-пес
+        #     (грипса/грипсы->грипес, типса/типсы->типес, дропсах->дропес, клипсов->клипес)
+        #     and *-ята -> *-енок (пиньята->пиньенок, арабьята->арабьенок).
+        if (
+            top_nf.endswith("пес")
+            and top_nf not in ("пес", "лопес")
+            and not top_nf.endswith(("герпес", "робопес"))
+            and wn.startswith(top_nf[:-3] + "пс")
+        ):
+            stats["fix_oov_psy_yata"] += 1
+            return wn
+        if wn.endswith("ята") and top_nf.endswith("енок") and wn[:-3] == top_nf[:-4]:
+            stats["fix_oov_psy_yata"] += 1
             return wn
 
         # 1i. Guard against fake instrumental -ом stripping on compound -дом/-лом/-ком/-пром/-дром/-атом/-хром/-стром
@@ -1020,7 +1036,8 @@ PF_INAN = 1 << 5
 PF_PLTM = 1 << 6
 PF_SGTM = 1 << 7
 PF_FIXD = 1 << 8
-PF_SUBX = 1 << 9  # substantivized adjective (can act as modifier before a noun or as standalone noun)
+PF_SUBX   = 1 << 9   # substantivized adjective (can act as modifier before a noun or as standalone noun)
+PF_YO_ALT = 1 << 10  # paradigm alternates ё <-> е across slots (exact slot bitmasks stored in Y rows)
 
 
 def _prtf_masc_lemma(parse) -> str:
@@ -1251,11 +1268,19 @@ def build_morph_and_alt_lemmas(
             continue
 
         # Choose primary parse consistent with rulemma's canonical lemma lm
+        # (prefer declinable common noun over Abbr/Fixd homonym such as бак=БАК, мак=МАК, воз=ВОЗ).
         primary = None
+        primary_abbr = None
         for p in known:
             if _parse_cand_lemma(p) == lm:
+                if p.tag.POS == "NOUN" and ("Abbr" in p.tag or ("Orgn" in p.tag and "Sgtm" in p.tag)):
+                    if primary_abbr is None:
+                        primary_abbr = p
+                    continue
                 primary = p
                 break
+        if primary is None and primary_abbr is not None:
+            primary = primary_abbr
         if primary is None:
             for p in known:
                 if p.tag.POS == "NOUN" and "Pltm" in p.tag and norm_yo(p.normal_form) == lm:
@@ -1365,21 +1390,33 @@ def build_morph_and_alt_lemmas(
     return morph_map, alt_map
 
 
-def _inflect_form(parse, grams: set[str]) -> str:
+def _inflect_raw_form(parse, grams: set[str]) -> str:
     try:
         inf = parse.inflect(grams)
     except Exception:
         return ""
     if inf and inf.word:
-        return norm_yo(inf.word.lower())
+        return inf.word.lower()
     return ""
+
+
+def _inflect_form(parse, grams: set[str]) -> str:
+    return norm_yo(_inflect_raw_form(parse, grams))
+
+
+def _yo_rune_mask(word: str) -> int:
+    mask = 0
+    for i, ch in enumerate(word):
+        if ch == "ё" and i < 32:
+            mask |= 1 << i
+    return mask
 
 
 def build_paradigms(
     clean_lemmas: dict[str, str],
     clean_types: dict[str, tuple[str, str]],
     morph: pymorphy3.MorphAnalyzer,
-) -> tuple[list[tuple[int, str, int, str]], list[tuple[str, int, int]]]:
+) -> tuple[list[tuple[int, str, int, str]], list[tuple[str, int, int]], list[tuple[str, str]]]:
     """Build compact deduplicated suffix inflection paradigms for NOUN and ADJF/PRTF lemmas."""
     cand_lemmas: set[str] = set()
     for lm in clean_lemmas.values():
@@ -1392,6 +1429,7 @@ def build_paradigms(
     paradigm_to_id: dict[tuple[str, int, str], int] = {}
     paradigms_list: list[tuple[int, str, int, str]] = []
     words_list: list[tuple[str, int, int]] = []
+    yo_rows: list[tuple[str, str]] = []
 
     def intern_paradigm(kind: str, strip: int, endings_csv: str) -> int:
         key = (kind, strip, endings_csv)
@@ -1414,6 +1452,17 @@ def build_paradigms(
         "легинсы", "леггинсы", "трусики", "беруши", "гурме", "тетра",
         "белоснежка", "штангетка", "бутса", "балетка",
         "липоевый", "койевый", "холлофайберовый",
+        # v0.6.1
+        "хамам", "хаммам", "шале", "чабань", "бокорезы", "грипса", "типса", "гелевый",
+        "соленье", "пиньята", "паетка", "пайетка", "дарсонваль", "тремпель",
+        "мобиль", "автозапчасть", "мезонить", "дискошар", "антицарапин",
+        "гуаша", "киноа", "маршмеллоу", "васаби", "укулеле", "песто", "багги",
+        "гриссини", "дзюдоги", "тахини", "фрисби", "маньхуа", "электропиано",
+        "шуруповерт", "отпариватель", "шлифмашина", "шашлычница", "материнка",
+        "рашгард", "плейсмат", "бандана", "алькантара", "степлер", "праймер",
+        "молдинг", "рейлинг", "сайдинг", "диммер", "парктроник", "консилер",
+        "ортез", "стайлер", "кляймер", "скиммер", "тажин", "урбеч", "спред",
+        "грызунок", "подступенок", "скрадок", "сухпаек", "подсачек", "билинза",
     }
     for lm in modern_noun_specs:
         cand_lemmas.add(lm)
@@ -1493,6 +1542,7 @@ def build_paradigms(
 
         # Pick best NOUN or ADJF/PRTF canonical parse matching lm
         noun_p = None
+        noun_abbr = None
         noun_propn = None
         adj_p = None
         pltm_base_aliases = {"деньги": "деньга", "азы": "аз"}
@@ -1506,13 +1556,18 @@ def build_paradigms(
                 or (pltm_alias is not None and norm_yo(p.normal_form) == pltm_alias)
             ):
                 is_propn = any(g in p.tag for g in ("Name", "Surn", "Patr", "Geox"))
-                if not is_propn and noun_p is None:
+                is_abbr_orgn = ("Abbr" in p.tag) or ("Orgn" in p.tag and "Sgtm" in p.tag)
+                if not is_propn and not is_abbr_orgn and noun_p is None:
                     noun_p = p
+                elif not is_propn and is_abbr_orgn and noun_abbr is None:
+                    noun_abbr = p
                 elif is_propn and noun_propn is None:
                     noun_propn = p
             elif p_pos in ("ADJF", "PRTF") and (p_lem == lm or (lm in oy_rev and p_lem == oy_rev[lm])):
                 if adj_p is None:
                     adj_p = p
+        if noun_p is None and noun_abbr is not None:
+            noun_p = noun_abbr
 
         # Prefer full 26-slot adjective paradigm whenever a declinable -ый/-ий/-ой ADJF/PRTF exists alongside
         # a substantivized NOUN (e.g. рабочий, угловой, пожарный, старший, взрослый, ученый, запасной, назальный),
@@ -1590,17 +1645,24 @@ def build_paradigms(
                 words_list.append((lm, 0, wflags))
                 continue
 
-            forms: list[str] = []
+            raw_forms: list[str] = []
             # 0..5: sing
             for c in CASE_ORDER:
-                forms.append("" if is_pltm else _inflect_form(chosen, {"sing", c}))
+                raw_forms.append("" if is_pltm else _inflect_raw_form(chosen, {"sing", c}))
             # 6..11: plur
             for c in CASE_ORDER:
-                forms.append("" if is_sgtm else _inflect_form(chosen, {"plur", c}))
+                raw_forms.append("" if is_sgtm else _inflect_raw_form(chosen, {"plur", c}))
 
-            non_empty = [f for f in forms if f]
-            if not non_empty:
+            non_empty_raw = [f for f in raw_forms if f]
+            if not non_empty_raw:
                 continue
+            yo_masks = [_yo_rune_mask(f) for f in raw_forms]
+            non_empty_masks = {mk for f, mk in zip(raw_forms, yo_masks) if f}
+            if any(yo_masks) and len(non_empty_masks) > 1:
+                wflags |= PF_YO_ALT
+                yo_rows.append((lm, ",".join(f"{mk:x}" for mk in yo_masks)))
+            forms = [norm_yo(f) for f in raw_forms]
+            non_empty = [f for f in forms if f]
             lcp = _lcp_len([lm] + non_empty)
             strip = len(lm) - lcp
             endings = [f[lcp:] if f else "-" for f in forms]
@@ -1626,23 +1688,27 @@ def build_paradigms(
                 words_list.append((lm, 0, wflags))
                 continue
 
-            forms = []
+            raw_forms = []
             for gen in ("masc", "femn", "neut"):
                 for c in CASE_ORDER:
                     if gen == "masc" and c == "accs":
-                        f = _inflect_form(chosen, {"masc", "sing", "accs", "inan"}) or _inflect_form(chosen, {"masc", "sing", "accs"})
+                        f = _inflect_raw_form(chosen, {"masc", "sing", "accs", "inan"}) or _inflect_raw_form(chosen, {"masc", "sing", "accs"})
                     else:
-                        f = _inflect_form(chosen, {gen, "sing", c})
-                    forms.append(f)
+                        f = _inflect_raw_form(chosen, {gen, "sing", c})
+                    raw_forms.append(f)
             for c in CASE_ORDER:
                 if c == "accs":
-                    f = _inflect_form(chosen, {"plur", "accs", "inan"}) or _inflect_form(chosen, {"plur", "accs"})
+                    f = _inflect_raw_form(chosen, {"plur", "accs", "inan"}) or _inflect_raw_form(chosen, {"plur", "accs"})
                 else:
-                    f = _inflect_form(chosen, {"plur", c})
-                forms.append(f)
+                    f = _inflect_raw_form(chosen, {"plur", c})
+                raw_forms.append(f)
             # Slot 24: masc,sing,accs,anim; Slot 25: plur,accs,anim
-            forms.append(_inflect_form(chosen, {"masc", "sing", "accs", "anim"}) or forms[1])
-            forms.append(_inflect_form(chosen, {"plur", "accs", "anim"}) or forms[19])
+            raw_forms.append(_inflect_raw_form(chosen, {"masc", "sing", "accs", "anim"}) or raw_forms[1])
+            raw_forms.append(_inflect_raw_form(chosen, {"plur", "accs", "anim"}) or raw_forms[19])
+            non_empty_raw = [f for f in raw_forms if f]
+            if any("ё" in f for f in non_empty_raw) and any("ё" not in f for f in non_empty_raw):
+                wflags |= PF_YO_ALT
+            forms = [norm_yo(f) for f in raw_forms]
 
             if lm in oy_rev:
                 forms[0] = lm
@@ -1658,7 +1724,7 @@ def build_paradigms(
             pid = intern_paradigm("A", strip, ",".join(endings))
             words_list.append((lm, pid, wflags))
 
-    return paradigms_list, words_list
+    return paradigms_list, words_list, yo_rows
 
 
 def main() -> None:
@@ -1907,6 +1973,27 @@ def main() -> None:
                 oov_unatt_ov_fixed += 1
     stats["fix_oov_unattested_ov"] = oov_unatt_ov_fixed
 
+    # (c3) v0.6.1: Guard OOV feminine -ка / -ки words falsely predicted as unattested masculine -ок
+    #      (теплопушка->теплопушок, термоголовка->термоголовок, вебка->вебок, паетки->паеток),
+    #      while preserving real attested masculine -ок nouns (грызунка->грызунок, гермомешки->гермомешок).
+    oov_ka_ok_fixed = 0
+    for w in sorted(clean_lemmas):
+        if w in hard_protected or "-" in w or len(w) < 5 or oc_known(w):
+            continue
+        lm = clean_lemmas[w]
+        if lm == w or not lm.endswith("ок") or not w.endswith(("ка", "ки")):
+            continue
+        if w[:-2] != lm[:-2]:
+            continue
+        if clean_lemmas.get(lm) != lm and not oc_known(lm):
+            if w.endswith("ка"):
+                clean_lemmas[w] = w
+            else:
+                fem_sg = w[:-1] + "а"
+                clean_lemmas[w] = fem_sg if clean_lemmas.get(fem_sg) == fem_sg else w
+            oov_ka_ok_fixed += 1
+    stats["fix_oov_unattested_ka_ok"] = oov_ka_ok_fixed
+
     # (e) v0.4.3: OOV productive -ость/-есть & -тель nouns left as self-lemma by Rule 1d
     #     (износостойкости->износостойкость, кибербезопасности->кибербезопасность,
     #      полотенцесушители->полотенцесушитель, жиросжигатели->жиросжигатель).
@@ -2136,29 +2223,58 @@ def main() -> None:
         for k, v in raw_types.items()
         if k
     }
-    # v0.5.0: Fix single-word singular types whose raw gender came from an oblique homonym
-    # (e.g. парка->masc from парк, гарнитура->masc, бита->masc, улей->femn, фата->masc).
+    # v0.5.0 / v0.6.1: Fix single-word product types whose raw gender/number came from an oblique homonym
+    # or OOV guesser artifact (e.g. парка->masc, носок->femn/plur, душ->femn/plur, шлифмашина->masc/sing,
+    # рашгард->femn/plur, бандана->masc/sing, кнопки->femn/sing, автобаферы->femn/sing).
+    modern_type_map = {
+        s.lemma: ("" if s.kind == "pltm" else s.gender, "plur" if s.kind == "pltm" else "sing")
+        for s in modern_lex.MODERN_NOUNS
+    }
     types_gender_fixed = 0
     for t_name, (t_gen, t_num) in list(clean_types.items()):
-        if t_num != "sing" or " " in t_name or "-" in t_name:
+        if " " in t_name or "-" in t_name:
             continue
         tn = norm_yo(t_name)
-        nom_genders = {
-            str(p.tag.gender)
-            for p in morph.parse(t_name)
-            if has_pure_dict_parse(p)
-            and p.tag.POS == "NOUN"
-            and "inan" in p.tag
-            and "sing" in p.tag
-            and "nomn" in p.tag
-            and norm_yo(p.normal_form) == tn
-            and p.tag.gender in ("masc", "femn", "neut")
-        }
-        if len(nom_genders) == 1:
-            true_g = next(iter(nom_genders))
-            if true_g != t_gen:
-                clean_types[t_name] = (true_g, "sing")
+        if tn in modern_type_map:
+            new_gn = modern_type_map[tn]
+            if new_gn != (t_gen, t_num) and new_gn[1]:
+                clean_types[t_name] = new_gn
                 types_gender_fixed += 1
+            continue
+
+        dict_parses = [
+            p for p in morph.parse(t_name)
+            if has_pure_dict_parse(p) and p.tag.POS == "NOUN" and "nomn" in p.tag
+        ]
+        if dict_parses:
+            sing_genders = {
+                str(p.tag.gender)
+                for p in dict_parses
+                if "sing" in p.tag and norm_yo(p.normal_form) == tn and p.tag.gender in ("masc", "femn", "neut")
+            }
+            has_dict_plur = any("plur" in p.tag for p in dict_parses)
+            if len(sing_genders) == 1 and not (t_num == "plur" and has_dict_plur):
+                true_g = next(iter(sing_genders))
+                if (true_g, "sing") != (t_gen, t_num):
+                    clean_types[t_name] = (true_g, "sing")
+                    types_gender_fixed += 1
+                continue
+            if not sing_genders and t_num == "sing" and all("plur" in p.tag for p in dict_parses):
+                clean_types[t_name] = ("", "plur")
+                types_gender_fixed += 1
+                continue
+        else:
+            # OOV single-word Cyrillic product type with obviously inverted gender/number from raw dump
+            if len(tn) >= 4 and CYR_WORD_RE.fullmatch(tn) and any(ch in VOWELS for ch in tn):
+                if tn[-1] in CONSONANTS and tn[-1] != "й" and (t_gen == "femn" or t_num == "plur"):
+                    clean_types[t_name] = ("masc", "sing")
+                    types_gender_fixed += 1
+                elif len(tn) >= 5 and tn.endswith("а") and tn[-2] in CONSONANTS and t_gen == "masc" and t_num == "sing":
+                    clean_types[t_name] = ("femn", "sing")
+                    types_gender_fixed += 1
+                elif len(tn) >= 5 and tn.endswith("ы") and tn[-2] in CONSONANTS and t_num == "sing":
+                    clean_types[t_name] = ("", "plur")
+                    types_gender_fixed += 1
     stats["fix_types_gender"] = types_gender_fixed
     for t_name, (t_gen, t_num) in REQUIRED_TYPES.items():
         clean_types[t_name] = (t_gen, t_num)
@@ -2176,8 +2292,8 @@ def main() -> None:
     print(f"[build] morph={len(morph_map):,}, alt_lemmas={len(alt_map):,} ({time.monotonic()-t0:.1f}s)", flush=True)
 
     print("[build] Building v0.3 paradigms.tsv.gz...", flush=True)
-    paradigms_list, paradigm_words = build_paradigms(clean_lemmas, clean_types, morph)
-    print(f"[build] paradigms={len(paradigms_list):,}, inflectable_lemmas={len(paradigm_words):,} ({time.monotonic()-t0:.1f}s)", flush=True)
+    paradigms_list, paradigm_words, yo_rows = build_paradigms(clean_lemmas, clean_types, morph)
+    print(f"[build] paradigms={len(paradigms_list):,}, inflectable_lemmas={len(paradigm_words):,}, yo_slot_rows={len(yo_rows):,} ({time.monotonic()-t0:.1f}s)", flush=True)
 
     # Save compact .tsv.gz files
     DATA_DIR.mkdir(parents=True, exist_ok=True)
@@ -2200,6 +2316,9 @@ def main() -> None:
     ]
     paradigm_rows.extend(
         ("W", lm, str(pid), f"{wflags:x}") for lm, pid, wflags in paradigm_words
+    )
+    paradigm_rows.extend(
+        ("Y", lm, masks_csv) for lm, masks_csv in yo_rows
     )
     write_tsv_gz(DATA_DIR / "paradigms.tsv.gz", paradigm_rows)
 

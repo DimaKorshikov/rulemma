@@ -682,15 +682,15 @@ func (l *Lemmatizer) LoadTable(name string, data []byte) error {
 	case "paradigms":
 		l.shared.paradigmMu.Lock()
 		defer l.shared.paradigmMu.Unlock()
-		defs, words, _, _, err := loadParadigmsFS(mfs)
+		ps, _, _, err := loadParadigmsFS(mfs)
 		if err != nil {
 			return err
 		}
-		if words == nil || words.Len() == 0 {
+		if ps == nil || ps.words == nil || ps.words.Len() == 0 {
 			return fmt.Errorf("empty or malformed table %s", clean)
 		}
 		l.shared.tableSHAMu.Lock()
-		l.shared.paradigmStore.Store(&paradigmStore{defs: defs, words: words})
+		l.shared.paradigmStore.Store(ps)
 		l.shared.paradigmTried.Store(true)
 		if l.shared.tableSHA == nil {
 			l.shared.tableSHA = make(map[string]string, 8)
@@ -767,9 +767,9 @@ func (l *Lemmatizer) ensureParadigms() {
 		return
 	}
 	if l.shared.fsys != nil {
-		if defs, words, fname, sum, err := loadParadigmsFS(l.shared.fsys); err == nil && words != nil && words.Len() > 0 {
+		if ps, fname, sum, err := loadParadigmsFS(l.shared.fsys); err == nil && ps != nil && ps.words != nil && ps.words.Len() > 0 {
 			if l.shared.verifyLazyTable("paradigms", fname, sum) {
-				l.shared.paradigmStore.Store(&paradigmStore{defs: defs, words: words})
+				l.shared.paradigmStore.Store(ps)
 			}
 		} else {
 			l.shared.clearTableSHA("paradigms")
@@ -1372,8 +1372,8 @@ func (l *Lemmatizer) fallbackSuffix(w string) (string, bool) {
 func (l *Lemmatizer) Lemmatize(text string) []string {
 	toks := Tokenize(text)
 	out := make([]string, len(toks))
-	for i, t := range toks {
-		out[i] = l.Word(t)
+	for i := range toks {
+		out[i] = l.wordInStrings(toks, i)
 	}
 	return out
 }
@@ -1397,7 +1397,7 @@ func (l *Lemmatizer) LemmaKeyWithStop(text string, stop map[string]struct{}) str
 	}
 	seen := make(map[string]struct{}, len(toks))
 	keys := make([]string, 0, len(toks))
-	for _, t := range toks {
+	for i, t := range toks {
 		if stop != nil {
 			if _, skip := stop[t]; skip {
 				continue
@@ -1408,7 +1408,7 @@ func (l *Lemmatizer) LemmaKeyWithStop(text string, stop map[string]struct{}) str
 				}
 			}
 		}
-		lm := l.Word(t)
+		lm := l.wordInStrings(toks, i)
 		if lm == "" {
 			continue
 		}
@@ -1526,7 +1526,7 @@ func (l *Lemmatizer) LemmatizeAllWithStop(text string, stop map[string]struct{})
 	semKeys := make([]string, 0, len(toks))
 
 	for i, t := range toks {
-		lm := l.Word(t)
+		lm := l.wordInStrings(toks, i)
 		lemmas[i] = lm
 		if lm == "" {
 			continue
@@ -1570,7 +1570,7 @@ func (l *Lemmatizer) SemanticKeyWithStop(text string, stop map[string]struct{}) 
 	}
 	seen := make(map[string]struct{}, len(toks))
 	keys := make([]string, 0, len(toks))
-	for _, t := range toks {
+	for i, t := range toks {
 		if stop != nil {
 			if _, skip := stop[t]; skip {
 				continue
@@ -1581,7 +1581,7 @@ func (l *Lemmatizer) SemanticKeyWithStop(text string, stop map[string]struct{}) 
 				}
 			}
 		}
-		lm := l.Word(t)
+		lm := l.wordInStrings(toks, i)
 		if lm == "" {
 			continue
 		}
@@ -1766,14 +1766,14 @@ func (l *Lemmatizer) BuildSEOName(baseName, productType string, keywords []strin
 func (l *Lemmatizer) lemmaSetForSEOName(text string) map[string]struct{} {
 	toks := Tokenize(text)
 	out := make(map[string]struct{}, len(toks))
-	for _, tok := range toks {
+	for i, tok := range toks {
 		if utf8.RuneCountInString(tok) < 2 {
 			continue
 		}
 		if _, skip := DefaultSEONameStopWords[tok]; skip {
 			continue
 		}
-		out[l.Word(tok)] = struct{}{}
+		out[l.wordInStrings(toks, i)] = struct{}{}
 	}
 	return out
 }

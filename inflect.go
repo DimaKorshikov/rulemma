@@ -25,9 +25,28 @@ const (
 	pfInan uint16 = 1 << 5
 	pfPltm uint16 = 1 << 6
 	pfSgtm uint16 = 1 << 7
-	pfFixd uint16 = 1 << 8
-	pfSubx uint16 = 1 << 9
+	pfFixd  uint16 = 1 << 8
+	pfSubx  uint16 = 1 << 9
+	pfYoAlt uint16 = 1 << 10 // paradigm alternates ё <-> е across forms (exact slot bitmasks stored in Y rows)
 )
+
+func applyYoMask(orig, inflected string, yoMask uint32) string {
+	if !strings.ContainsAny(orig, "ёЁ") || yoMask == 0 {
+		return matchCasing(orig, inflected)
+	}
+	runes := []rune(inflected)
+	changed := false
+	for i := range runes {
+		if i < 32 && (yoMask&(1<<uint(i))) != 0 && runes[i] == 'е' {
+			runes[i] = 'ё'
+			changed = true
+		}
+	}
+	if changed {
+		inflected = string(runes)
+	}
+	return matchCasing(orig, inflected)
+}
 
 type paradigmDef struct {
 	kind    byte // 'N' (12 slots) or 'A' (26 slots)
@@ -41,8 +60,9 @@ type paradigmRef struct {
 }
 
 type paradigmStore struct {
-	defs  []paradigmDef
-	words *compactU32Map
+	defs    []paradigmDef
+	words   *compactU32Map
+	yoSlots map[string][12]uint32 // exact per-slot rune bitmasks of 'ё' for alternating noun paradigms (Y rows)
 }
 
 func packParadigmRef(pid, flags uint16) uint32 {
@@ -75,20 +95,21 @@ func (l *Lemmatizer) getParadigmStore() *paradigmStore {
 	return l.shared.paradigmStore.Load()
 }
 
-func loadParadigmsFS(fsys fs.FS) ([]paradigmDef, *compactU32Map, string, string, error) {
+func loadParadigmsFS(fsys fs.FS) (*paradigmStore, string, string, error) {
 	name := firstExistingFS(fsys, "paradigms.tsv.gz", "paradigms.tsv")
 	if name == "" {
-		return nil, nil, "", "", nil
+		return nil, "", "", nil
 	}
 	rc, finalize, err := openHashedMaybeGzipFS(fsys, name)
 	if err != nil {
-		return nil, nil, "", "", fmt.Errorf("open %s: %w", name, err)
+		return nil, "", "", fmt.Errorf("open %s: %w", name, err)
 	}
 	defer rc.Close()
 
 	// Index 0 is reserved for Fixd / indeclinable words.
 	defs := make([]paradigmDef, 1, 400)
 	words := newCompactU32Map(46000, 820*1024)
+	yoSlots := make(map[string][12]uint32, 512)
 
 	sc := bufio.NewScanner(rc)
 	sc.Buffer(make([]byte, 64*1024), 1024*1024)
@@ -141,17 +162,55 @@ func loadParadigmsFS(fsys fs.FS) ([]paradigmDef, *compactU32Map, string, string,
 				continue
 			}
 			words.putBytes(lemma, packParadigmRef(pid, uint16(fl32)))
+		case 'Y':
+			// Y\t<lemma>\t<hex0>,<hex1>,...,<hex11> (exact per-slot 'ё' rune bitmasks for alternating nouns)
+			if line[1] != '\t' {
+				continue
+			}
+			rest := line[2:]
+			t1 := bytes.IndexByte(rest, '\t')
+			if t1 <= 0 || t1+1 >= len(rest) {
+				continue
+			}
+			lemma := string(rest[:t1])
+			csv := rest[t1+1:]
+			var masks [12]uint32
+			slot := 0
+			okRow := true
+			for start := 0; slot < 12; slot++ {
+				comma := bytes.IndexByte(csv[start:], ',')
+				var seg []byte
+				if comma < 0 {
+					seg = csv[start:]
+				} else {
+					seg = csv[start : start+comma]
+				}
+				v, okV := parseHexUint32Bytes(seg)
+				if !okV {
+					okRow = false
+					break
+				}
+				masks[slot] = v
+				if comma < 0 {
+					slot++
+					break
+				}
+				start += comma + 1
+			}
+			if okRow && slot == 12 {
+				yoSlots[lemma] = masks
+			}
 		}
 	}
 	if err := sc.Err(); err != nil {
-		return nil, nil, "", "", fmt.Errorf("scan %s: %w", name, err)
+		return nil, "", "", fmt.Errorf("scan %s: %w", name, err)
 	}
 	sumHex, err := finalize()
 	if err != nil {
-		return nil, nil, "", "", fmt.Errorf("hash %s: %w", name, err)
+		return nil, "", "", fmt.Errorf("hash %s: %w", name, err)
 	}
 	words.freeze()
-	return defs, words, name, sumHex, nil
+	return &paradigmStore{defs: defs, words: words, yoSlots: yoSlots}, name, sumHex, nil
 }
 
 func parseCaseIndex(c string) (int, bool) {
@@ -304,14 +363,19 @@ var invariableHyphenPairs = map[string]map[string]struct{}{
 // (e.g. "биоурна" -> "био"+"урна", "фотобокс" -> "фото"+"бокс", "аромабудильник" -> "арома"+"будильник").
 var compoundNounPrefixes = []string{
 	"металло", "электро", "дерево", "стекло", "мульти", "ультра", "фрукто",
+	"кинезио", "распред", "гастро", "кардио", "керамо", "кабель",
 	"гидро", "термо", "вибро", "пневмо", "турбо", "микро", "макро", "супер",
 	"гипер", "радио", "видео", "аудио", "арома", "смарт", "орехо", "овоще",
+	"кибер", "крипто", "нейро", "медиа", "мета", "псевдо", "квази", "интер", "транс", "контр",
 	"хлебо", "тепло", "свето", "звуко", "снего", "масло", "бензо",
+	"броне", "гофро", "пьезо", "кварц", "гермо", "гипсо", "селфи",
 	"фото", "авто", "мини", "макси", "нано", "моно", "поли", "теле", "кино",
 	"мото", "вело", "авиа", "аэро", "аква", "евро", "мега", "спец", "проф",
+	"парт", "глав", "вице", "пост",
 	"само", "полу", "мясо", "сыро", "яйце", "соко", "кофе", "водо", "газо",
-	"пыле", "пено",
-	"био", "эко", "гео", "нео", "зоо", "мед", "вет", "тех",
+	"пыле", "пено", "агро", "анти", "фито", "мезо", "шлиф", "роль", "домо", "блок", "джиг",
+	"био", "эко", "гео", "нео", "зоо", "мед", "вет", "тех", "веб", "диф", "фум",
+	"гос", "обл", "гор", "рай", "зам", "суб", "экс", "дез", "со",
 }
 
 // invariableHyphenUnitLeft / invariableHyphenUnitRight identify compound SI / technical
@@ -350,27 +414,46 @@ func isInvariableHyphenFirstPart(lLow, rLm string) bool {
 	return false
 }
 
-// isAlnumHyphenCyrillic matches hybrid technical compounds with a Latin/alphanumeric prefix and
-// a pure-Cyrillic right noun component (e.g. "cd-проигрыватель", "3d-принтер", "usb-кабель", "sim-карта").
+// isAlnumHyphenCyrillic matches hybrid technical compounds with a Latin/alphanumeric prefix
+// (optionally multi-hyphen like "wi-fi-адаптер", "blu-ray-плеер", "usb-флеш-накопитель")
+// and a pure-Cyrillic right noun component (e.g. "cd-проигрыватель", "3d-принтер", "usb-кабель", "sim-карта").
 func isAlnumHyphenCyrillic(s string) bool {
-	if strings.Count(s, "-") != 1 {
+	idx := strings.LastIndexByte(s, '-')
+	if idx < 2 || idx+1 >= len(s) {
 		return false
 	}
-	idx := strings.IndexByte(s, '-')
 	left, right := s[:idx], s[idx+1:]
-	if len(left) < 2 || utf8.RuneCountInString(right) < 2 || strings.ContainsRune(right, '-') {
+	if utf8.RuneCountInString(right) < 2 || !isPureCyrillicWord(right) || strings.ContainsRune(right, '-') {
 		return false
 	}
-	if !isPureCyrillicWord(right) {
+	if strings.HasPrefix(left, "-") || strings.HasSuffix(left, "-") || strings.Contains(left, "--") {
 		return false
 	}
+	parts := strings.Split(left, "-")
 	hasAlnum := false
-	for _, r := range left {
-		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') {
-			hasAlnum = true
-		} else {
+	for i, part := range parts {
+		if part == "" {
 			return false
 		}
+		partAlnum := true
+		for _, r := range part {
+			if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') {
+				hasAlnum = true
+			} else {
+				partAlnum = false
+				break
+			}
+		}
+		if partAlnum {
+			continue
+		}
+		// Allow an invariable Cyrillic prefix segment after a Latin/alnum segment (e.g. "usb-флеш-накопитель").
+		if i > 0 && hasAlnum {
+			if _, ok := invariableHyphenPrefixes[normYo(strings.ToLower(part))]; ok {
+				continue
+			}
+		}
+		return false
 	}
 	return hasAlnum
 }
@@ -402,7 +485,11 @@ func (l *Lemmatizer) splitCompoundPrefixNoun(low string, ps *paradigmStore) (pre
 	for _, pref := range compoundNounPrefixes {
 		if strings.HasPrefix(low, pref) && len(low) > len(pref) {
 			tailPart := low[len(pref):]
-			if utf8.RuneCountInString(tailPart) < 3 {
+			minTail := 3
+			if utf8.RuneCountInString(pref) <= 2 {
+				minTail = 5
+			}
+			if utf8.RuneCountInString(tailPart) < minTail {
 				continue
 			}
 			// Require the tail itself to be a dictionary-attested noun form (prevents random verb/numeral tail hits).
@@ -431,10 +518,29 @@ func (l *Lemmatizer) splitCompoundPrefixNoun(low string, ps *paradigmStore) (pre
 }
 
 func splitTwoPartHyphenNoun(word string) (left, right string, ok bool) {
-	if strings.Count(word, "-") != 1 {
+	cnt := strings.Count(word, "-")
+	if cnt == 0 {
 		return "", "", false
 	}
-	idx := strings.IndexByte(word, '-')
+	var idx int
+	if cnt == 1 {
+		idx = strings.IndexByte(word, '-')
+	} else {
+		// Support multi-hyphen hybrid technical compounds ("wi-fi-адаптер", "blu-ray-плеер",
+		// "usb-флеш-накопитель") and chained invariable Cyrillic prefixes ("мини-сплит-система").
+		idx = strings.LastIndexByte(word, '-')
+		if idx < 2 || idx+1 >= len(word) {
+			return "", "", false
+		}
+		if !isAlnumHyphenCyrillic(word) {
+			segs := strings.Split(word[:idx], "-")
+			for _, seg := range segs {
+				if _, inv := invariableHyphenPrefixes[normYo(strings.ToLower(seg))]; !inv {
+					return "", "", false
+				}
+			}
+		}
+	}
 	left, right = word[:idx], word[idx+1:]
 	if utf8.RuneCountInString(left) < 2 || utf8.RuneCountInString(right) < 2 {
 		return "", "", false
@@ -447,17 +553,34 @@ func splitTwoPartHyphenNoun(word string) (left, right string, ok bool) {
 	return left, right, true
 }
 
+func (l *Lemmatizer) resolveRightNounMeta(orig, low string, ps *paradigmStore) (paradigmRef, bool) {
+	rLm := l.Word(low)
+	if rRef, rFound := ps.getWord(rLm); rFound && rRef.flags&pfKindMask == pfKindNoun {
+		return rRef, true
+	}
+	if _, _, cRef, ok := l.splitCompoundPrefixNoun(low, ps); ok {
+		return cRef, true
+	}
+	if _, _, iRef, ok := l.splitInterfixCompoundNoun(low, ps); ok {
+		return iRef, true
+	}
+	if pm, ok := l.inferProductiveNoun(orig, low); ok {
+		return pm.ref, true
+	}
+	return paradigmRef{}, false
+}
+
 func (l *Lemmatizer) hyphenatedNounMeta(low string, ps *paradigmStore) (paradigmRef, bool) {
 	left, right, ok := splitTwoPartHyphenNoun(low)
 	if !ok {
 		return paradigmRef{}, false
 	}
 	rLm := l.Word(right)
-	rRef, rFound := ps.getWord(rLm)
+	rRef, rFound := l.resolveRightNounMeta(right, right, ps)
 	if !rFound || rRef.flags&pfKindMask != pfKindNoun {
 		return paradigmRef{}, false
 	}
-	if isInvariableHyphenFirstPart(left, rLm) {
+	if strings.ContainsRune(left, '-') || isInvariableHyphenFirstPart(left, rLm) {
 		return rRef, true
 	}
 	lLm := l.Word(left)
@@ -483,7 +606,7 @@ func (l *Lemmatizer) inflectHyphenated(trimmed, targetCase, targetNumber string,
 	lLow := normYo(strings.ToLower(left))
 	rLow := normYo(strings.ToLower(right))
 	rLm := l.Word(rLow)
-	rRef, rFound := ps.getWord(rLm)
+	rRef, rFound := l.resolveRightNounMeta(right, rLow, ps)
 	if !rFound || rRef.flags&pfKindMask != pfKindNoun {
 		return trimmed, false
 	}
@@ -493,7 +616,7 @@ func (l *Lemmatizer) inflectHyphenated(trimmed, targetCase, targetNumber string,
 	}
 	// Decide whether left part also inflects or stays invariable
 	inflectLeft := false
-	if !isInvariableHyphenFirstPart(lLow, rLm) {
+	if !strings.ContainsRune(lLow, '-') && !isInvariableHyphenFirstPart(lLow, rLm) {
 		lLm := l.Word(lLow)
 		if lRef, lFound := ps.getWord(lLm); lFound && lRef.flags&pfKindMask == pfKindNoun && lRef.flags&pfFixd == 0 {
 			// If left is bare singular lemma while right is explicitly plural (e.g. "флеш-карты"), keep left invariable
@@ -542,8 +665,34 @@ func (l *Lemmatizer) Inflect(word, targetCase, targetNumber string) (string, boo
 	}
 	if !found {
 		if pref, tail, _, okC := l.splitCompoundPrefixNoun(low, ps); okC {
-			if tInf, tOK := l.Inflect(tail, targetCase, targetNumber); tOK {
+			tRunes := []rune(trimmed)
+			pLen := utf8.RuneCountInString(pref)
+			if pLen > 0 && pLen < len(tRunes) {
+				origPref := string(tRunes[:pLen])
+				origTail := string(tRunes[pLen:])
+				if tInf, tOK := l.Inflect(origTail, targetCase, targetNumber); tOK {
+					return origPref + tInf, true
+				}
+			} else if tInf, tOK := l.Inflect(tail, targetCase, targetNumber); tOK {
 				return matchCasing(trimmed, pref+tInf), true
+			}
+		}
+		if pref, tail, _, okI := l.splitInterfixCompoundNoun(low, ps); okI {
+			tRunes := []rune(trimmed)
+			pLen := utf8.RuneCountInString(pref)
+			if pLen > 0 && pLen < len(tRunes) {
+				origPref := string(tRunes[:pLen])
+				origTail := string(tRunes[pLen:])
+				if tInf, tOK := l.Inflect(origTail, targetCase, targetNumber); tOK {
+					return origPref + tInf, true
+				}
+			} else if tInf, tOK := l.Inflect(tail, targetCase, targetNumber); tOK {
+				return matchCasing(trimmed, pref+tInf), true
+			}
+		}
+		if pm, okP := l.inferProductiveNoun(trimmed, low); okP {
+			if res, okS := applyProductiveNounSlot(pm, caseIdx, numWant); okS {
+				return matchCasingAndYo(trimmed, res), true
 			}
 		}
 		return trimmed, false
@@ -593,12 +742,19 @@ func (l *Lemmatizer) Inflect(word, targetCase, targetNumber string) (string, boo
 		res, ok := applyParadigmSlot(lm, def, slot)
 		if !ok && effNum == "plur" && ref.flags&pfSgtm != 0 {
 			// Guard Sgtm: fall back to singular case form
-			res, ok = applyParadigmSlot(lm, def, caseIdx)
+			slot = caseIdx
+			res, ok = applyParadigmSlot(lm, def, slot)
 		}
 		if !ok {
 			return trimmed, false
 		}
-		return matchCasing(trimmed, res), true
+		if ym, hasYM := ps.yoSlots[lm]; hasYM && slot >= 0 && slot < len(ym) {
+			return applyYoMask(trimmed, res, ym[slot]), true
+		}
+		if ref.flags&pfYoAlt != 0 && res != low {
+			return matchCasing(trimmed, res), true
+		}
+		return matchCasingAndYo(trimmed, res), true
 	}
 
 	if def.kind == 'A' {
@@ -695,7 +851,10 @@ func (l *Lemmatizer) InflectAdj(adj, targetCase, gender, number string, animate 
 	if !ok {
 		return trimmed, false
 	}
-	return matchCasing(trimmed, res), true
+	if ref.flags&pfYoAlt != 0 && res != low {
+		return matchCasing(trimmed, res), true
+	}
+	return matchCasingAndYo(trimmed, res), true
 }
 
 // phraseTailStopPreps marks prepositions that begin an uninflected modifier tail
@@ -711,12 +870,13 @@ type phraseTokMeta struct {
 	orig         string
 	low          string
 	lemma        string
-	compoundTail string // right noun form when resolved via splitCompoundPrefixNoun
+	compoundTail string // right noun form when resolved via splitCompoundPrefixNoun / splitInterfixCompoundNoun
 	ref          paradigmRef
 	hasP         bool
 	isAdj        bool
 	isN          bool
 	isSubxMod    bool // feminine/neuter substantivized noun acting as adjective before a nominative head noun
+	prodIsPl     bool // productive OOV noun detected in plural surface form
 }
 
 // analyzePhraseSpan identifies the active Russian noun-phrase span ([Adj/Part*] + HeadNoun + [post-Adj*])
@@ -755,11 +915,26 @@ func (l *Lemmatizer) analyzePhraseSpan(fields []string, ps *paradigmStore) (meta
 			}
 		}
 		compoundTail := ""
+		prodIsPl := false
 		if !hasP {
 			if _, tail, cref, ok := l.splitCompoundPrefixNoun(low, ps); ok {
 				ref = cref
 				hasP = true
 				compoundTail = tail
+			}
+		}
+		if !hasP {
+			if _, tail, iref, ok := l.splitInterfixCompoundNoun(low, ps); ok {
+				ref = iref
+				hasP = true
+				compoundTail = tail
+			}
+		}
+		if !hasP {
+			if pm, ok := l.inferProductiveNoun(f, low); ok {
+				ref = pm.ref
+				hasP = true
+				prodIsPl = pm.isPl
 			}
 		}
 		m := phraseTokMeta{
@@ -771,6 +946,7 @@ func (l *Lemmatizer) analyzePhraseSpan(fields []string, ps *paradigmStore) (meta
 			hasP:         hasP,
 			isAdj:        hasP && (ref.flags&pfKindMask == pfKindAdj),
 			isN:          hasP && (ref.flags&pfKindMask == pfKindNoun),
+			prodIsPl:     prodIsPl,
 		}
 		metas[i] = m
 
@@ -795,6 +971,32 @@ func (l *Lemmatizer) analyzePhraseSpan(fields []string, ps *paradigmStore) (meta
 			prev := metas[headIdx]
 			prevGen := prev.ref.flags & pfGenderMask
 			curGen := m.ref.flags & pfGenderMask
+			// Case 0: indeclinable analytical prefix-word ("авто палатка", "аудио кабель",
+			// "видео карта", "эко кожа", "барбекю комплекс") before a nominative head noun.
+			if prev.ref.flags&pfFixd != 0 {
+				if _, isMod := invariableAnalyticalModifiers[prev.low]; isMod {
+					if m.ref.flags&pfFixd != 0 {
+						if _, isMod2 := invariableAnalyticalModifiers[m.low]; isMod2 {
+							metas[headIdx].isN = false
+							headIdx = i
+							continue
+						}
+					} else {
+						isNomn := m.low == m.lemma || m.prodIsPl
+						if !isNomn {
+							if mBits, ok := l.morphBits(m.low); ok {
+								mCases := uint8((mBits & morphCasesMask) >> morphCasesShift)
+								isNomn = mCases&caseBitNomn != 0
+							}
+						}
+						if isNomn {
+							metas[headIdx].isN = false
+							headIdx = i
+							continue
+						}
+					}
+				}
+			}
 			// Case 1: substantivized femn/neut adjective stored as NOUN before a matching nominative noun
 			// ("ванная комната", "ванные комнаты", "столовая ложка", "мороженое мясо").
 			// Strictly require number agreement so dependent gent,sing nouns ("набережная реки",
@@ -960,37 +1162,41 @@ func (l *Lemmatizer) InflectPhrase(phrase, targetCase, targetNumber string) (str
 	if head.ref.flags&pfPltm != 0 {
 		effNum = "plur"
 	} else if effNum == "" {
-		morphLookup := head.low
-		if head.compoundTail != "" {
-			morphLookup = head.compoundTail
-		}
-		bits, has := l.morphBits(morphLookup)
-		if !has && strings.ContainsRune(morphLookup, '-') {
-			if idx := strings.LastIndexByte(morphLookup, '-'); idx >= 0 && idx+1 < len(morphLookup) {
-				bits, has = l.morphBits(morphLookup[idx+1:])
+		if head.prodIsPl {
+			effNum = "plur"
+		} else {
+			morphLookup := head.low
+			if head.compoundTail != "" {
+				morphLookup = head.compoundTail
 			}
-		}
-		if has {
-			nCode := int((bits & morphNumberMask) >> morphNumberShift)
-			if nCode == 2 {
-				effNum = "plur"
-			} else if nCode == 3 {
-				// Ambiguous head form (e.g. "комнаты", "машины": gent,sing == nomn,plur):
-				// disambiguate using an unambiguous plural modifier ("ванные комнаты", "новые машины").
-				effNum = "sing"
-				for i := 0; i < activeEnd; i++ {
-					if i != headIdx && (metas[i].isAdj || metas[i].isSubxMod) {
-						if mb, ok := l.morphBits(metas[i].low); ok && int((mb&morphNumberMask)>>morphNumberShift) == 2 {
-							effNum = "plur"
-							break
+			bits, has := l.morphBits(morphLookup)
+			if !has && strings.ContainsRune(morphLookup, '-') {
+				if idx := strings.LastIndexByte(morphLookup, '-'); idx >= 0 && idx+1 < len(morphLookup) {
+					bits, has = l.morphBits(morphLookup[idx+1:])
+				}
+			}
+			if has {
+				nCode := int((bits & morphNumberMask) >> morphNumberShift)
+				if nCode == 2 {
+					effNum = "plur"
+				} else if nCode == 3 {
+					// Ambiguous head form (e.g. "комнаты", "машины": gent,sing == nomn,plur):
+					// disambiguate using an unambiguous plural modifier ("ванные комнаты", "новые машины").
+					effNum = "sing"
+					for i := 0; i < activeEnd; i++ {
+						if i != headIdx && (metas[i].isAdj || metas[i].isSubxMod) {
+							if mb, ok := l.morphBits(metas[i].low); ok && int((mb&morphNumberMask)>>morphNumberShift) == 2 {
+								effNum = "plur"
+								break
+							}
 						}
 					}
+				} else {
+					effNum = "sing"
 				}
 			} else {
 				effNum = "sing"
 			}
-		} else {
-			effNum = "sing"
 		}
 	}
 	if head.ref.flags&pfSgtm != 0 && effNum == "plur" {
@@ -1041,7 +1247,7 @@ func (l *Lemmatizer) InflectPhrase(phrase, targetCase, targetNumber string) (str
 // AllForms returns all deduplicated inflected wordforms from the paradigm of word (in canonical order).
 func (l *Lemmatizer) AllForms(word string) []string {
 	trimmed := strings.TrimSpace(word)
-	if trimmed == "" || !isPureCyrillicWord(trimmed) {
+	if trimmed == "" || (!isPureCyrillicWord(trimmed) && !isAlnumHyphenCyrillic(trimmed)) {
 		return nil
 	}
 	ps := l.getParadigmStore()
@@ -1052,6 +1258,61 @@ func (l *Lemmatizer) AllForms(word string) []string {
 	lm := l.Word(low)
 	ref, found := ps.getWord(lm)
 	if !found {
+		if strings.ContainsRune(low, '-') {
+			if _, _, ok := splitTwoPartHyphenNoun(low); ok {
+				allCases := [...]string{"nomn", "gent", "datv", "accs", "ablt", "loct"}
+				allNums := [...]string{"sing", "plur"}
+				seen := make(map[string]struct{}, 12)
+				out := make([]string, 0, 12)
+				for _, num := range allNums {
+					for _, cas := range allCases {
+						if form, okH := l.inflectHyphenated(low, cas, num, ps); okH && form != "" {
+							if _, dup := seen[form]; !dup {
+								seen[form] = struct{}{}
+								out = append(out, form)
+							}
+						}
+					}
+				}
+				if len(out) > 0 {
+					return out
+				}
+			}
+		}
+		if pref, tail, _, okC := l.splitCompoundPrefixNoun(low, ps); okC {
+			if tForms := l.AllForms(tail); len(tForms) > 0 {
+				out := make([]string, 0, len(tForms))
+				for _, tf := range tForms {
+					out = append(out, pref+tf)
+				}
+				return out
+			}
+		}
+		if pref, tail, _, okI := l.splitInterfixCompoundNoun(low, ps); okI {
+			if tForms := l.AllForms(tail); len(tForms) > 0 {
+				out := make([]string, 0, len(tForms))
+				for _, tf := range tForms {
+					out = append(out, pref+tf)
+				}
+				return out
+			}
+		}
+		if pm, okP := l.inferProductiveNoun(trimmed, low); okP {
+			seen := make(map[string]struct{}, len(pm.forms))
+			out := make([]string, 0, len(pm.forms))
+			for _, f := range pm.forms {
+				if f == "" {
+					continue
+				}
+				if _, dup := seen[f]; !dup {
+					seen[f] = struct{}{}
+					out = append(out, f)
+				}
+			}
+			if len(out) > 0 {
+				return out
+			}
+		}
 		return []string{lm}
 	}
 	if ref.flags&pfFixd != 0 || ref.pid == 0 || int(ref.pid) >= len(ps.defs) {

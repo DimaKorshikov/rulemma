@@ -560,3 +560,19 @@
 дневные	дневной	plur of дневной
 дневного	дневной	gen masc/neut of дневной
 дневных	дневной	gen/loc plur of дневной
+# --- v0.6.1 general-language & inbox disambiguation fixes ---
+буры	бур	plur of бур (drill bit, not borax бура)
+кольев	кол	gen plur of кол (stake, not necklace колье)
+толстого	толстый	gen masc/neut of adjective толстый (not surname Толстой)
+толстом	толстый	loc masc/neut of adjective толстый (not surname Толстой)
+шале	шале	indeclinable chalet noun (not шала)
+хамам	хамам	steam bath noun хамам (not хам)
+мшу	мшу	abbreviation МШУ (angle grinder, not verb мшить)
+пито	пито	Pitot tube proper noun (not short participle пить)
+гибка	гибка	metal/sheet bending noun гибка (not short adj гибкий)
+шестерней	шестерня	ins sing of шестерня (not comparative шестерной)
+коптильней	коптильня	ins sing of коптильня (not comparative коптильный)
+квасцов	квасцы	gen plur of квасцы (alum, not short adj квасцовый)
+пантов	панты	gen plur of панты (antlers, not short adj пантовый)
+сотов	соты	gen plur of соты (honeycomb, not short adj сотовый)
+чабань	чабань	tea tray noun чабань (not imperative verb чабанить)

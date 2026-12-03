@@ -19,7 +19,14 @@ func (l *Lemmatizer) morphBits(w string) (uint32, bool) {
 //     exists as NOUN/ADJF/PRTF in morph.tsv.gz.
 func (l *Lemmatizer) inferMorphBits(word string) (uint32, bool) {
 	w := normYo(strings.Trim(strings.ToLower(word), "-"))
-	if w == "" || !isPureCyrillicWord(w) {
+	if w == "" {
+		return 0, false
+	}
+	if !isPureCyrillicWord(w) {
+		// Support hybrid Latin/alphanumeric-prefixed hyphenated Russian nouns ("wi-fi-адаптер", "usb-флеш-накопитель").
+		if strings.ContainsRune(w, '-') {
+			return l.inferFromHyphenNoun(w)
+		}
 		return 0, false
 	}
 	lemma := l.Word(w)
@@ -34,7 +41,84 @@ func (l *Lemmatizer) inferMorphBits(word string) (uint32, bool) {
 	if bits, ok := l.inferFromCompoundTail(w); ok {
 		return bits, true
 	}
+	if bits, ok := l.inferFromProductive(word, w); ok {
+		return bits, true
+	}
 	return 0, false
+}
+
+func (l *Lemmatizer) inferFromHyphenNoun(w string) (uint32, bool) {
+	left, right, ok := splitTwoPartHyphenNoun(w)
+	if !ok || !isPureCyrillicWord(right) {
+		return 0, false
+	}
+	rBits, hasR := l.lookupMorphBits(right)
+	if !hasR {
+		rBits, hasR = l.inferFromParadigm(right, l.Word(right))
+	}
+	if !hasR {
+		rBits, hasR = l.inferFromProductive(right, right)
+	}
+	if !hasR || (rBits&morphPOSMask) != 1 {
+		return 0, false
+	}
+	rLm := l.Word(right)
+	if isPureCyrillicWord(left) && !isInvariableHyphenFirstPart(left, rLm) {
+		if lBits, hasL := l.lookupMorphBits(left); hasL && (lBits&morphPOSMask) == 1 && (lBits&morphFlagFixd) == 0 {
+			rNum := int((rBits & morphNumberMask) >> morphNumberShift)
+			if !(left == l.Word(left) && rNum == 2) {
+				return lBits, true
+			}
+		}
+	}
+	return rBits, true
+}
+
+func (l *Lemmatizer) inferFromProductive(orig, w string) (uint32, bool) {
+	pm, ok := l.inferProductiveNoun(orig, w)
+	if !ok {
+		return 0, false
+	}
+	var cases uint8
+	var sing, plur bool
+	for slot, form := range pm.forms {
+		if form == "" || form != w {
+			continue
+		}
+		if slot < 6 {
+			cases |= 1 << uint(slot)
+			sing = true
+		} else {
+			cases |= 1 << uint(slot-6)
+			plur = true
+		}
+	}
+	if cases == 0 {
+		return 0, false
+	}
+	g := uint32((pm.ref.flags & pfGenderMask) >> pfGenderShift)
+	var numBits uint32
+	switch {
+	case sing && plur:
+		numBits = 3
+	case plur:
+		numBits = 2
+	default:
+		numBits = 1
+	}
+	animFlag := morphFlagInan
+	if pm.ref.flags&pfAnim != 0 {
+		animFlag = morphFlagAnim
+	}
+	bits := uint32(1) | (g << morphGenderShift) | (numBits << morphNumberShift) |
+		(uint32(cases) << morphCasesShift) | animFlag | morphFlagHasNoun | morphFlagHasGoverned
+	if pm.ref.flags&pfPltm != 0 {
+		bits |= morphFlagPltm
+	}
+	if cases&caseBitNomn != 0 {
+		bits |= morphFlagHasNomnNoun
+	}
+	return bits, true
 }
 
 func (l *Lemmatizer) inferSuperlativeAdj(w string) (uint32, bool) {
@@ -99,6 +183,14 @@ func (l *Lemmatizer) inferFromCompoundTail(w string) (uint32, bool) {
 	}
 	if ps := l.getParadigmStore(); ps != nil && ps.words.Len() > 0 {
 		if _, tail, _, ok := l.splitCompoundPrefixNoun(w, ps); ok {
+			if bits, okM := l.lookupMorphBits(tail); okM {
+				return bits, true
+			}
+			if bits, okP := l.inferFromParadigm(tail, l.Word(tail)); okP {
+				return bits, true
+			}
+		}
+		if _, tail, _, ok := l.splitInterfixCompoundNoun(w, ps); ok {
 			if bits, okM := l.lookupMorphBits(tail); okM {
 				return bits, true
 			}
