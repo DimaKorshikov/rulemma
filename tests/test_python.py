@@ -36,7 +36,7 @@ class TestRuLemmaPython(unittest.TestCase):
 
     def test_backend_version_and_abi(self) -> None:
         self.assertEqual(self.lem.backend, "native")
-        self.assertEqual(__version__, "0.6.2")
+        self.assertEqual(__version__, "0.6.3")
         self.assertEqual(self.lem.abi_version, 1)
         self.assertEqual(self.lem.library_version, __version__)
         st = self.lem.stats()
@@ -1015,8 +1015,8 @@ class TestRuLemmaPython(unittest.TestCase):
             require_manifest=True,
         ) as strict_lem:
             vi = strict_lem.version_info()
-            self.assertEqual(vi["package_version"], "0.6.2")
-            self.assertEqual(vi["library_version"], "0.6.2")
+            self.assertEqual(vi["package_version"], "0.6.3")
+            self.assertEqual(vi["library_version"], "0.6.3")
             self.assertEqual(vi["abi_version"], 1)
             self.assertEqual(len(vi["dict_sha256"]), 64)
             self.assertEqual(len(vi["overrides_sha256"]), 64)
@@ -1139,7 +1139,7 @@ class TestRuLemmaPython(unittest.TestCase):
         # P1-4: CLI fallback parity for version validation and arbitrary-option fingerprint()
         with RuLemma(prefer_native=False, min_version="0.5.0", strict_version=True, min_dict_version="2026.12.1") as cli_lem:
             self.assertEqual(cli_lem.backend, "cli")
-            self.assertEqual(cli_lem.library_version, "0.6.2")
+            self.assertEqual(cli_lem.library_version, "0.6.3")
             self.assertEqual(cli_lem.version_info()["dict_sha256"], self.lem.version_info()["dict_sha256"])
             self.assertEqual(cli_lem.version_info()["overrides_sha256"], self.lem.version_info()["overrides_sha256"])
             self.assertEqual(cli_lem.fingerprint(), self.lem.fingerprint())
@@ -1408,6 +1408,183 @@ class TestRuLemmaPython(unittest.TestCase):
             self.assertTrue(info["known"], f"{form} known")
             self.assertEqual(info["lemma"], lemma, f"{form} lemma")
             self.assertEqual(info["pos"], pos, f"{form} pos")
+
+    def test_v063_feedback_fixes(self) -> None:
+        # 1. Core verbs & past-tense guard (no false NOUN inference on verbs)
+        for form, lemma, pos in (
+            ("оспорить", "оспорить", "INFN"),
+            ("стоило", "стоить", "VERB"),
+            ("унесли", "унести", "VERB"),
+            ("встала", "встать", "VERB"),
+            ("подешевела", "подешеветь", "VERB"),
+            ("подешевел", "подешеветь", "VERB"),
+            ("вывела", "вывести", "VERB"),
+            ("подошла", "подойти", "VERB"),
+            ("закрыла", "закрыть", "VERB"),
+            ("снизила", "снизить", "VERB"),
+            ("повысила", "повысить", "VERB"),
+            ("наперерез", "наперерез", "ADVB"),
+        ):
+            info = self.lem.analyze(form)
+            self.assertTrue(info.get("in_vocab"), f"{form} in_vocab")
+            self.assertEqual(info["lemma"], lemma, f"{form} lemma")
+            self.assertEqual(info["pos"], pos, f"{form} pos")
+
+        for oov_verb in ("задеплоила", "пофиксила", "заскринила", "отрефакторила", "задеплоил"):
+            info = self.lem.analyze(oov_verb)
+            self.assertNotEqual(info.get("pos"), "NOUN", f"{oov_verb} must not be NOUN")
+
+        for comp in ("биокапсула", "мини-метла"):
+            cinfo = self.lem.analyze(comp)
+            self.assertTrue(cinfo["known"], f"{comp} known")
+            self.assertEqual(cinfo["pos"], "NOUN", f"{comp} pos")
+
+        self.assertEqual(self.lem.analyze("задеплоиться")["pos"], "INFN")
+        self.assertEqual(self.lem.analyze("пофиксилась")["pos"], "VERB")
+        self.assertEqual(self.lem.analyze("задеплоившись")["pos"], "GRND")
+
+        # 2. Reverse paradigm, exact #G candidate genders & oblique plural парах/парам/парами homonym
+        parakh = self.lem.analyze("парах")
+        self.assertTrue(parakh.get("in_vocab"))
+        self.assertTrue(parakh.get("is_homonym"))
+        cands = {(c["lemma"], c["pos"], c.get("gender", "")) for c in parakh.get("candidates", [])}
+        self.assertIn(("пара", "NOUN", "femn"), cands)
+        self.assertIn(("пар", "NOUN", "masc"), cands)
+
+        avataru = self.lem.analyze("аватару")
+        av_cands = {(c["lemma"], c["pos"], c.get("gender", "")) for c in avataru.get("candidates", [])}
+        self.assertIn(("аватар", "NOUN", "masc"), av_cands)
+        self.assertIn(("аватара", "NOUN", "femn"), av_cands)
+
+        rev = self.lem.analyze("тестировщика")
+        self.assertTrue(rev["known"])
+        self.assertEqual(rev["lemma"], "тестировщик")
+        self.assertEqual(rev["pos"], "NOUN")
+        self.assertEqual(rev["gender"], "masc")
+        self.assertIn("gent", rev.get("cases", []))
+
+        self.assertEqual(self.lem.inflect("мэру", "nomn", "sing"), ("мэр", True))
+        self.assertEqual(self.lem.agree_number(5, "мэру"), "5 мэров")
+        self.assertEqual(self.lem.agree_number(2, "напоминаний"), "2 напоминания")
+
+        # Full reverse paradigm recall on zero-ending & -ий/-ье OOV homonyms + ambiguous guard
+        papah = self.lem.analyze("папах")
+        self.assertTrue(papah.get("is_homonym"))
+        papah_cands = {(c["lemma"], c.get("gender", "")) for c in papah.get("candidates", [])}
+        self.assertIn(("папа", "masc"), papah_cands)
+        self.assertIn(("папаха", "femn"), papah_cands)
+        self.assertEqual(self.lem.inflect("папах", "nomn", "sing"), ("папах", False))
+        self.assertEqual(self.lem.inflect("папах", "nomn", "sing", lemma="папаха"), ("папаха", True))
+        self.assertEqual(self.lem.inflect("папах", "nomn", "sing", gender="femn"), ("папаха", True))
+
+        pech = self.lem.analyze("печений")
+        self.assertTrue(pech.get("is_homonym"))
+        pech_lemmas = {c["lemma"] for c in pech.get("candidates", [])}
+        self.assertIn("печение", pech_lemmas)
+        self.assertIn("печенье", pech_lemmas)
+        self.assertEqual(self.lem.inflect("печений", "nomn", "sing"), ("печений", False))
+        self.assertEqual(self.lem.inflect("печений", "nomn", "sing", lemma="печенье"), ("печенье", True))
+
+        self.assertEqual(self.lem.inflect("сушей", "gent", "plur"), ("сушей", False))
+        self.assertEqual(self.lem.inflect("бриджей", "gent", "plur"), ("бриджей", False))
+        self.assertEqual(self.lem.inflect("сушей", "nomn", "sing", lemma="суша"), ("суша", True))
+        self.assertEqual(self.lem.inflect("сушей", "datv", "sing", gender="masc"), ("сушей", False))
+        self.assertEqual(self.lem.inflect("сушей", "datv", "sing", lemma="сушей", gender="masc"), ("сушей", False))
+        self.assertEqual(self.lem.inflect("сушей", "datv", "sing", lemma="сушей"), ("сушей", False))
+        self.assertEqual(self.lem.inflect("медей", "datv", "sing", gender="masc"), ("медей", False))
+        self.assertEqual(self.lem.inflect("медей", "datv", "sing", lemma="медей", gender="masc"), ("медей", False))
+        self.assertEqual(self.lem.inflect("мэру", "datv", "sing", gender="femn"), ("мэру", False))
+
+        kalam = self.lem.analyze("калам")
+        self.assertTrue(kalam.get("is_homonym"))
+        self.assertEqual({c["lemma"] for c in kalam.get("candidates", [])}, {"кал", "калам"})
+        self.assertEqual(self.lem.inflect("калам", "datv", "sing"), ("калам", False))
+        self.assertEqual(self.lem.inflect("калам", "datv", "sing", lemma="калам"), ("каламу", True))
+        self.assertEqual(self.lem.inflect("калам", "nomn", "sing", lemma="кал"), ("кал", True))
+        self.assertEqual(self.lem.inflect_phrase("древний калам", "datv", "sing"), ("древний калам", False))
+        self.assertEqual(self.lem.inflect_phrase("древний калам", "datv", "sing", lemma="калам"), ("древнему каламу", True))
+        self.assertEqual(self.lem.inflect_phrase("новые папах", "nomn", "sing", gender="femn"), ("новая папаха", True))
+        self.assertEqual(self.lem.agree_number(5, "древний калам"), "5 древний калам")
+        self.assertEqual(self.lem.agree_number(5, "древний калам", lemma="калам"), "5 древних каламов")
+        # Same-gender OOV homonyms must still reject Gender-only disambiguation
+        self.assertEqual(self.lem.inflect("сушей", "nomn", "sing", gender="femn"), ("сушей", False))
+        self.assertEqual(self.lem.inflect_phrase("новые сушей", "nomn", "sing", gender="femn"), ("новые сушей", False))
+        self.assertEqual(self.lem.agree_number(5, "новые сушей", gender="femn"), "5 новые сушей")
+        self.assertEqual(self.lem.inflect("калам", "datv", "sing", gender="masc"), ("калам", False))
+        self.assertEqual(self.lem.inflect_phrase("древний калам", "datv", "sing", gender="masc"), ("древний калам", False))
+        self.assertEqual(self.lem.inflect("печений", "nomn", "sing", gender="neut"), ("печений", False))
+        self.assertEqual(self.lem.inflect("бриджей", "datv", "sing", gender="masc"), ("бриджу", True))
+
+        tax = self.lem.analyze("налогоплательщика")
+        self.assertEqual(tax["lemma"], "налогоплательщик")
+        self.assertEqual(tax["gender"], "masc")
+
+        # 3. Counting units & modern business/tech/education terms
+        for n, phrase, want in (
+            (32, "фьючерс", "32 фьючерса"),
+            (32, "фьючерса", "32 фьючерса"),
+            (5, "фьючерс", "5 фьючерсов"),
+            (140, "нит", "140 нит"),
+            (140, "нитов", "140 нит"),
+            (2, "нит", "2 нита"),
+            (5, "бит", "5 бит"),
+            (24, "бит", "24 бита"),
+            (24, "бита", "24 биты"),
+            (42, "суток", "42 суток"),
+        ):
+            self.assertEqual(self.lem.agree_number(n, phrase), want, f"agree_number({n}, {phrase!r})")
+        self.assertTrue(self.lem.analyze("фильтруемость").get("in_vocab"))
+        self.assertEqual(
+            self.lem.lemmatize("план воспитательной работы школы фгос"),
+            "план воспитательный работа школа фгос",
+        )
+
+        # 4. Hybrid multi-script tokens in normalize_homoglyphs: full parity across standalone & native single/batch + idempotency
+        from rulemma import normalize_homoglyphs as py_norm_homo, normalize_homoglyphs_batch as py_norm_homo_batch
+
+        homo_cases = [
+            ("MusikФет", "MusikФет"),
+            ("БрянскToday", "БрянскToday"),
+            ("iconрадио", "iconрадио"),
+            ("СберBank", "СберBank"),
+            ("WiFiроутер", "WiFiроутер"),
+            ("ательеprogoroduhta", "ательеprogoroduhta"),
+            ("делалаprogoroduhta", "делалаprogoroduhta"),
+            ("шикомprogoroduhta", "шикомprogoroduhta"),
+            ("японцевprogoroduhta", "японцевprogoroduhta"),
+            ("БрянcкToday", "БрянскToday"),
+            ("БрянскTоday", "БрянскToday"),
+            ("СберBаnk", "СберBank"),
+            ("MusikФeт", "MusikФет"),
+            ("icоnрадио", "iconрадио"),
+            ("МocкваToday", "МоскваToday"),
+            ("БрянcоcкToday", "БрянсоскToday"),
+            ("ноутбуk", "ноутбук"),
+            ("kнига", "книга"),
+            ("ноутбуk\u0130day", "ноутбук\u0130day"),
+            ("ноутбуk\u212aday", "ноутбук\u212aday"),
+            ("cм", "см"),
+            ("intеl", "intel"),
+        ]
+        inputs = [src for src, _ in homo_cases]
+        wants = [want for _, want in homo_cases]
+        for src, want in homo_cases:
+            self.assertEqual(self.lem.normalize_homoglyphs(src), want, f"native single({src!r})")
+            self.assertEqual(py_norm_homo(src), want, f"py single({src!r})")
+            self.assertEqual(self.lem.normalize_homoglyphs(want), want, f"native idempotent({src!r})")
+            self.assertEqual(py_norm_homo(want), want, f"py idempotent({src!r})")
+        self.assertEqual(self.lem.normalize_homoglyphs_batch(inputs), wants)
+        self.assertEqual(py_norm_homo_batch(inputs), wants)
+
+        # Linear O(N) runtime + Go/Python parity on adversarial long alternating mixed-script token
+        long_tok = "б" + ("cо" * 800) + "d"
+        t0 = time.perf_counter()
+        py_long = py_norm_homo(long_tok)
+        dt_py = time.perf_counter() - t0
+        go_long = self.lem.normalize_homoglyphs(long_tok)
+        self.assertEqual(py_long, go_long)
+        self.assertEqual(py_norm_homo(py_long), py_long)
+        self.assertLess(dt_py, 0.1, f"standalone Python normalize_homoglyphs took {dt_py:.3f}s on 1602-char token")
 
     def test_batch_and_latency(self) -> None:
         batch = ["зимние кроссовки найк", "кроссовки на зиму найк", "спрей от комаров детский", "кофемашина хуавей"] * 2500

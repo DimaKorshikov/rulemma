@@ -1,22 +1,22 @@
 {
-  "total_lemmas": 226326,
+  "total_lemmas": 238017,
   "total_adj_forms": 74451,
   "prtf_adj_forms_added": 6532,
   "total_types": 4669,
-  "total_morph": 140320,
-  "total_alt_lemmas": 12486,
+  "total_morph": 152011,
+  "total_alt_lemmas": 12489,
   "total_paradigms": 349,
-  "total_paradigm_words": 45426,
+  "total_paradigm_words": 45433,
   "overrides_applied": 550,
   "extra_words_added": 49950,
   "rule_stats": {
     "guard_2_char": 651,
-    "identity": 75944,
+    "identity": 75964,
     "fix_oov_verb_adjs": 6157,
     "fix_oov_propn": 6083,
     "oov_regular_inflect": 10810,
     "fix_oov_fake_femn_gent": 4525,
-    "known_default": 57748,
+    "known_default": 57762,
     "rule_adj_form": 26608,
     "fix_known_name_plur_gent": 756,
     "fix_oov_strip_a": 3226,
@@ -56,15 +56,16 @@
     "fix_adj_vs_surname": 83,
     "modern_ru_added": 7420,
     "modern_ru_updated": 237,
-    "ensure_canonical_target_lemma": 10520,
+    "ensure_canonical_target_lemma": 10519,
+    "supplement_core_verb_forms": 11658,
     "fix_types_gender": 110
   },
   "sizes_kb": {
-    "lemmas.tsv.gz": 1202.7,
+    "lemmas.tsv.gz": 1246.3,
     "adj_forms.tsv.gz": 482.3,
     "types.tsv.gz": 24.2,
-    "morph.tsv.gz": 620.0,
-    "alt_lemmas.tsv.gz": 131.1,
+    "morph.tsv.gz": 662.4,
+    "alt_lemmas.tsv.gz": 170.2,
     "paradigms.tsv.gz": 222.0
   },
   "changed_vs_raw_sample": [
@@ -369,5 +370,5 @@
       "авббшв"
     ]
   ],
-  "seconds": 102.7
+  "seconds": 175.7
 }

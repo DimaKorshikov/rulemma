@@ -1,6 +1,10 @@
 package rulemma
 
-import "strings"
+import (
+	"sort"
+	"strings"
+	"unicode/utf8"
+)
 
 // morphBits returns dictionary morphology bits for w, falling back to paradigm-based inference
 // for word forms absent from morph.tsv.gz (e.g. "дипломом", "выдачей", "фритюрнице").
@@ -12,37 +16,207 @@ func (l *Lemmatizer) morphBits(w string) (uint32, bool) {
 }
 
 // inferMorphBits infers POS, gender, number and case bits for a word form that is missing from the
-// morph table:
-//  1. Exact match of the form against its lemma's inflection paradigm in paradigms.tsv.gz;
-//  2. Regular superlative adjective endings on -ш- (высшим, лучшего, крупнейших);
-//  3. Compound/prefixed Cyrillic words whose known tail (>= 5 runes, e.g. поддержкой in господдержкой)
-//     exists as NOUN/ADJF/PRTF in morph.tsv.gz.
+// morph table.
 func (l *Lemmatizer) inferMorphBits(word string) (uint32, bool) {
+	bits, _, _, ok := l.inferMorphFull(word)
+	return bits, ok
+}
+
+// inferMorphFull infers POS, gender, number, case bits (and optionally lemma/candidates for reverse
+// paradigm matches) for a word form that is missing from morph.tsv.gz:
+//  1. Exact match of the form against its lemma's inflection paradigm in paradigms.tsv.gz;
+//  2. Reverse paradigm lookup for OOV inflected noun forms of dictionary lemmas in paradigms.tsv.gz
+//     (e.g. "налогоплательщика" -> "налогоплательщик", "вандалами" -> "вандал", "мэру" -> "мэр");
+//  3. Regular superlative adjective endings on -ш- (высшим, лучшего, крупнейших);
+//  4. Compound/prefixed Cyrillic words whose known tail (>= 5 runes, e.g. поддержкой in господдержкой)
+//     exists as NOUN/ADJF/PRTF in morph.tsv.gz (excluding feminine past-tense verbs like "закрыла");
+//  5. Productive OOV noun paradigms (guarded against past-tense verbs and masc/neut genitives);
+//  6. Unambiguous Russian reflexive/infinitive/gerund OOV verb endings (-ться, -лась, -ется, -овать, -вшись).
+func (l *Lemmatizer) inferMorphFull(word string) (uint32, string, []Candidate, bool) {
 	w := normYo(strings.Trim(strings.ToLower(word), "-"))
 	if w == "" {
-		return 0, false
+		return 0, "", nil, false
 	}
 	if !isPureCyrillicWord(w) {
 		// Support hybrid Latin/alphanumeric-prefixed hyphenated Russian nouns ("wi-fi-адаптер", "usb-флеш-накопитель").
 		if strings.ContainsRune(w, '-') {
-			return l.inferFromHyphenNoun(w)
+			bits, ok := l.inferFromHyphenNoun(w)
+			return bits, "", nil, ok
 		}
-		return 0, false
+		return 0, "", nil, false
 	}
-	lemma := l.Word(w)
-	if lemma != "" {
+	lemma, src := l.LookupWord(w)
+	if src == SourceOOV {
+		if bits, revLm, revCands, ok := l.inferFromParadigmReverse(w); ok {
+			return bits, revLm, revCands, true
+		}
+		if lemma != "" {
+			if bits, ok := l.inferFromParadigm(w, lemma); ok {
+				return bits, "", nil, true
+			}
+		}
+	} else if lemma != "" {
 		if bits, ok := l.inferFromParadigm(w, lemma); ok {
-			return bits, true
+			return bits, "", nil, true
 		}
 	}
 	if bits, ok := l.inferSuperlativeAdj(w); ok {
-		return bits, true
+		return bits, "", nil, true
 	}
 	if bits, ok := l.inferFromCompoundTail(w); ok {
-		return bits, true
+		return bits, "", nil, true
 	}
 	if bits, ok := l.inferFromProductive(word, w); ok {
-		return bits, true
+		return bits, "", nil, true
+	}
+	if bits, ok := inferUnambigVerb(w); ok {
+		return bits, "", nil, true
+	}
+	return 0, "", nil, false
+}
+
+// inferFromParadigmReverse resolves an OOV pure-Cyrillic inflected noun form with 100% recall
+// across every declinable noun paradigm in paradigms.tsv.gz by querying ps.revIndex on every
+// rune-aligned suffix of w and verifying exact slot generation via inferFromParadigm.
+func (l *Lemmatizer) inferFromParadigmReverse(w string) (uint32, string, []Candidate, bool) {
+	if strings.ContainsRune(w, '-') || looksLikePastFemVerb(w) {
+		return 0, "", nil, false
+	}
+	ps := l.getParadigmStore()
+	if ps == nil || ps.words.Len() == 0 || len(ps.revIndex) == 0 {
+		return 0, "", nil, false
+	}
+
+	type hit struct {
+		cand Candidate
+		bits uint32
+	}
+	var hits []hit
+	seen := make(map[string]struct{}, 4)
+
+	// Walk every rune boundary from end of w down to maxRevEnd (including empty ending "" for zero-ending gen.pl like "папах" -> "папаха").
+	for pos := len(w); ; {
+		end := w[pos:]
+		if len(end) > ps.maxRevEnd {
+			break
+		}
+		if lemSufs, ok := ps.revIndex[end]; ok {
+			stem := w[:pos]
+			for _, lemSuf := range lemSufs {
+				cand := stem + lemSuf
+				if cand == "" {
+					continue
+				}
+				if _, dup := seen[cand]; dup {
+					continue
+				}
+				ref, found := ps.getWord(cand)
+				if !found || (ref.flags&pfKindMask) != pfKindNoun || (ref.flags&pfFixd) != 0 {
+					continue
+				}
+				bits, okP := l.inferFromParadigm(w, cand)
+				if !okP {
+					continue
+				}
+				seen[cand] = struct{}{}
+				c6 := uint8((bits & morphCasesMask) >> morphCasesShift)
+				gIdx := int((bits & morphGenderMask) >> morphGenderShift)
+				gName := ""
+				if gIdx > 0 && gIdx < len(genderNames) {
+					gName = genderNames[gIdx]
+				}
+				hits = append(hits, hit{
+					cand: Candidate{
+						Lemma:  cand,
+						POS:    "NOUN",
+						Cases:  decodeCases6(c6),
+						Gender: gName,
+					},
+					bits: bits,
+				})
+			}
+		}
+		if pos == 0 {
+			break
+		}
+		_, sz := utf8.DecodeLastRuneInString(w[:pos])
+		if sz <= 0 {
+			break
+		}
+		pos -= sz
+	}
+
+	if len(hits) == 0 {
+		return 0, "", nil, false
+	}
+	sort.Slice(hits, func(i, j int) bool {
+		return hits[i].cand.Lemma < hits[j].cand.Lemma
+	})
+
+	mergedBits := hits[0].bits
+	firstLemma := hits[0].cand.Lemma
+	limit := len(hits)
+	if limit > 5 {
+		limit = 5
+	}
+	cands := make([]Candidate, 0, limit)
+	for i, h := range hits {
+		if i < limit {
+			cands = append(cands, h.cand)
+		}
+		if i == 0 {
+			continue
+		}
+		c6 := (h.bits & morphCasesMask) >> morphCasesShift
+		mergedCases := ((mergedBits & morphCasesMask) >> morphCasesShift) | c6
+		mergedBits = (mergedBits &^ morphCasesMask) | (mergedCases << morphCasesShift)
+		n1 := (mergedBits & morphNumberMask) >> morphNumberShift
+		n2 := (h.bits & morphNumberMask) >> morphNumberShift
+		if n1 != n2 && n1 != 0 && n2 != 0 {
+			mergedBits = (mergedBits &^ morphNumberMask) | (uint32(3) << morphNumberShift)
+		}
+		if h.bits&morphFlagHasNomnNoun != 0 {
+			mergedBits |= morphFlagHasNomnNoun
+		}
+	}
+	return mergedBits, firstLemma, cands, true
+}
+
+// inferUnambigVerb classifies OOV pure-Cyrillic words with zero-ambiguity Russian verb/infinitive/gerund endings.
+func inferUnambigVerb(w string) (uint32, bool) {
+	if strings.ContainsRune(w, '-') {
+		return 0, false
+	}
+	n := len([]rune(w))
+	if n < 6 {
+		return 0, false
+	}
+	// Reflexive infinitives (100% INFN across OpenCorpora).
+	if strings.HasSuffix(w, "ться") || strings.HasSuffix(w, "тись") || strings.HasSuffix(w, "чься") {
+		return 6 | morphFlagHasVerb, true
+	}
+	// Productive -овать/-евать/-ировать infinitives (exclude "кровать" compounds).
+	if n >= 7 && !strings.HasSuffix(w, "кровать") &&
+		(strings.HasSuffix(w, "овать") || strings.HasSuffix(w, "евать") || strings.HasSuffix(w, "ировать")) {
+		return 6 | morphFlagHasVerb, true
+	}
+	// Reflexive finite verbs (100% VERB for len >= 6 across OpenCorpora).
+	switch {
+	case strings.HasSuffix(w, "лась"):
+		return 5 | (2 << morphGenderShift) | (1 << morphNumberShift) | morphFlagHasVerb, true
+	case strings.HasSuffix(w, "лось"):
+		return 5 | (3 << morphGenderShift) | (1 << morphNumberShift) | morphFlagHasVerb, true
+	case strings.HasSuffix(w, "лись"):
+		return 5 | (2 << morphNumberShift) | morphFlagHasVerb, true
+	case strings.HasSuffix(w, "ется"), strings.HasSuffix(w, "ится"):
+		return 5 | (1 << morphNumberShift) | morphFlagHasVerb, true
+	case strings.HasSuffix(w, "ются"), strings.HasSuffix(w, "утся"),
+		strings.HasSuffix(w, "атся"), strings.HasSuffix(w, "ятся"):
+		return 5 | (2 << morphNumberShift) | morphFlagHasVerb, true
+	}
+	// Reflexive past gerunds (e.g. "отравившись").
+	if n >= 7 && (strings.HasSuffix(w, "вшись") || strings.HasSuffix(w, "шись")) {
+		return 9 | morphFlagHasVerb, true
 	}
 	return 0, false
 }
@@ -162,7 +336,7 @@ func (l *Lemmatizer) inferSuperlativeAdj(w string) (uint32, bool) {
 }
 
 func (l *Lemmatizer) inferFromCompoundTail(w string) (uint32, bool) {
-	// For two-part hyphenated Russian nouns ("маркер-краска", "нож-шинковка", "кресло-качалка"),
+	// For two-part hyphenated Russian nouns ("маркер-краска", "нож-шинковка", "кресло-качалка", "мини-метла"),
 	// follow standard Russian compound-noun head gender rules instead of blindly taking the right tail:
 	// invariable prefixes ("тв-антенна", "мини-юбка", "фитнес-браслет") inherit from the right noun,
 	// while two declinable nouns ("маркер-краска", "нож-шинковка") inherit gender from the left head noun.
@@ -184,12 +358,14 @@ func (l *Lemmatizer) inferFromCompoundTail(w string) (uint32, bool) {
 		}
 	}
 	if ps := l.getParadigmStore(); ps != nil && ps.words.Len() > 0 {
-		if _, tail, _, ok := l.splitCompoundPrefixNoun(w, ps); ok {
-			if bits, okM := l.lookupMorphBits(tail); okM {
-				return bits &^ yoBitMask, true
-			}
-			if bits, okP := l.inferFromParadigm(tail, l.Word(tail)); okP {
-				return bits &^ yoBitMask, true
+		if pref, tail, _, ok := l.splitCompoundPrefixNoun(w, ps); ok {
+			if !(pref == "со" && looksLikePastFemVerb(w)) {
+				if bits, okM := l.lookupMorphBits(tail); okM {
+					return bits &^ yoBitMask, true
+				}
+				if bits, okP := l.inferFromParadigm(tail, l.Word(tail)); okP {
+					return bits &^ yoBitMask, true
+				}
 			}
 		}
 		if _, tail, _, ok := l.splitInterfixCompoundNoun(w, ps); ok {
@@ -203,7 +379,7 @@ func (l *Lemmatizer) inferFromCompoundTail(w string) (uint32, bool) {
 	}
 	runes := []rune(w)
 	n := len(runes)
-	if n < 7 {
+	if n < 7 || looksLikePastFemVerb(w) {
 		return 0, false
 	}
 	// Try longest known suffix >= 5 runes with at least a 2-rune Cyrillic prefix (e.g. гос+поддержкой, авто+мойкой).

@@ -160,7 +160,7 @@ func decodeCases6(mask uint8) []string {
 type morphStore struct {
 	morph      *compactU32Map
 	altLemmas  *compactStrMap
-	altGenders map[string]string // optional "#G\t<word>\t<g0>|<g1>" sidecar lines inside alt_lemmas.tsv.gz (ignored by v0.3..v0.6.1 readers)
+	altGenders *compactStrMap // optional "#G\t<word>\t<g0>|<g1>" sidecar lines inside alt_lemmas.tsv.gz (ignored by v0.3..v0.6.1 readers)
 }
 
 func loadMorphFS(fsys fs.FS) (*compactU32Map, string, string, error) {
@@ -203,7 +203,7 @@ func loadMorphFS(fsys fs.FS) (*compactU32Map, string, string, error) {
 	return out, name, sumHex, nil
 }
 
-func loadAltLemmasFS(fsys fs.FS) (*compactStrMap, map[string]string, string, string, error) {
+func loadAltLemmasFS(fsys fs.FS) (*compactStrMap, *compactStrMap, string, string, error) {
 	name := firstExistingFS(fsys, "alt_lemmas.tsv.gz", "alt_lemmas.tsv")
 	if name == "" {
 		return nil, nil, "", "", nil
@@ -215,7 +215,7 @@ func loadAltLemmasFS(fsys fs.FS) (*compactStrMap, map[string]string, string, str
 	defer rc.Close()
 
 	out := newCompactStrMap(12800, 760*1024)
-	var altGenders map[string]string
+	var altGenders *compactStrMap
 	sc := bufio.NewScanner(rc)
 	sc.Buffer(make([]byte, 64*1024), 1024*1024)
 	for sc.Scan() {
@@ -230,9 +230,9 @@ func loadAltLemmasFS(fsys fs.FS) (*compactStrMap, map[string]string, string, str
 				rest := line[3:]
 				if tab := bytes.IndexByte(rest, '\t'); tab > 0 && tab+1 < len(rest) {
 					if altGenders == nil {
-						altGenders = make(map[string]string, 8)
+						altGenders = newCompactStrMap(10000, 180*1024)
 					}
-					altGenders[string(rest[:tab])] = string(rest[tab+1:])
+					altGenders.putBytes(rest[:tab], rest[tab+1:], false)
 				}
 			}
 			continue
@@ -251,6 +251,9 @@ func loadAltLemmasFS(fsys fs.FS) (*compactStrMap, map[string]string, string, str
 		return nil, nil, "", "", fmt.Errorf("hash %s: %w", name, err)
 	}
 	out.freeze()
+	if altGenders != nil {
+		altGenders.freeze()
+	}
 	return out, altGenders, name, sumHex, nil
 }
 
@@ -338,12 +341,17 @@ func (l *Lemmatizer) Analyze(word string) WordInfo {
 
 	bits, ok := l.lookupMorphBits(w)
 	inferred := false
+	var revLemma string
+	var revCands []Candidate
 	if !ok {
-		bits, ok = l.inferMorphBits(w)
+		bits, revLemma, revCands, ok = l.inferMorphFull(w)
 		inferred = ok
 	}
 	if !ok {
 		return info
+	}
+	if info.Source == SourceOOV && revLemma != "" {
+		info.Lemma = revLemma
 	}
 
 	info.Known = true
@@ -382,12 +390,12 @@ func (l *Lemmatizer) Analyze(word string) WordInfo {
 			if s, found := ms.altLemmas.Get(w); found {
 				rawAlt = s
 				if ms.altGenders != nil {
-					rawGenders = ms.altGenders[w]
+					rawGenders, _ = ms.altGenders.Get(w)
 				}
 			} else if wn := normYo(w); wn != w {
 				rawAlt, _ = ms.altLemmas.Get(wn)
 				if ms.altGenders != nil {
-					rawGenders = ms.altGenders[wn]
+					rawGenders, _ = ms.altGenders.Get(wn)
 				}
 			}
 		}
@@ -396,6 +404,9 @@ func (l *Lemmatizer) Analyze(word string) WordInfo {
 		info.Candidates = parseAltCandidates(rawAlt)
 		applyAltGenders(info.Candidates, rawGenders)
 		info.IsHomonym = len(info.Candidates) >= 2
+	} else if len(revCands) > 0 {
+		info.Candidates = revCands
+		info.IsHomonym = len(revCands) >= 2
 	} else if info.POS != "" {
 		info.Candidates = []Candidate{{
 			Lemma:  info.Lemma,

@@ -156,6 +156,17 @@ CORE_EXTRA_WORDS: tuple[str, ...] = (
     "абонирование", "абонировании", "абортарий", "абортарии", "абинский", "абинской",
     # v0.6.2: classic Russian е/ё verb homographs guaranteed in morph.tsv.gz
     "передохнем", "передохнете", "передохнешь", "передохнет", "узнаете",
+    # v0.6.3: oblique plural forms of пара/пар, business/tech/education lexicon, unit forms, and core news/general verbs
+    "парам", "парами", "парах",
+    "фьючерс", "фьючерса", "фьючерсу", "фьючерсом", "фьючерсе", "фьючерсы", "фьючерсов",
+    "фильтруемость", "фильтруемости",
+    "воспитательный", "преподавательский", "аттестационный", "профориентационный",
+    "налогоплательщик",
+    "нита", "ниты", "нитов",
+    "наперерез",
+    "оспорить", "оспаривать", "подешеветь", "подорожать",
+    "вложить", "доехать", "основать", "отозвать", "переделывать",
+    "праздновать", "рвануть", "скакнуть", "покупаю", "достаю", "жарю",
 )
 
 # Common Russian product types missing or lacking gender/number in raw types.json.
@@ -1258,8 +1269,8 @@ def _encode_oc_morph_entry(
     known,
     has_standard: bool,
     yo_flags: int,
-) -> tuple[int, str | None]:
-    """Encode a single OpenCorpora-attested wordform into uint32 morph bits and optional alt_lemmas entry."""
+) -> tuple[int, str | None, str | None]:
+    """Encode a single OpenCorpora-attested wordform into uint32 morph bits, optional alt_lemmas entry, and optional #G genders."""
     # Choose primary parse consistent with rulemma's canonical lemma lm
     # (prefer declinable common noun over Abbr/Fixd homonym such as бак=БАК, мак=МАК, воз=ВОЗ).
     primary = None
@@ -1314,8 +1325,8 @@ def _encode_oc_morph_entry(
     if "Fixd" in primary.tag:
         flags |= FLAG_FIXD
 
-    # Aggregate POS/case flags & homonym candidates across all known dictionary parses
-    cand_best: dict[tuple[str, str], tuple[float, int, bool]] = {}
+    # Aggregate POS/case flags, reliable NOUN genders, & homonym candidates across all known dictionary parses
+    cand_best: dict[tuple[str, str], tuple[float, int, bool, set[str]]] = {}
 
     for p in known:
         p_pos = str(p.tag.POS or "")
@@ -1345,21 +1356,26 @@ def _encode_oc_morph_entry(
         if not p_pos:
             continue
         c_lem = _parse_cand_lemma(p)
+        c_gen = str(p.tag.gender) if (p_pos == "NOUN" and p.tag.gender in ("masc", "femn", "neut")) else ""
         key = (c_lem, p_pos)
         prev = cand_best.get(key)
         if prev is None:
-            cand_best[key] = (float(p.score), c6, is_noisy)
+            gset = {c_gen} if c_gen else set()
+            cand_best[key] = (float(p.score), c6, is_noisy, gset)
         else:
-            cand_best[key] = (max(prev[0], float(p.score)), prev[1] | c6, prev[2] and is_noisy)
+            if c_gen:
+                prev[3].add(c_gen)
+            cand_best[key] = (max(prev[0], float(p.score)), prev[1] | c6, prev[2] and is_noisy, prev[3])
 
     bits = pos_code | (gen_code << 5) | (num_code << 7) | ((cases6 & CASE_MASK_ALL) << CASE_BIT_OFFSET) | flags
 
     # Ensure primary (lm, pos_str) is represented in candidates
     prim_key = (lm, pos_str) if pos_str else None
     if prim_key and prim_key not in cand_best:
-        cand_best[prim_key] = (1.0, cases6, False)
+        cand_best[prim_key] = (1.0, cases6, False, set())
 
     alt_entry: str | None = None
+    alt_gender_entry: str | None = None
     # Keep only genuinely homonymous forms (>= 2 distinct (lemma, POS) parses)
     if len(cand_best) >= 2:
         items = sorted(
@@ -1367,14 +1383,18 @@ def _encode_oc_morph_entry(
             key=lambda kv: (kv[0] != prim_key, -kv[1][0], kv[0][0], kv[0][1]),
         )
         kept = []
-        for idx_c, ((c_lem, c_pos), (sc, c6, _)) in enumerate(items):
+        kept_genders = []
+        for idx_c, ((c_lem, c_pos), (sc, c6, _, gset)) in enumerate(items):
             if idx_c == 0 or sc >= 0.005 or c_pos == "NOUN":
                 kept.append(f"{c_lem}:{c_pos}:{c6:x}")
+                kept_genders.append(next(iter(gset)) if (c_pos == "NOUN" and len(gset) == 1) else "")
             if len(kept) >= 5:
                 break
         if len(kept) >= 2:
             alt_entry = "|".join(kept)
-    return bits, alt_entry
+            if any(kept_genders):
+                alt_gender_entry = "|".join(kept_genders)
+    return bits, alt_entry, alt_gender_entry
 
 
 def build_morph_and_alt_lemmas(
@@ -1472,10 +1492,12 @@ def build_morph_and_alt_lemmas(
             morph_map[w] = bits
             continue
 
-        bits, alt_entry = _encode_oc_morph_entry(w, lm, known, has_standard, yo_flags)
+        bits, alt_entry, alt_gender_entry = _encode_oc_morph_entry(w, lm, known, has_standard, yo_flags)
         morph_map[w] = bits
         if alt_entry:
             alt_map[w] = alt_entry
+            if alt_gender_entry:
+                alt_gender_map[w] = alt_gender_entry
 
     return morph_map, alt_map, alt_gender_map
 
@@ -1483,6 +1505,7 @@ def build_morph_and_alt_lemmas(
 def supplement_yo_ambig_adj_forms(
     morph_map: dict[str, int],
     alt_map: dict[str, str],
+    alt_gender_map: dict[str, str],
     paradigms_list: list[tuple[int, str, int, str]],
     paradigm_words: list[tuple[str, int, int]],
     morph: pymorphy3.MorphAnalyzer,
@@ -1522,10 +1545,12 @@ def supplement_yo_ambig_adj_forms(
             )
             yf = _compute_yo_flags(known, has_standard)
             if (yf & FLAG_YO_AMBIG) != 0 or yf != lm_yo:
-                bits, alt_entry = _encode_oc_morph_entry(form, lm, known, has_standard, yf)
+                bits, alt_entry, alt_gender_entry = _encode_oc_morph_entry(form, lm, known, has_standard, yf)
                 morph_map[form] = bits
                 if alt_entry and form not in alt_map:
                     alt_map[form] = alt_entry
+                    if alt_gender_entry:
+                        alt_gender_map[form] = alt_gender_entry
                 added += 1
     return added
 
@@ -2348,6 +2373,50 @@ def main() -> None:
             added_canon += 1
     stats["ensure_canonical_target_lemma"] = added_canon
 
+    # (i) v0.6.3: Materialize strictly unambiguous pure-OpenCorpora past & 3rd-person finite verb forms
+    #     for standard INFN lemmas already attested in clean_lemmas (every pure dictionary parse of wf
+    #     must be VERB with the exact normalized lemma lm — zero cross-POS or cross-lemma collisions).
+    verb_forms_added = 0
+    verb_inflect_slots = (
+        {"past", "masc", "sing"},
+        {"past", "femn", "sing"},
+        {"past", "neut", "sing"},
+        {"past", "plur"},
+        {"3per", "sing", "indc"},
+        {"3per", "plur", "indc"},
+    )
+    bad_verb_tags = ("Infr", "Slng", "Arch", "Dist", "Erro")
+    for lm in sorted(set(clean_lemmas.values())):
+        if "-" in lm or len(lm) < 4:
+            continue
+        verb_p = None
+        for p in morph.parse(lm):
+            if (
+                has_pure_dict_parse(p)
+                and p.tag.POS == "INFN"
+                and norm_yo(p.normal_form) == lm
+                and not any(g in p.tag for g in bad_verb_tags)
+            ):
+                verb_p = p
+                break
+        if verb_p is None:
+            continue
+        for grams in verb_inflect_slots:
+            inf = verb_p.inflect(grams)
+            if not inf or not inf.word:
+                continue
+            wf = norm_yo(inf.word.lower())
+            if len(wf) < 4 or "-" in wf or wf in clean_lemmas or wf in overrides or not CYR_WORD_RE.fullmatch(wf):
+                continue
+            ps_w = [q for q in morph.parse(wf) if has_pure_dict_parse(q)]
+            if not ps_w:
+                continue
+            if not all(q.tag.POS == "VERB" and norm_yo(q.normal_form) == lm for q in ps_w):
+                continue
+            clean_lemmas[wf] = lm
+            verb_forms_added += 1
+    stats["supplement_core_verb_forms"] = verb_forms_added
+
     # Re-apply overrides last so ё-variants or toponyms can never overwrite an explicit override
     for w, l in overrides.items():
         if CYR_OVERRIDE_RE.fullmatch(w):
@@ -2438,7 +2507,7 @@ def main() -> None:
     paradigms_list, paradigm_words, yo_rows = build_paradigms(clean_lemmas, clean_types, morph)
     print(f"[build] paradigms={len(paradigms_list):,}, inflectable_lemmas={len(paradigm_words):,}, yo_slot_rows={len(yo_rows):,} ({time.monotonic()-t0:.1f}s)", flush=True)
 
-    yo_suppl = supplement_yo_ambig_adj_forms(morph_map, alt_map, paradigms_list, paradigm_words, morph)
+    yo_suppl = supplement_yo_ambig_adj_forms(morph_map, alt_map, alt_gender_map, paradigms_list, paradigm_words, morph)
     print(f"[build] Supplemented {yo_suppl:,} inflected е/ё homograph forms into morph.tsv.gz (morph={len(morph_map):,}, alt_lemmas={len(alt_map):,})", flush=True)
 
     # Save compact .tsv.gz files

@@ -7,6 +7,7 @@ bypassing Python's GIL for high-throughput query and catalog processing.
 from __future__ import annotations
 
 import contextlib
+from collections import deque
 import hashlib
 import json
 import math
@@ -37,7 +38,8 @@ ECOMMERCE_STOP_WORDS: frozenset[str] = GENERAL_STOP_WORDS | frozenset({
 DEFAULT_STOP_WORDS: frozenset[str] = ECOMMERCE_STOP_WORDS
 
 _TOKEN_RE = re.compile(r"[a-zа-яё0-9]+(?:-[a-zа-яё0-9]+)*", re.IGNORECASE)
-_WORD_SPAN_RE = re.compile(r"[a-zа-яё0-9]+", re.IGNORECASE)
+# Explicit case ranges (no re.IGNORECASE) to match Go isCyrLetter/isLatLetter/ASCII-digit exactly (excluding İ, K, etc.).
+_WORD_SPAN_RE = re.compile(r"[a-zA-Zа-яА-ЯёЁ0-9]+")
 
 _CYR_TO_LAT_HOMO = str.maketrans(
     "аАвВсСеЕнНкКмМоОрРтТхХуУ",
@@ -49,6 +51,11 @@ _LAT_TO_CYR_HOMO = str.maketrans(
 )
 _CYR_HOMO_SET = set("аАвВсСеЕнНкКмМоОрРтТхХуУ")
 _LAT_HOMO_SET = set("aAcCeEkKmMoOpPtTxXyYhHbB")
+# Visually similar homoglyphs in their current letter case (lowercase в/н/м/т and b/h/m/t are distinct anchors).
+_VIS_CYR_HOMO_SET = frozenset("аАеЕкКоОрРсСуУхХВНМТ")
+_VIS_LAT_HOMO_SET = frozenset("aAeEkKoOpPcCyYxXBHMT")
+_CYR_TO_LAT_MAP = dict(zip("аАвВсСеЕнНкКмМоОрРтТхХуУ", "aAbBcCeEhHkKmMoOpPtTxXyY"))
+_LAT_TO_CYR_MAP = dict(zip("aAcCeEkKmMoOpPtTxXyYhHbB", "аАсСеЕкКмМоОрРтТхХуУнНвВ"))
 
 
 def _is_cyr(ch: str) -> bool:
@@ -84,15 +91,104 @@ def _fix_token_homoglyphs(tok: str) -> str:
         if _is_cyr(ch):
             has_cyr = True
             total_cyr += 1
-            if ch not in _CYR_HOMO_SET:
+            if ch not in _VIS_CYR_HOMO_SET:
                 uniq_cyr += 1
         elif _is_lat(ch):
             has_lat = True
             total_lat += 1
-            if ch not in _LAT_HOMO_SET:
+            if ch not in _VIS_LAT_HOMO_SET:
                 uniq_lat += 1
     if not (has_cyr and has_lat):
         return tok
+    if uniq_cyr > 0 and uniq_lat > 0:
+        chars = list(tok)
+        n = len(chars)
+        # Build script runs once in O(N), then merge via doubly-linked list + FIFO worklist in O(N).
+        starts: list[int] = []
+        ends: list[int] = []
+        scs: list[int] = []
+        all_homos: list[bool] = []
+        has_uniqs: list[bool] = []
+        i = 0
+        while i < n:
+            ch = chars[i]
+            sc = 1 if _is_cyr(ch) else (2 if _is_lat(ch) else 0)
+            j = i + 1
+            while j < n:
+                ch2 = chars[j]
+                sc2 = 1 if _is_cyr(ch2) else (2 if _is_lat(ch2) else 0)
+                if sc2 != sc:
+                    break
+                j += 1
+            all_homo = sc in (1, 2)
+            has_uniq = False
+            if all_homo:
+                vis_set = _VIS_CYR_HOMO_SET if sc == 1 else _VIS_LAT_HOMO_SET
+                for k in range(i, j):
+                    if chars[k] not in vis_set:
+                        all_homo = False
+                        has_uniq = True
+            starts.append(i)
+            ends.append(j)
+            scs.append(sc)
+            all_homos.append(all_homo)
+            has_uniqs.append(has_uniq)
+            i = j
+
+        m = len(starts)
+        prev_idx = [r - 1 for r in range(m)]
+        next_idx = [r + 1 if r + 1 < m else -1 for r in range(m)]
+        dead = [False] * m
+
+        def _can_flip(r: int) -> bool:
+            if r < 0 or r >= m or dead[r]:
+                return False
+            sc = scs[r]
+            if sc not in (1, 2) or not all_homos[r]:
+                return False
+            li = prev_idx[r]
+            ri = next_idx[r]
+            if li < 0 or ri < 0:
+                return False
+            st, en = starts[r], ends[r]
+            if (chars[st - 1].islower() and chars[st].isupper()) or (
+                chars[en - 1].islower() and chars[en].isupper()
+            ):
+                return False
+            opp = 2 if sc == 1 else 1
+            if scs[li] != opp or scs[ri] != opp:
+                return False
+            return has_uniqs[li] or has_uniqs[ri]
+
+        queue: deque[int] = deque(r for r in range(1, m - 1) if _can_flip(r))
+        any_changed = False
+        while queue:
+            r = queue.popleft()
+            if not _can_flip(r):
+                continue
+            sc = scs[r]
+            cmap = _CYR_TO_LAT_MAP if sc == 1 else _LAT_TO_CYR_MAP
+            for k in range(starts[r], ends[r]):
+                chars[k] = cmap[chars[k]]
+            any_changed = True
+
+            li = prev_idx[r]
+            ri = next_idx[r]
+            nxt = next_idx[ri]
+            ends[li] = ends[ri]
+            has_uniqs[li] = has_uniqs[li] or has_uniqs[ri]
+            all_homos[li] = False
+            next_idx[li] = nxt
+            if nxt >= 0:
+                prev_idx[nxt] = li
+            dead[r] = True
+            dead[ri] = True
+
+            if prev_idx[li] >= 0 and _can_flip(prev_idx[li]):
+                queue.append(prev_idx[li])
+            if nxt >= 0 and _can_flip(nxt):
+                queue.append(nxt)
+        return "".join(chars) if any_changed else tok
     if uniq_lat > uniq_cyr:
         to_lat = True
     elif uniq_cyr > uniq_lat:

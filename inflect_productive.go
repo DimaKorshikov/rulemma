@@ -40,7 +40,7 @@ var productiveMascNounSuffixes = []string{
 	// Productive international & modern technical noun suffixes
 	"атор", "ятор", "итор", "тор", "метр", "скоп", "граф", "стат", "трон", "фон", "лог",
 	"борд", "гард", "корд", "блок", "бокс", "шоп", "шот", "пад", "бар", "байк", "фойл", "тейп",
-	"стик", "стрим", "трек", "драйв", "лайт", "лайн", "фреш", "фог", "шуз", "шлаг", "лаг", "вел", "лок", "пак",
+	"стик", "стрим", "трек", "драйв", "лайт", "лайн", "фреш", "фог", "шуз", "шлаг", "лаг", "лок", "пак",
 	"инг", "ант", "ент", "лакт", "лат", "мат", "диак", "троп", "цид", "изм", "окс", "екс", "икс", "акс",
 	"тин", "лин", "мин", "зин", "рин", "пин", "син", "фин", "лон", "зон", "тон", "рон", "мон", "кон",
 	"ист", "аст", "ост", "уст", "аж", "уж", "оз", "ез", "ид", "ер", "эр", "ор", "ик", "ак",
@@ -337,6 +337,12 @@ func (l *Lemmatizer) splitInterfixCompoundNoun(low string, ps *paradigmStore) (p
 		if !found || tRef.flags&pfKindMask != pfKindNoun || tRef.flags&pfFixd != 0 {
 			continue
 		}
+		// Reject OOV past-tense verbs like "отрефакторила" accidentally matching an oblique
+		// genitive tail ("рила" -> "рил"), while allowing true compound nouns with a canonical
+		// feminine -ла head ("электропила", "бензопила", "биокапсула").
+		if looksLikePastFemVerb(low) && (tailPart != tLm || ((tRef.flags&pfGenderMask)>>pfGenderShift) != 2) {
+			continue
+		}
 		// Avoid inheriting Sgtm from abstract action nouns onto countable appliance compounds
 		// (e.g. "рисоварка" -> "рисо"+"варка" where "варка" is Sgtm, while "рисоварка" is countable).
 		if tRef.flags&pfSgtm != 0 && strings.HasSuffix(tLm, "ка") {
@@ -355,6 +361,50 @@ type productiveNounMeta struct {
 	ref   paradigmRef
 	forms [12]string // 0..5: sing (nomn..loct), 6..11: plur (nomn..loct)
 	isPl  bool       // input surface form was plural
+}
+
+// looksLikePastFemVerb reports whether an OOV pure-Cyrillic word matches Russian feminine past-tense
+// verb endings (-ала/-ела/-ила/-ыла/-ула/-яла/-шла/-зла/-сла/-рла/-гла/-кла/-бла/-пла/-вла/-тла/-мла),
+// e.g. "встала", "подешевела", "подошла", "вывела", "закрыла", "снизила", "повысила", "задеплоила".
+// Used to prevent productive OOV noun heuristics from misclassifying past verbs as feminine nominative nouns.
+func looksLikePastFemVerb(w string) bool {
+	if len([]rune(w)) < 5 || !strings.HasSuffix(w, "ла") {
+		return false
+	}
+	for _, suf := range []string{
+		"ала", "ела", "ила", "ыла", "ула", "яла",
+		"шла", "зла", "сла", "рла", "гла", "кла", "бла", "пла", "вла", "тла", "мла",
+	} {
+		if strings.HasSuffix(w, suf) {
+			return true
+		}
+	}
+	return false
+}
+
+// stemIsDictNonFemnNoun reports whether stem is an attested dictionary masculine or neuter noun,
+// indicating that stem+"а" is likely its genitive/accusative singular rather than a feminine nominative noun
+// (e.g. "налогоплательщика" -> "налогоплательщик", "фьючерса" -> "фьючерс").
+func (l *Lemmatizer) stemIsDictNonFemnNoun(stem string) bool {
+	if len([]rune(stem)) < 3 {
+		return false
+	}
+	if bits, ok := l.lookupMorphBits(stem); ok {
+		pos := bits & morphPOSMask
+		g := (bits & morphGenderMask) >> morphGenderShift
+		if (pos == 1 || bits&morphFlagHasNoun != 0) && (g == 1 || g == 3) {
+			return true
+		}
+	}
+	if ps := l.getParadigmStore(); ps != nil && ps.words.Len() > 0 {
+		if ref, found := ps.getWord(stem); found && (ref.flags&pfKindMask) == pfKindNoun && (ref.flags&pfFixd) == 0 {
+			g := (ref.flags & pfGenderMask) >> pfGenderShift
+			if g == 1 || g == 3 {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // inferProductiveNoun returns a deterministic 12-slot Russian noun paradigm for high-confidence
@@ -579,11 +629,18 @@ func (l *Lemmatizer) inferProductiveNoun(orig, low string) (productiveNounMeta, 
 
 	// Class 7: -ка (femn, 1st declension with fleeting vowel in genitive plural).
 	if n >= 5 && strings.HasSuffix(lm, "ка") {
+		// Guard against masc/neut genitive -а of attested dictionary nouns and -щика agent genitives ("налогоплательщика").
+		if !hasDictNoun && ((n >= 7 && strings.HasSuffix(lm, "щика")) || l.stemIsDictNonFemnNoun(strings.TrimSuffix(lm, "а"))) {
+			return productiveNounMeta{}, false
+		}
 		return buildProductiveFemnKa(lm, inputIsPl, baseAnim)
 	}
 
 	// Class 8: regular feminine -а after a true consonant (бандана, пиньята, бахила, макивара, джезва).
 	if n >= 5 && strings.HasSuffix(lm, "а") && isRusConsonant(runes[n-2]) && runes[n-2] != 'й' {
+		if !hasDictNoun && (looksLikePastFemVerb(lm) || l.stemIsDictNonFemnNoun(strings.TrimSuffix(lm, "а"))) {
+			return productiveNounMeta{}, false
+		}
 		return buildProductiveFemnA(lm, inputIsPl, baseAnim)
 	}
 

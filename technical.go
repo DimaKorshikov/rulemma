@@ -128,8 +128,33 @@ func isRomanCyrSubindex(tok string) bool {
 	return ok
 }
 
-// normalizeTokenHomoglyphs fixes mixed Cyrillic+Latin homoglyphs inside a single word token.
+// isVisualCyrHomoglyph / isVisualLatHomoglyph match letters that look visually similar in their
+// current letter case (lowercase в/н/м/т and b/h/m/t are visually distinct and serve as
+// reliable script anchors for hybrid tokens such as "WiFiроутер", "МocкваToday", and "cм",
+// while к/k remain homoglyphs so real typos like "ноутбуk" and "kнига" are repaired).
+func isVisualCyrHomoglyph(r rune) bool {
+	switch r {
+	case 'а', 'А', 'е', 'Е', 'к', 'К', 'о', 'О', 'р', 'Р', 'с', 'С', 'у', 'У', 'х', 'Х',
+		'В', 'Н', 'М', 'Т':
+		return true
+	}
+	return false
+}
+
+func isVisualLatHomoglyph(r rune) bool {
+	switch r {
+	case 'a', 'A', 'e', 'E', 'k', 'K', 'o', 'O', 'p', 'P', 'c', 'C', 'y', 'Y', 'x', 'X',
+		'B', 'H', 'M', 'T':
+		return true
+	}
+	return false
+}
+
+// normalizeTokenHomoglyphs fixes mixed Cyrillic+Latin homoglyph characters inside a single word token.
 // Pure Cyrillic, pure Latin, and Roman-numeral + Cyrillic subindex designations ("Iа", "IIа") are returned unchanged.
+// Intentional multi-script hybrid brands/titles containing visually distinct letters of BOTH scripts
+// (e.g. "MusikФет", "БрянскToday", "iconрадио", "СберBank", "WiFiроутер") keep their intact segments untouched
+// and idempotently repair only visual-homoglyph runs strictly embedded inside a surrounding anchored segment.
 func normalizeTokenHomoglyphs(tok string) string {
 	if isRomanCyrSubindex(tok) {
 		return tok
@@ -141,19 +166,175 @@ func normalizeTokenHomoglyphs(tok string) string {
 		if isCyrLetter(r) {
 			hasCyr = true
 			totalCyr++
-			if _, isHomo := cyrToLatHomoglyph[r]; !isHomo {
+			if !isVisualCyrHomoglyph(r) {
 				uniqCyr++
 			}
 		} else if isLatLetter(r) {
 			hasLat = true
 			totalLat++
-			if _, isHomo := latToCyrHomoglyph[r]; !isHomo {
+			if !isVisualLatHomoglyph(r) {
 				uniqLat++
 			}
 		}
 	}
 	if !hasCyr || !hasLat {
 		return tok
+	}
+
+	// If both scripts have visually distinct letters (e.g. "БрянскToday", "MusikФет", "iconрадио", "WiFiроутер"),
+	// converting the entire token to one script cannot eliminate mixed script and would corrupt the intact
+	// minority segment ("БрянскТоdау", "MusikФet", "iсоnрадио", "WiFipoytep").
+	// Use a linear O(N) doubly-linked list of script runs with a FIFO worklist: convert a visual-homoglyph run
+	// strictly surrounded by the opposite script only when at least one adjacent opposite-script run contains a
+	// visually distinct anchor letter (never across a CamelCase segment boundary). Each merge eliminates 2 runs
+	// and converts each rune at most once, guaranteeing O(N) time and strict idempotency.
+	if uniqCyr > 0 && uniqLat > 0 {
+		runes := []rune(tok)
+		n := len(runes)
+		const (
+			scriptOther uint8 = 0
+			scriptCyr   uint8 = 1
+			scriptLat   uint8 = 2
+		)
+		type scriptRun struct {
+			start   int
+			end     int
+			sc      uint8
+			allHomo bool
+			hasUniq bool
+			prev    int
+			next    int
+			dead    bool
+		}
+		runs := make([]scriptRun, 0, 8)
+		for i := 0; i < n; {
+			var sc uint8
+			if isCyrLetter(runes[i]) {
+				sc = scriptCyr
+			} else if isLatLetter(runes[i]) {
+				sc = scriptLat
+			}
+			j := i + 1
+			for j < n {
+				var sc2 uint8
+				if isCyrLetter(runes[j]) {
+					sc2 = scriptCyr
+				} else if isLatLetter(runes[j]) {
+					sc2 = scriptLat
+				}
+				if sc2 != sc {
+					break
+				}
+				j++
+			}
+			allHomo := sc == scriptCyr || sc == scriptLat
+			hasUniq := false
+			if allHomo {
+				for k := i; k < j; k++ {
+					if sc == scriptCyr {
+						if !isVisualCyrHomoglyph(runes[k]) {
+							allHomo = false
+							hasUniq = true
+						}
+					} else {
+						if !isVisualLatHomoglyph(runes[k]) {
+							allHomo = false
+							hasUniq = true
+						}
+					}
+				}
+			}
+			idx := len(runs)
+			runs = append(runs, scriptRun{
+				start:   i,
+				end:     j,
+				sc:      sc,
+				allHomo: allHomo,
+				hasUniq: hasUniq,
+				prev:    idx - 1,
+				next:    idx + 1,
+			})
+			i = j
+		}
+		if len(runs) > 0 {
+			runs[len(runs)-1].next = -1
+		}
+
+		canFlip := func(r int) bool {
+			if r < 0 || r >= len(runs) || runs[r].dead {
+				return false
+			}
+			cur := runs[r]
+			if (cur.sc != scriptCyr && cur.sc != scriptLat) || !cur.allHomo {
+				return false
+			}
+			if cur.prev < 0 || cur.next < 0 {
+				return false
+			}
+			// Never fold across a CamelCase segment boundary (e.g. 'T' in "БрянскTоday" or 'к' before "Today").
+			if (unicode.IsLower(runes[cur.start-1]) && unicode.IsUpper(runes[cur.start])) ||
+				(unicode.IsLower(runes[cur.end-1]) && unicode.IsUpper(runes[cur.end])) {
+				return false
+			}
+			opp := scriptLat
+			if cur.sc == scriptLat {
+				opp = scriptCyr
+			}
+			left, right := runs[cur.prev], runs[cur.next]
+			if left.sc != opp || right.sc != opp {
+				return false
+			}
+			return left.hasUniq || right.hasUniq
+		}
+
+		queue := make([]int, 0, len(runs))
+		for r := 1; r+1 < len(runs); r++ {
+			if canFlip(r) {
+				queue = append(queue, r)
+			}
+		}
+
+		anyChanged := false
+		for head := 0; head < len(queue); head++ {
+			r := queue[head]
+			if !canFlip(r) {
+				continue
+			}
+			cur := &runs[r]
+			for k := cur.start; k < cur.end; k++ {
+				if cur.sc == scriptCyr {
+					runes[k] = cyrToLatHomoglyph[runes[k]]
+				} else {
+					runes[k] = latToCyrHomoglyph[runes[k]]
+				}
+			}
+			anyChanged = true
+
+			// Merge L + r + R into L in O(1) and enqueue only the newly exposed neighbors of L.
+			lIdx := cur.prev
+			rIdx := cur.next
+			nextAfter := runs[rIdx].next
+			runs[lIdx].end = runs[rIdx].end
+			runs[lIdx].hasUniq = runs[lIdx].hasUniq || runs[rIdx].hasUniq
+			runs[lIdx].allHomo = false
+			runs[lIdx].next = nextAfter
+			if nextAfter >= 0 {
+				runs[nextAfter].prev = lIdx
+			}
+			cur.dead = true
+			runs[rIdx].dead = true
+
+			if runs[lIdx].prev >= 0 && canFlip(runs[lIdx].prev) {
+				queue = append(queue, runs[lIdx].prev)
+			}
+			if nextAfter >= 0 && canFlip(nextAfter) {
+				queue = append(queue, nextAfter)
+			}
+		}
+		if !anyChanged {
+			return tok
+		}
+		return string(runes)
 	}
 
 	// Decide dominant script: unique non-homoglyph letters win; tie-break by count (prefer Cyrillic for RU units like "cм").

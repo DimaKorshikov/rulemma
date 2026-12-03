@@ -644,7 +644,7 @@ func (l *Lemmatizer) LoadTable(name string, data []byte) error {
 			return fmt.Errorf("empty or malformed table %s", clean)
 		}
 		var alt *compactStrMap
-		var altG map[string]string
+		var altG *compactStrMap
 		if cur := l.shared.morphStore.Load(); cur != nil {
 			alt = cur.altLemmas
 			altG = cur.altGenders
@@ -722,7 +722,7 @@ func (l *Lemmatizer) ensureMorph() {
 	if l.shared.fsys != nil {
 		var m *compactU32Map
 		var a *compactStrMap
-		var ag map[string]string
+		var ag *compactStrMap
 		if cur := l.shared.morphStore.Load(); cur != nil {
 			m = cur.morph
 			a = cur.altLemmas

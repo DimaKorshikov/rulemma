@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"math"
+	"sort"
 	"strconv"
 	"strings"
 	"unicode"
@@ -60,9 +61,11 @@ type paradigmRef struct {
 }
 
 type paradigmStore struct {
-	defs    []paradigmDef
-	words   *compactU32Map
-	yoSlots map[string][12]uint32 // exact per-slot rune bitmasks of 'ё' for alternating noun paradigms (Y rows)
+	defs      []paradigmDef
+	words     *compactU32Map
+	yoSlots   map[string][12]uint32 // exact per-slot rune bitmasks of 'ё' for alternating noun paradigms (Y rows)
+	revIndex  map[string][]string   // exact form-ending -> sorted distinct lemma-suffixes across all declinable noun paradigms
+	maxRevEnd int                   // max byte length of any key in revIndex
 }
 
 func packParadigmRef(pid, flags uint16) uint32 {
@@ -110,6 +113,43 @@ func loadParadigmsFS(fsys fs.FS) (*paradigmStore, string, string, error) {
 	defs := make([]paradigmDef, 1, 400)
 	words := newCompactU32Map(46000, 820*1024)
 	yoSlots := make(map[string][12]uint32, 512)
+	revSets := make(map[string]map[string]struct{}, 640)
+	lemSufIntern := make(map[string]string, 128)
+	type deferredNoun struct {
+		lemma string
+		pid   uint16
+	}
+	var deferred []deferredNoun
+
+	recordNounRev := func(lemmaBytes []byte, pid uint16) {
+		def := defs[pid]
+		if def.kind != 'N' {
+			return
+		}
+		strip := int(def.strip)
+		// Extract the last `strip` runes of lemmaBytes as lemma suffix.
+		pos := len(lemmaBytes)
+		for s := 0; s < strip && pos > 0; s++ {
+			_, sz := utf8.DecodeLastRune(lemmaBytes[:pos])
+			pos -= sz
+		}
+		lemSuf, ok := lemSufIntern[string(lemmaBytes[pos:])]
+		if !ok {
+			lemSuf = string(lemmaBytes[pos:])
+			lemSufIntern[lemSuf] = lemSuf
+		}
+		for _, end := range def.endings {
+			if end == "-" {
+				continue
+			}
+			set := revSets[end]
+			if set == nil {
+				set = make(map[string]struct{}, 4)
+				revSets[end] = set
+			}
+			set[lemSuf] = struct{}{}
+		}
+	}
 
 	sc := bufio.NewScanner(rc)
 	sc.Buffer(make([]byte, 64*1024), 1024*1024)
@@ -161,7 +201,15 @@ func loadParadigmsFS(fsys fs.FS) (*paradigmStore, string, string, error) {
 			if !ok1 || !ok2 || fl32 > 0xFFFF {
 				continue
 			}
-			words.putBytes(lemma, packParadigmRef(pid, uint16(fl32)))
+			fl := uint16(fl32)
+			words.putBytes(lemma, packParadigmRef(pid, fl))
+			if (fl&pfKindMask) == pfKindNoun && (fl&pfFixd) == 0 && pid > 0 {
+				if int(pid) < len(defs) && defs[pid].kind == 'N' {
+					recordNounRev(lemma, pid)
+				} else {
+					deferred = append(deferred, deferredNoun{lemma: string(lemma), pid: pid})
+				}
+			}
 		case 'Y':
 			// Y\t<lemma>\t<hex0>,<hex1>,...,<hex11> (exact per-slot 'ё' rune bitmasks for alternating nouns)
 			if line[1] != '\t' {
@@ -210,7 +258,25 @@ func loadParadigmsFS(fsys fs.FS) (*paradigmStore, string, string, error) {
 		return nil, "", "", fmt.Errorf("hash %s: %w", name, err)
 	}
 	words.freeze()
-	return &paradigmStore{defs: defs, words: words, yoSlots: yoSlots}, name, sumHex, nil
+	for _, dn := range deferred {
+		if int(dn.pid) < len(defs) && defs[dn.pid].kind == 'N' {
+			recordNounRev([]byte(dn.lemma), dn.pid)
+		}
+	}
+	revIndex := make(map[string][]string, len(revSets))
+	maxRevEnd := 0
+	for end, set := range revSets {
+		if len(end) > maxRevEnd {
+			maxRevEnd = len(end)
+		}
+		sufs := make([]string, 0, len(set))
+		for s := range set {
+			sufs = append(sufs, s)
+		}
+		sort.Strings(sufs)
+		revIndex[end] = sufs
+	}
+	return &paradigmStore{defs: defs, words: words, yoSlots: yoSlots, revIndex: revIndex, maxRevEnd: maxRevEnd}, name, sumHex, nil
 }
 
 func parseCaseIndex(c string) (int, bool) {
@@ -766,6 +832,18 @@ func (l *Lemmatizer) wordAdmitsLemma(low, defLm, optLemma string, optRef paradig
 	return false
 }
 
+func (l *Lemmatizer) hasAttestedNounCandidates(low string, ps *paradigmStore) bool {
+	for _, c := range l.WordCandidates(low) {
+		if c.POS != "NOUN" {
+			continue
+		}
+		if cRef, cFound := ps.getWord(c.Lemma); cFound && cRef.flags&pfKindMask == pfKindNoun {
+			return true
+		}
+	}
+	return false
+}
+
 func (l *Lemmatizer) resolveWordByOptions(low, optLemma, optGender string, ps *paradigmStore) (lm string, ref paradigmRef, found bool, ok bool) {
 	defLm := l.Word(low)
 	if optLemma != "" {
@@ -787,33 +865,64 @@ func (l *Lemmatizer) resolveWordByOptions(low, optLemma, optGender string, ps *p
 				return flm, fref, true, true
 			}
 		}
+		// Never fall through to productive OOV guessing when low already has an attested dictionary
+		// paradigm or reverse-paradigm noun candidates (e.g. inflect("сушей", ..., lemma="сушей", gender="masc")).
+		if _, defFound := ps.getWord(defLm); defFound || l.hasAttestedNounCandidates(low, ps) {
+			return "", paradigmRef{}, false, false
+		}
 		return optLemma, paradigmRef{}, false, true
 	}
 
 	// optLemma == "" && optGender != ""
+	isKnown := l.IsKnown(low)
 	defRef, defFound := ps.getWord(defLm)
 	if defFound {
 		if defRef.flags&pfKindMask == pfKindAdj {
 			return defLm, defRef, true, true
 		}
-		if defRef.flags&pfKindMask == pfKindNoun && refGender(defRef) == optGender {
+		if isKnown && defRef.flags&pfKindMask == pfKindNoun && refGender(defRef) == optGender {
 			return defLm, defRef, true, true
 		}
 	}
+	hasAttestedCand := false
+	matchedLm := ""
+	var matchedRef paradigmRef
+	matchedCount := 0
 	for _, c := range l.WordCandidates(low) {
 		if c.POS != "NOUN" {
 			continue
 		}
-		if cRef, cFound := ps.getWord(c.Lemma); cFound && cRef.flags&pfKindMask == pfKindNoun && refGender(cRef) == optGender {
-			return c.Lemma, cRef, true, true
+		if cRef, cFound := ps.getWord(c.Lemma); cFound && cRef.flags&pfKindMask == pfKindNoun {
+			hasAttestedCand = true
+			if refGender(cRef) == optGender {
+				if isKnown {
+					return c.Lemma, cRef, true, true
+				}
+				if matchedCount == 0 || c.Lemma != matchedLm {
+					matchedCount++
+					if matchedCount == 1 {
+						matchedLm, matchedRef = c.Lemma, cRef
+					}
+				}
+			}
+		}
+	}
+	if !isKnown {
+		if matchedCount == 1 {
+			return matchedLm, matchedRef, true, true
+		}
+		if matchedCount >= 2 {
+			// Ambiguity among multiple same-gender attested OOV paradigms (e.g. "сушей" -> суша/сушь,
+			// "калам" -> кал/калам, "печений" -> печение/печенье) is NOT resolved by Gender alone.
+			return "", paradigmRef{}, false, false
 		}
 	}
 	if flm, fref, fok := l.findFixedGenderCandidate(low, "", optGender); fok {
 		return flm, fref, true, true
 	}
-	// If the word is not in the base paradigm dictionary at all (hyphenated, compound, or productive OOV),
-	// allow caller to resolve via compound/productive fallbacks and validate gender there.
-	if !defFound {
+	// If the word is not in the base paradigm dictionary and has no attested paradigm candidates
+	// (e.g. hyphenated, compound, or productive OOV), allow compound/productive fallbacks with gender validation.
+	if !defFound && !hasAttestedCand {
 		return defLm, paradigmRef{}, false, true
 	}
 	return "", paradigmRef{}, false, false
@@ -824,6 +933,28 @@ func (l *Lemmatizer) resolveWordByOptions(low, optLemma, optGender string, ps *p
 // Indeclinable (Fixd), pluralia tantum (Pltm), singularia tantum (Sgtm), Latin tokens, and SKU codes are protected.
 func (l *Lemmatizer) Inflect(word, targetCase, targetNumber string) (string, bool) {
 	return l.InflectWithOptions(word, targetCase, targetNumber, InflectOptions{})
+}
+
+// resolveUniqueReverseParadigm resolves an OOV pure-Cyrillic inflected noun form ("мэру", "напоминаний")
+// when reverse paradigm lookup yields a single unambiguous attested noun paradigm.
+// When multiple attested noun paradigms match ("папах", "печений", "сушей", "бриджей"), it reports
+// ambiguous=true so callers do not fall through to productive OOV guessing.
+func (l *Lemmatizer) resolveUniqueReverseParadigm(low string, ps *paradigmStore) (string, paradigmRef, bool, bool) {
+	if l.IsKnown(low) {
+		return "", paradigmRef{}, false, false
+	}
+	_, revLm, revCands, ok := l.inferFromParadigmReverse(low)
+	if !ok {
+		return "", paradigmRef{}, false, false
+	}
+	if len(revCands) != 1 {
+		return "", paradigmRef{}, false, true
+	}
+	ref, found := ps.getWord(revLm)
+	if !found {
+		return "", paradigmRef{}, false, false
+	}
+	return revLm, ref, true, false
 }
 
 // InflectWithOptions inflects a single Russian noun or adjective/participle while applying optional
@@ -864,6 +995,15 @@ func (l *Lemmatizer) InflectWithOptions(word, targetCase, targetNumber string, o
 	} else {
 		lm = defLm
 		ref, found = ps.getWord(lm)
+		if !found || !l.IsKnown(low) {
+			revLm, revRef, okR, ambigR := l.resolveUniqueReverseParadigm(low, ps)
+			if ambigR {
+				return trimmed, false
+			}
+			if !found && okR {
+				lm, ref, found = revLm, revRef, true
+			}
+		}
 	}
 
 	if !found {
@@ -1115,6 +1255,7 @@ type phraseTokMeta struct {
 	isN          bool
 	isSubxMod    bool // feminine/neuter substantivized noun acting as adjective before a nominative head noun
 	prodIsPl     bool // productive OOV noun detected in plural surface form
+	revAmbig     bool // ambiguous OOV reverse-paradigm noun requiring explicit disambiguation options
 }
 
 // analyzePhraseSpan identifies the active Russian noun-phrase span ([Adj/Part*] + HeadNoun + [post-Adj*])
@@ -1146,7 +1287,18 @@ func (l *Lemmatizer) analyzePhraseSpan(fields []string, ps *paradigmStore) (meta
 		}
 		lm := l.Word(low)
 		ref, hasP := ps.getWord(lm)
-		if !hasP && strings.ContainsRune(low, '-') {
+		revAmbig := false
+		if !hasP || !l.IsKnown(low) {
+			revLm, revRef, okR, ambigR := l.resolveUniqueReverseParadigm(low, ps)
+			if ambigR {
+				ref = paradigmRef{}
+				hasP = false
+				revAmbig = true
+			} else if !hasP && okR {
+				lm, ref, hasP = revLm, revRef, true
+			}
+		}
+		if !hasP && !revAmbig && strings.ContainsRune(low, '-') {
 			if href, ok := l.hyphenatedNounMeta(low, ps); ok {
 				ref = href
 				hasP = true
@@ -1154,21 +1306,21 @@ func (l *Lemmatizer) analyzePhraseSpan(fields []string, ps *paradigmStore) (meta
 		}
 		compoundTail := ""
 		prodIsPl := false
-		if !hasP {
+		if !hasP && !revAmbig {
 			if _, tail, cref, ok := l.splitCompoundPrefixNoun(low, ps); ok {
 				ref = cref
 				hasP = true
 				compoundTail = tail
 			}
 		}
-		if !hasP {
+		if !hasP && !revAmbig {
 			if _, tail, iref, ok := l.splitInterfixCompoundNoun(low, ps); ok {
 				ref = iref
 				hasP = true
 				compoundTail = tail
 			}
 		}
-		if !hasP {
+		if !hasP && !revAmbig {
 			if pm, ok := l.inferProductiveNoun(f, low); ok {
 				ref = pm.ref
 				hasP = true
@@ -1183,8 +1335,9 @@ func (l *Lemmatizer) analyzePhraseSpan(fields []string, ps *paradigmStore) (meta
 			ref:          ref,
 			hasP:         hasP,
 			isAdj:        hasP && (ref.flags&pfKindMask == pfKindAdj),
-			isN:          hasP && (ref.flags&pfKindMask == pfKindNoun),
+			isN:          revAmbig || (hasP && (ref.flags&pfKindMask == pfKindNoun)),
 			prodIsPl:     prodIsPl,
+			revAmbig:     revAmbig,
 		}
 		metas[i] = m
 
@@ -1419,15 +1572,20 @@ func (l *Lemmatizer) InflectPhraseWithOptions(phrase, targetCase, targetNumber s
 	head := metas[headIdx]
 	headOverridden := false
 	headOpts := opts
+	if head.revAmbig && optLemma == "" && optGender == "" {
+		return phrase, false
+	}
 	if optLemma != "" || optGender != "" {
 		rLm, rRef, rFound, rOK := l.resolveWordByOptions(head.low, optLemma, optGender, ps)
-		if !rOK {
+		if !rOK || (head.revAmbig && !rFound) {
 			return phrase, false
 		}
 		if rFound {
-			headOverridden = rLm != head.lemma
+			headOverridden = rLm != head.lemma || head.revAmbig
 			head.lemma = rLm
 			head.ref = rRef
+			head.hasP = true
+			head.revAmbig = false
 			head.isAdj = rRef.flags&pfKindMask == pfKindAdj
 			head.isN = rRef.flags&pfKindMask == pfKindNoun
 			headOpts = InflectOptions{Lemma: rLm, Gender: optGender}
@@ -1557,6 +1715,15 @@ func (l *Lemmatizer) AllForms(word string) []string {
 	low := normYo(strings.ToLower(trimmed))
 	lm := l.Word(low)
 	ref, found := ps.getWord(lm)
+	if !found || !l.IsKnown(low) {
+		revLm, revRef, okR, ambigR := l.resolveUniqueReverseParadigm(low, ps)
+		if ambigR {
+			return nil
+		}
+		if !found && okR {
+			lm, ref, found = revLm, revRef, true
+		}
+	}
 	if !found {
 		if strings.ContainsRune(low, '-') {
 			if _, _, ok := splitTwoPartHyphenNoun(low); ok {
@@ -1742,10 +1909,11 @@ func (l *Lemmatizer) agreeHeadForm(head phraseTokMeta, headGender, bucket string
 				}
 			case "радиан", "стерадиан", "карат", "люмен", "кулон", "сименс", "зиверт",
 				"электронвольт", "миллиграмм", "микрограмм",
-				"мегабайт", "терабайт", "килобайт", "петабайт",
-				"мегабит", "терабит", "килобит",
-				"гигагерц", "мегагерц", "килогерц",
-				"гигаватт", "мегаватт", "милливатт", "миллибар":
+				"байт", "килобайт", "мегабайт", "гигабайт", "терабайт", "петабайт",
+				"бит", "килобит", "мегабит", "гигабит", "терабит",
+				"нит", "герц", "килогерц", "мегагерц", "гигагерц",
+				"ватт", "милливатт", "мегаватт", "гигаватт",
+				"вольт", "ампер", "миллибар":
 				return matchCasing(head.orig, head.lemma), true
 			}
 			targetCase, targetNum = "gent", "plur"
@@ -1828,14 +1996,19 @@ func (l *Lemmatizer) AgreeNumberWithOptions(n float64, phrase string, opts Infle
 
 	head := metas[headIdx]
 	headOpts := InflectOptions{}
+	if head.revAmbig && optLemma == "" && optGender == "" {
+		return numStr + " " + trimmed
+	}
 	if optLemma != "" || optGender != "" {
 		rLm, rRef, rFound, rOK := l.resolveWordByOptions(head.low, optLemma, optGender, ps)
-		if !rOK {
+		if !rOK || (head.revAmbig && !rFound) {
 			return numStr + " " + trimmed
 		}
 		if rFound {
 			head.lemma = rLm
 			head.ref = rRef
+			head.hasP = true
+			head.revAmbig = false
 			head.isAdj = rRef.flags&pfKindMask == pfKindAdj
 			head.isN = rRef.flags&pfKindMask == pfKindNoun
 			headOpts = InflectOptions{Lemma: rLm, Gender: optGender}

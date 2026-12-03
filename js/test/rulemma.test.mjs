@@ -555,3 +555,88 @@ test("v0.6.2 homonym disambiguation, analyze flags (in_vocab/has_yo/yo_ambiguous
     lem.close();
   }
 });
+
+test("v0.6.3 verb morphology, reverse paradigm lookup, counting units, and hybrid homoglyphs", async () => {
+  const lem = await createRuLemma({ tables: "full" });
+  try {
+    assert.equal(lem.analyze("оспорить").pos, "INFN");
+    assert.equal(lem.analyze("стоило").pos, "VERB");
+    assert.equal(lem.analyze("встала").pos, "VERB");
+    assert.equal(lem.analyze("подешевела").pos, "VERB");
+    assert.notEqual(lem.analyze("задеплоила").pos, "NOUN");
+    assert.equal(lem.analyze("задеплоиться").pos, "INFN");
+    assert.equal(lem.analyze("пофиксилась").pos, "VERB");
+    assert.equal(lem.analyze("биокапсула").pos, "NOUN");
+    assert.equal(lem.analyze("мини-метла").pos, "NOUN");
+
+    const parakh = lem.analyze("парах");
+    assert.equal(parakh.in_vocab, true);
+    assert.equal(parakh.is_homonym, true);
+    assert.ok(parakh.candidates.some((c) => c.lemma === "пара" && c.gender === "femn"));
+    assert.ok(parakh.candidates.some((c) => c.lemma === "пар" && c.gender === "masc"));
+
+    const avataru = lem.analyze("аватару");
+    assert.ok(avataru.candidates.some((c) => c.lemma === "аватар" && c.gender === "masc"));
+    assert.ok(avataru.candidates.some((c) => c.lemma === "аватара" && c.gender === "femn"));
+
+    const rev = lem.analyze("тестировщика");
+    assert.equal(rev.known, true);
+    assert.equal(rev.lemma, "тестировщик");
+    assert.equal(rev.gender, "masc");
+    assert.equal(lem.agreeNumber(5, "мэру"), "5 мэров");
+
+    const papah = lem.analyze("папах");
+    assert.equal(papah.is_homonym, true);
+    assert.ok(papah.candidates.some((c) => c.lemma === "папа" && c.gender === "masc"));
+    assert.ok(papah.candidates.some((c) => c.lemma === "папаха" && c.gender === "femn"));
+    assert.deepEqual(lem.inflect("папах", "nomn", "sing"), { result: "папах", changed: false });
+    assert.deepEqual(lem.inflect("папах", "nomn", "sing", { lemma: "папаха" }), { result: "папаха", changed: true });
+
+    const pech = lem.analyze("печений");
+    assert.equal(pech.is_homonym, true);
+    assert.ok(pech.candidates.some((c) => c.lemma === "печение"));
+    assert.ok(pech.candidates.some((c) => c.lemma === "печенье"));
+    assert.deepEqual(lem.inflect("сушей", "gent", "plur"), { result: "сушей", changed: false });
+    assert.deepEqual(lem.inflect("сушей", "datv", "sing", { gender: "masc" }), { result: "сушей", changed: false });
+    assert.deepEqual(lem.inflect("сушей", "datv", "sing", { lemma: "сушей", gender: "masc" }), { result: "сушей", changed: false });
+    assert.deepEqual(lem.inflect("медей", "datv", "sing", { gender: "masc" }), { result: "медей", changed: false });
+    assert.deepEqual(lem.inflect("медей", "datv", "sing", { lemma: "медей", gender: "masc" }), { result: "медей", changed: false });
+
+    const kalam = lem.analyze("калам");
+    assert.equal(kalam.is_homonym, true);
+    assert.ok(kalam.candidates.some((c) => c.lemma === "кал"));
+    assert.ok(kalam.candidates.some((c) => c.lemma === "калам"));
+    assert.deepEqual(lem.inflect("калам", "datv", "sing"), { result: "калам", changed: false });
+    assert.deepEqual(lem.inflect("калам", "datv", "sing", { lemma: "калам" }), { result: "каламу", changed: true });
+    assert.deepEqual(lem.inflectPhrase("древний калам", "datv", "sing"), { result: "древний калам", changed: false });
+    assert.deepEqual(lem.inflectPhrase("древний калам", "datv", "sing", { lemma: "калам" }), { result: "древнему каламу", changed: true });
+    assert.equal(lem.agreeNumber(5, "древний калам"), "5 древний калам");
+    assert.equal(lem.agreeNumber(5, "древний калам", { lemma: "калам" }), "5 древних каламов");
+    assert.deepEqual(lem.inflect("сушей", "nomn", "sing", { gender: "femn" }), { result: "сушей", changed: false });
+    assert.deepEqual(lem.inflectPhrase("новые сушей", "nomn", "sing", { gender: "femn" }), { result: "новые сушей", changed: false });
+    assert.deepEqual(lem.inflect("калам", "datv", "sing", { gender: "masc" }), { result: "калам", changed: false });
+    assert.deepEqual(lem.inflect("бриджей", "datv", "sing", { gender: "masc" }), { result: "бриджу", changed: true });
+
+    assert.equal(lem.agreeNumber(32, "фьючерс"), "32 фьючерса");
+    assert.equal(lem.agreeNumber(32, "фьючерса"), "32 фьючерса");
+    assert.equal(lem.agreeNumber(140, "нит"), "140 нит");
+    assert.equal(lem.agreeNumber(5, "бит"), "5 бит");
+    assert.equal(lem.agreeNumber(24, "бит"), "24 бита");
+    assert.equal(lem.analyze("фильтруемость").in_vocab, true);
+    assert.equal(lem.lemmatize("план воспитательной работы школы фгос"), "план воспитательный работа школа фгос");
+
+    assert.equal(lem.normalizeHomoglyphs("MusikФет"), "MusikФет");
+    assert.equal(lem.normalizeHomoglyphs("БрянскToday"), "БрянскToday");
+    assert.equal(lem.normalizeHomoglyphs("iconрадио"), "iconрадио");
+    assert.equal(lem.normalizeHomoglyphs("WiFiроутер"), "WiFiроутер");
+    assert.equal(lem.normalizeHomoglyphs("ательеprogoroduhta"), "ательеprogoroduhta");
+    assert.equal(lem.normalizeHomoglyphs("БрянcкToday"), "БрянскToday");
+    assert.equal(lem.normalizeHomoglyphs("БрянскTоday"), "БрянскToday");
+    assert.equal(lem.normalizeHomoglyphs("БрянcоcкToday"), "БрянсоскToday");
+    assert.equal(lem.normalizeHomoglyphs("ноутбуk"), "ноутбук");
+    assert.equal(lem.normalizeHomoglyphs("ноутбуk\u0130day"), "ноутбук\u0130day");
+    assert.equal(lem.normalizeHomoglyphs("intеl"), "intel");
+  } finally {
+    lem.close();
+  }
+});
