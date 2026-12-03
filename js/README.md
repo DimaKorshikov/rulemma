@@ -2,7 +2,7 @@
 
 Быстрый словарный движок морфологии русского языка на базе Go WebAssembly для **Node.js 18+**, браузеров и Web Workers — без внешних зависимостей, без `node-gyp` и без вызова сторонних консольных утилит.
 
-Поведение, словари (`226 148` словоформ, `74 431` форма прилагательных, `139 754` морфологических записи, `46 184` записи парадигм склонения) и контрольный отпечаток `fingerprint()` полностью совпадают с Go-ядром и Python-пакетом `rulemma`.
+Поведение, словари (`226 326` словоформ, `74 451` форма прилагательных, `140 320` морфологических записей, `46 194` записи парадигм склонения) и контрольный отпечаток `fingerprint()` полностью совпадают с Go-ядром и Python-пакетом `rulemma`.
 
 ## Установка
 
@@ -34,11 +34,17 @@ try {
   console.log(lem.agreeNumber(5, "cd-проигрыватель"));
   // -> "5 cd-проигрывателей"
 
+  // Явный выбор леммы и рода для омонимов ("пар" vs "пара")
+  console.log(lem.agreeNumber(55, "пар"));                              // -> "55 пар"
+  console.log(lem.agreeNumber(55, "пар", { lemma: "пар" }));            // -> "55 паров"
+  console.log(lem.agreeNumber(2, "новых пар", { gender: "femn" }));     // -> "2 новые пары"
+  console.log(lem.inflect("пар", "gent", "plur", { lemma: "пара" }));   // -> { result: "пар", changed: true }
+
   console.log(lem.agreeAdjective("оцинкованный", "Маркер-краска").result);
   // -> "оцинкованный"
 
-  console.log(lem.analyze("пил"));
-  // -> { word: "пил", lemma: "пить", pos: "VERB", is_homonym: true, candidates: [...] }
+  console.log(lem.analyze("сложенный"));
+  // -> { word: "сложенный", lemma: "сложенный", in_vocab: true, known: true, has_yo: true, yo_ambiguous: true, ... }
 } finally {
   lem.close();
 }

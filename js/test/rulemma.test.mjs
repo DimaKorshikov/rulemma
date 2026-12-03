@@ -466,3 +466,92 @@ test("backward-compatible legacy global singleton API", async () => {
   assert.equal(infResp.ok, true);
   assert.equal(infResp.data.result, "подставку для турки");
 });
+
+test("v0.6.2 homonym disambiguation, analyze flags (in_vocab/has_yo/yo_ambiguous), and modern lexicon", async () => {
+  const lem = await createRuLemma({ tables: "full" });
+  try {
+    assert.equal(lem.agreeNumber(55, "пар"), "55 пар");
+    assert.equal(lem.agreeNumber(55, "водяной пар"), "55 водяных паров");
+    assert.equal(lem.agreeNumber(55, "пар", { lemma: "пар" }), "55 паров");
+    assert.equal(lem.agreeNumber(55, "пар", { gender: "masc" }), "55 паров");
+    assert.equal(lem.agreeNumber(2, "пар", { lemma: "пара" }), "2 пары");
+    assert.equal(lem.agreeNumber(2, "новых пар", { gender: "femn" }), "2 новые пары");
+
+    assert.deepEqual(lem.inflect("пар", "gent", "plur", { lemma: "пара" }), { result: "пар", changed: true });
+    assert.deepEqual(lem.inflect("пар", "gent", { gender: "femn" }), { result: "пар", changed: true });
+    assert.deepEqual(lem.inflect("грейс", "gent", "sing", { gender: "femn" }), { result: "грейс", changed: true });
+    assert.deepEqual(lem.inflect("стол", "gent", { lemma: "кошка" }), { result: "стол", changed: false });
+    assert.deepEqual(lem.inflect("киловатт-час", "gent", "sing", { gender: "masc" }), {
+      result: "киловатт-часа",
+      changed: true,
+    });
+    assert.deepEqual(lem.inflect("USB-кабель", "gent", "sing", { gender: "masc" }), {
+      result: "USB-кабеля",
+      changed: true,
+    });
+    assert.deepEqual(lem.inflect("сплит-система", "gent", "sing", { gender: "femn" }), {
+      result: "сплит-системы",
+      changed: true,
+    });
+    assert.deepEqual(lem.inflect("USB-кабелей", "datv", { lemma: "USB-кабель" }), {
+      result: "USB-кабелям",
+      changed: true,
+    });
+    assert.deepEqual(lem.inflect("киловатт-часов", "datv", { lemma: "киловатт-час" }), {
+      result: "киловатт-часам",
+      changed: true,
+    });
+    assert.deepEqual(lem.inflectPhrase("новый пар", "accs", "sing", { gender: "femn" }), {
+      result: "новую пару",
+      changed: true,
+    });
+    assert.deepEqual(lem.inflectPhrase("яркая красная", "gent", { lemma: "красный" }), {
+      result: "яркая красная",
+      changed: false,
+    });
+    assert.deepEqual(lem.inflectPhrase("новый стол", "gent", { lemma: "зззххх" }), {
+      result: "новый стол",
+      changed: false,
+    });
+    assert.equal(lem.agreeNumber(5, "новый стол", { lemma: "кошка" }), "5 новый стол");
+    assert.equal(lem.agreeNumber(5, "киловатт-час", { gender: "masc" }), "5 киловатт-часов");
+
+    const dongle = lem.analyze("донгл");
+    assert.equal(dongle.in_vocab, true);
+    assert.equal(dongle.known, true);
+    assert.equal(dongle.pos, "NOUN");
+    assert.equal(dongle.gender, "masc");
+
+    const grace = lem.analyze("грейс");
+    assert.equal(grace.in_vocab, true);
+    assert.equal(grace.known, true);
+    assert.equal(grace.pos, "NOUN");
+    assert.equal(grace.gender, "masc");
+    assert.equal(grace.is_homonym, true);
+    assert.ok(grace.candidates.some((c) => c.lemma === "грейс" && c.gender === "masc"));
+    assert.ok(grace.candidates.some((c) => c.lemma === "грейс" && c.gender === "femn"));
+
+    const slozh = lem.analyze("сложенный");
+    assert.equal(slozh.has_yo, true);
+    assert.equal(slozh.yo_ambiguous, true);
+
+    const chetv = lem.analyze("четвертую");
+    assert.equal(chetv.has_yo, true);
+    assert.equal(chetv.yo_ambiguous, true);
+
+    const miniMel = lem.analyze("мини-мел");
+    assert.equal(Boolean(miniMel.has_yo), false);
+    assert.equal(Boolean(miniMel.yo_ambiguous), false);
+
+    const elka = lem.analyze("елка");
+    assert.equal(elka.has_yo, true);
+    assert.equal(Boolean(elka.yo_ambiguous), false);
+
+    assert.equal(lem.word("ритейлеры"), "ритейлер");
+    assert.equal(lem.word("ретейлеры"), "ретейлер");
+    assert.equal(lem.word("фитинговых"), "фитинговый");
+    assert.equal(lem.word("задвоился"), "задвоиться");
+  } finally {
+    lem.close();
+  }
+});

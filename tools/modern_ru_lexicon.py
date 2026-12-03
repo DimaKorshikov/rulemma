@@ -123,6 +123,10 @@ MODERN_OC_FORCE_FORMS: frozenset[str] = frozenset({
     "дискошар", "дискошара", "дискошары", "дискошаров",
     "антицарапин", "антицарапина", "антицарапины", "антицарапинов",
     "гуаша", "киноа", "маршмеллоу", "васаби", "укулеле", "песто", "багги", "гриссини", "дзюдоги", "тахини", "фрисби",
+    # v0.6.2: modern finance/retail/IT/construction terms (preserve femn Name homonym for грейс in alt_lemmas)
+    "грейс", "грейса", "грейсу", "грейсом", "грейсе", "грейсы", "грейсов", "грейсам", "грейсами", "грейсах",
+    "ритейлер", "ритейлера", "ритейлеру", "ритейлером", "ритейлере", "ритейлеры", "ритейлеров", "ритейлерам", "ритейлерами", "ритейлерах",
+    "ретейлер", "ретейлера", "ретейлеру", "ретейлером", "ретейлере", "ретейлеры", "ретейлеров", "ретейлерам", "ретейлерами", "ретейлерах",
 })
 
 
@@ -707,6 +711,14 @@ MODERN_NOUNS: tuple[ModernNounSpec, ...] = (
     ModernNounSpec("фрисби", "neut", kind="fixd", force=True),
     ModernNounSpec("маньхуа", "neut", kind="fixd", force=True),
     ModernNounSpec("электропиано", "neut", kind="fixd", force=True),
+    # v0.6.2: verified modern general-language nouns (IT, finance, retail, construction)
+    ModernNounSpec("донгл", "masc", force=True),
+    ModernNounSpec("грейс", "masc", force=True),
+    ModernNounSpec("ритейлер", "masc", anim=True, force=True),
+    ModernNounSpec("ретейлер", "masc", anim=True, force=True),
+    ModernNounSpec("даркстор", "masc", force=True),
+    ModernNounSpec("вентзазор", "masc", force=True),
+    ModernNounSpec("рассинхронизация", "femn", force=True),
 )
 
 # --- 2. Modern Adjectives (full 26-slot declension + adj_forms agreement) ---
@@ -799,6 +811,12 @@ MODERN_ADJS: tuple[ModernAdjSpec, ...] = (
     ModernAdjSpec("липоевый", force=True),
     ModernAdjSpec("койевый", force=True),
     ModernAdjSpec("холлофайберовый", force=True),
+    # v0.6.2: verified modern general-language adjectives & full participles
+    ModernAdjSpec("фитинговый", force=True),
+    ModernAdjSpec("акционный", force=True),
+    ModernAdjSpec("стриминговый", force=True),
+    ModernAdjSpec("предзаполненный", force=True),
+    ModernAdjSpec("задвоенный", force=True),
 )
 
 # --- 3. Modern Verbs (regular Russian conjugation generator -> lemmas & morph) ---
@@ -994,6 +1012,10 @@ MODERN_VERBS: tuple[ModernVerbSpec, ...] = (
     ModernVerbSpec("дистанцироваться", "ovat", refl=True, force=True),
     ModernVerbSpec("пшикать", "at", force=True),
     ModernVerbSpec("пшикнуть", "nut", force=True),
+    # v0.6.2: verified modern general-language verbs
+    ModernVerbSpec("задвоить", "it", extra_forms=("задвоен", "задвоена", "задвоено", "задвоены"), force=True),
+    ModernVerbSpec("задвоиться", "it", refl=True, force=True),
+    ModernVerbSpec("предзаполнить", "it", extra_forms=("предзаполнен", "предзаполнена", "предзаполнено", "предзаполнены"), force=True),
 )
 
 # --- 4. Modern Invariables (adverbs, particles, interjections, colloquial markers) ---

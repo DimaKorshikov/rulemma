@@ -644,11 +644,13 @@ func (l *Lemmatizer) LoadTable(name string, data []byte) error {
 			return fmt.Errorf("empty or malformed table %s", clean)
 		}
 		var alt *compactStrMap
+		var altG map[string]string
 		if cur := l.shared.morphStore.Load(); cur != nil {
 			alt = cur.altLemmas
+			altG = cur.altGenders
 		}
 		l.shared.tableSHAMu.Lock()
-		l.shared.morphStore.Store(&morphStore{morph: m, altLemmas: alt})
+		l.shared.morphStore.Store(&morphStore{morph: m, altLemmas: alt, altGenders: altG})
 		l.shared.morphTried.Store(true)
 		if l.shared.tableSHA == nil {
 			l.shared.tableSHA = make(map[string]string, 8)
@@ -659,7 +661,7 @@ func (l *Lemmatizer) LoadTable(name string, data []byte) error {
 	case "alt_lemmas":
 		l.shared.morphMu.Lock()
 		defer l.shared.morphMu.Unlock()
-		a, _, _, err := loadAltLemmasFS(mfs)
+		a, ag, _, _, err := loadAltLemmasFS(mfs)
 		if err != nil {
 			return err
 		}
@@ -671,7 +673,7 @@ func (l *Lemmatizer) LoadTable(name string, data []byte) error {
 			m = cur.morph
 		}
 		l.shared.tableSHAMu.Lock()
-		l.shared.morphStore.Store(&morphStore{morph: m, altLemmas: a})
+		l.shared.morphStore.Store(&morphStore{morph: m, altLemmas: a, altGenders: ag})
 		l.shared.altTried.Store(true)
 		if l.shared.tableSHA == nil {
 			l.shared.tableSHA = make(map[string]string, 8)
@@ -720,9 +722,11 @@ func (l *Lemmatizer) ensureMorph() {
 	if l.shared.fsys != nil {
 		var m *compactU32Map
 		var a *compactStrMap
+		var ag map[string]string
 		if cur := l.shared.morphStore.Load(); cur != nil {
 			m = cur.morph
 			a = cur.altLemmas
+			ag = cur.altGenders
 		}
 		if needMorph && m == nil {
 			if loaded, fname, sum, err := loadMorphFS(l.shared.fsys); err == nil && loaded != nil && loaded.Len() > 0 {
@@ -734,16 +738,17 @@ func (l *Lemmatizer) ensureMorph() {
 			}
 		}
 		if needAlt && a == nil {
-			if loaded, fname, sum, err := loadAltLemmasFS(l.shared.fsys); err == nil && loaded != nil && loaded.Len() > 0 {
+			if loaded, loadedG, fname, sum, err := loadAltLemmasFS(l.shared.fsys); err == nil && loaded != nil && loaded.Len() > 0 {
 				if l.shared.verifyLazyTable("alt_lemmas", fname, sum) {
 					a = loaded
+					ag = loadedG
 				}
 			} else {
 				l.shared.clearTableSHA("alt_lemmas")
 			}
 		}
 		if m != nil || a != nil {
-			l.shared.morphStore.Store(&morphStore{morph: m, altLemmas: a})
+			l.shared.morphStore.Store(&morphStore{morph: m, altLemmas: a, altGenders: ag})
 		}
 	}
 	if needMorph {

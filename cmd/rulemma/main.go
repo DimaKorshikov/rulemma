@@ -91,7 +91,7 @@ Usage:
   rulemma bench     --in FILE [--data DIR] [--overrides FILE] [--mode text|key|semkey|both|all|norm] [--profile default|technical] [--stopwords FILE|none|w1,w2] [--workers N]
   rulemma seoname   --in PRODUCTS.csv --out RESULT.csv [--data DIR] [--overrides FILE] [--workers N]
   rulemma analyze   [--data DIR] [--overrides FILE] [WORD ...]
-  rulemma inflect   [--data DIR] [--overrides FILE] --case gent [--number sing|plur] [PHRASE ...]`)
+  rulemma inflect   [--data DIR] [--overrides FILE] --case gent [--number sing|plur] [--lemma LEMMA] [--gender masc|femn|neut] [PHRASE ...]`)
 }
 
 type multiFlag []string
@@ -803,11 +803,14 @@ func cmdInflect(args []string) {
 	fs.Var(&overrides, "overrides", "Optional extra overrides TSV/TSV.GZ (repeatable)")
 	targetCase := fs.String("case", "gent", "Target case: nomn | gent | datv | accs | ablt | loct")
 	targetNum := fs.String("number", "", "Optional target number: sing | plur")
+	optLemma := fs.String("lemma", "", "Optional explicit lemma for homonym disambiguation")
+	optGender := fs.String("gender", "", "Optional explicit gender: masc | femn | neut")
 	fs.Parse(args)
 
 	lem, _ := mustLoad(*dataDir, overrides)
+	opts := rulemma.InflectOptions{Lemma: *optLemma, Gender: *optGender}
 	processOne := func(s string) {
-		res, _ := lem.InflectPhrase(s, *targetCase, *targetNum)
+		res, _ := lem.InflectPhraseWithOptions(s, *targetCase, *targetNum, opts)
 		fmt.Println(res)
 	}
 	if fs.NArg() > 0 {

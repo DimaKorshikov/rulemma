@@ -5,23 +5,23 @@
 
 | Библиотека | Архитектура и лицензия | Общий RU | E-Commerce | Дедупликация F1 | Холодный старт | Пик RSS RAM | 1 запрос | Батч из Python |
 |---|---|---:|---:|---:|---:|---:|---:|---:|
-| **[rulemma](../README.md) 0.6.1 (Go CGO)** | Словарь + правила (Go, MIT) | 99.2% | 100.0% | 100.0% (FP=0) | 58 мс | 73.1 МБ | 139.9 мкс | **739,702 запр/с** |
-| **[pymorphy3](https://github.com/no-plagiarism/pymorphy3) (без кэша)** | OpenCorpora FST (Python, MIT) | 94.7% | 41.7% | 18.2% (FP=0) | 40 мс | 45.5 МБ | 400.4 мкс | **2,497 запр/с** |
-| **[pymorphy3](https://github.com/no-plagiarism/pymorphy3) (`lru_cache` 200k)** | OpenCorpora FST + кэш (Python, MIT) | 94.7% | 41.7% | 18.2% (FP=0) | 40 мс | 45.5 МБ | 4.9 мкс | **202,219 запр/с** |
-| **[mawo-pymorphy3](https://pypi.org/project/mawo-pymorphy3/)** | Форк pymorphy3 (Python, MIT) | 81.2% | 76.7% | 14.0% (FP=0) | 32 мс | 41.2 МБ | 500.0 мкс | **2,259 запр/с** |
-| **[SteosMorphy](https://github.com/SteosOfficial/SteosMorphy-py) (Go `ctypes`)** | Go DAWG + JSON ctypes (MIT) | 84.2% | 76.7% | 18.2% (FP=0) | 275 мс | 535.5 МБ | 3,132.5 мкс | **833 запр/с** |
-| **[Natasha](https://github.com/natasha/natasha) ([Slovnet](https://github.com/natasha/slovnet))** | Нейросеть POS + OpenCorpora (MIT) | 95.5% | 74.2% | 13.6% (FP=1) | 360 мс | 234.7 МБ | 711.1 мкс | **1,406 запр/с** |
-| **[simplemma](https://github.com/adbar/simplemma) (`ru`)** | Словарь + правила (Python, MIT) | 93.2% | 90.0% | 14.0% (FP=0) | 842 мс | 163.8 МБ | 4.4 мкс | **225,090 запр/с** |
-| **[pymystem3](https://github.com/nlpub/pymystem3) ([Яндекс MyStem](https://yandex.ru/dev/mystem/))** | C++ бинарник (проприетарный) | 92.5% | 89.2% | 22.2% (FP=0) | 411 мс | 33.8 МБ | 131.9 мкс | **7,867 запр/с** |
-| **[SnowballStemmer](https://github.com/snowballstem/snowball) (`ru`)** | Стеммер (Python, BSD-3) | 16.5% | 49.2% | 29.2% (FP=1) | 0 мс | 21.8 МБ | 111.4 мкс | **8,974 запр/с** |
+| **[rulemma](../README.md) 0.6.2 (Go CGO)** | Словарь + правила (Go, MIT) | 99.2% | 100.0% | 100.0% (FP=0) | 69 мс | 75.5 МБ | 148.5 мкс | **617,272 запр/с** |
+| **[pymorphy3](https://github.com/no-plagiarism/pymorphy3) (без кэша)** | OpenCorpora FST (Python, MIT) | 94.7% | 41.7% | 18.2% (FP=0) | 43 мс | 45.7 МБ | 387.8 мкс | **2,578 запр/с** |
+| **[pymorphy3](https://github.com/no-plagiarism/pymorphy3) (`lru_cache` 200k)** | OpenCorpora FST + кэш (Python, MIT) | 94.7% | 41.7% | 18.2% (FP=0) | 43 мс | 45.7 МБ | 5.0 мкс | **199,427 запр/с** |
+| **[mawo-pymorphy3](https://pypi.org/project/mawo-pymorphy3/)** | Форк pymorphy3 (Python, MIT) | 81.2% | 76.7% | 14.0% (FP=0) | 28 мс | 41.6 МБ | 444.8 мкс | **2,250 запр/с** |
+| **[SteosMorphy](https://github.com/SteosOfficial/SteosMorphy-py) (Go `ctypes`)** | Go DAWG + JSON ctypes (MIT) | 84.2% | 76.7% | 18.2% (FP=0) | 306 мс | 518.3 МБ | 2,988.3 мкс | **815 запр/с** |
+| **[Natasha](https://github.com/natasha/natasha) ([Slovnet](https://github.com/natasha/slovnet))** | Нейросеть POS + OpenCorpora (MIT) | 95.5% | 74.2% | 13.6% (FP=1) | 695 мс | 234.2 МБ | 740.0 мкс | **1,351 запр/с** |
+| **[simplemma](https://github.com/adbar/simplemma) (`ru`)** | Словарь + правила (Python, MIT) | 93.2% | 90.0% | 14.0% (FP=0) | 923 мс | 163.3 МБ | 4.5 мкс | **221,595 запр/с** |
+| **[pymystem3](https://github.com/nlpub/pymystem3) ([Яндекс MyStem](https://yandex.ru/dev/mystem/))** | C++ бинарник (проприетарный) | 92.5% | 89.2% | 22.2% (FP=0) | 391 мс | 33.0 МБ | 124.1 мкс | **6,930 запр/с** |
+| **[SnowballStemmer](https://github.com/snowballstem/snowball) (`ru`)** | Стеммер (Python, BSD-3) | 16.5% | 49.2% | 29.2% (FP=1) | 0 мс | 21.8 МБ | 133.5 мкс | **7,491 запр/с** |
 
 ## Масштабирование `rulemma` на батчах (Python CGO, 7-словные запросы)
 
 | Объём батча | `lemmatize_batch` | Скорость (`lemmatize`) | `semantic_keys` | Скорость (`semantic_keys`) | Пик RSS RAM процесса |
 |---:|---:|---:|---:|---:|---:|
-| 20,000 | 0.035 с | **566,587 запр/с** | 0.029 с | **700,311 запр/с** | 74.3 МБ |
-| 100,000 | 0.134 с | **744,952 запр/с** | 0.126 с | **793,944 запр/с** | 178.5 МБ |
-| 1,000,000 | 1.339 с | **747,013 запр/с** | 1.233 с | **810,937 запр/с** | 1190.9 МБ |
+| 20,000 | 0.070 с | **286,369 запр/с** | 0.053 с | **378,510 запр/с** | 75.1 МБ |
+| 100,000 | 0.225 с | **443,574 запр/с** | 0.187 с | **533,800 запр/с** | 181.1 МБ |
+| 1,000,000 | 1.686 с | **593,063 запр/с** | 1.303 с | **767,614 запр/с** | 1211.0 МБ |
 
 ## Примечания к методике
 

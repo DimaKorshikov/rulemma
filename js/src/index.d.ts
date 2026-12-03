@@ -112,12 +112,14 @@ export interface Candidate {
   lemma: string;
   pos: string;
   cases?: string[];
+  gender?: string;
 }
 
 export interface WordInfo {
   word: string;
   lemma: string;
   source: string;
+  in_vocab?: boolean;
   known: boolean;
   inferred?: boolean;
   pos: string;
@@ -130,8 +132,15 @@ export interface WordInfo {
   fixd?: boolean;
   has_noun?: boolean;
   has_nomn_noun?: boolean;
+  has_yo?: boolean;
+  yo_ambiguous?: boolean;
   is_homonym?: boolean;
   candidates?: Candidate[];
+}
+
+export interface InflectOptions {
+  lemma?: string;
+  gender?: Gender;
 }
 
 export interface InflectResult {
@@ -182,7 +191,12 @@ export declare class RuLemma {
   analyze(word: string): WordInfo;
   wordCandidates(word: string): Candidate[];
   prepGoverns(prep: string, nextWord: string): boolean;
-  inflect(word: string, targetCase: GrammaticalCase, targetNumber?: GrammaticalNumber): InflectResult;
+  inflect(
+    word: string,
+    targetCase: GrammaticalCase,
+    targetNumber?: GrammaticalNumber | InflectOptions,
+    options?: InflectOptions
+  ): InflectResult;
   inflectAdj(
     adj: string,
     targetCase: GrammaticalCase,
@@ -190,9 +204,14 @@ export declare class RuLemma {
     number: "sing" | "plur",
     animate?: boolean
   ): InflectResult;
-  inflectPhrase(phrase: string, targetCase: GrammaticalCase, targetNumber?: GrammaticalNumber): InflectResult;
+  inflectPhrase(
+    phrase: string,
+    targetCase: GrammaticalCase,
+    targetNumber?: GrammaticalNumber | InflectOptions,
+    options?: InflectOptions
+  ): InflectResult;
   allForms(word: string): string[];
-  agreeNumber(n: number, phrase: string): string;
+  agreeNumber(n: number, phrase: string, options?: InflectOptions): string;
   agreeAdjective(adj: string, productType: string): InflectResult;
   typeGram(typeName: string): TypeGramResult;
   preposition(prep: string, nextWord: string): string;

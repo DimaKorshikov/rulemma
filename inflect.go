@@ -639,10 +639,197 @@ func (l *Lemmatizer) inflectHyphenated(trimmed, targetCase, targetNumber string,
 	return left + "-" + rInf, true
 }
 
+// InflectOptions constrains grammatical disambiguation for homonymous words during
+// inflection and numeral agreement (e.g. "пар" -> Lemma: "пара" / Gender: "femn" vs Lemma: "пар" / Gender: "masc").
+type InflectOptions struct {
+	Lemma  string `json:"lemma,omitempty"`
+	Gender string `json:"gender,omitempty"` // "masc" | "femn" | "neut"
+}
+
+func refGender(ref paradigmRef) string {
+	gIdx := int((ref.flags & pfGenderMask) >> pfGenderShift)
+	if gIdx > 0 && gIdx < len(genderNames) {
+		return genderNames[gIdx]
+	}
+	return ""
+}
+
+func genderFlag(g string) uint16 {
+	switch g {
+	case "masc":
+		return 1 << pfGenderShift
+	case "femn":
+		return 2 << pfGenderShift
+	case "neut":
+		return 3 << pfGenderShift
+	default:
+		return 0
+	}
+}
+
+func normalizeInflectOptions(opts InflectOptions) (optLemma, optGender string, ok bool) {
+	if rawL := strings.TrimSpace(opts.Lemma); rawL != "" {
+		optLemma = normYo(strings.ToLower(rawL))
+	}
+	if rawG := strings.TrimSpace(opts.Gender); rawG != "" {
+		optGender = parseGenderNorm(rawG)
+		if optGender == "" {
+			return "", "", false
+		}
+	}
+	return optLemma, optGender, true
+}
+
+func inferFormNumberInParadigm(low, lm string, def paradigmDef) string {
+	if def.kind != 'N' {
+		return "sing"
+	}
+	hasSing := false
+	hasPlur := false
+	for slot := 0; slot < 6 && slot < len(def.endings); slot++ {
+		if f, ok := applyParadigmSlot(lm, def, slot); ok && f == low {
+			hasSing = true
+			break
+		}
+	}
+	for slot := 6; slot < 12 && slot < len(def.endings); slot++ {
+		if f, ok := applyParadigmSlot(lm, def, slot); ok && f == low {
+			hasPlur = true
+			break
+		}
+	}
+	if hasPlur && !hasSing {
+		return "plur"
+	}
+	return "sing"
+}
+
+func (l *Lemmatizer) findFixedGenderCandidate(low, optLemma, optGender string) (string, paradigmRef, bool) {
+	if optGender == "" {
+		return "", paradigmRef{}, false
+	}
+	for _, c := range l.WordCandidates(low) {
+		if c.POS != "NOUN" || c.Gender != optGender {
+			continue
+		}
+		if optLemma != "" && c.Lemma != optLemma {
+			continue
+		}
+		if len(c.Cases) == 6 {
+			return c.Lemma, paradigmRef{flags: pfKindNoun | pfFixd | genderFlag(optGender)}, true
+		}
+	}
+	return "", paradigmRef{}, false
+}
+
+func (l *Lemmatizer) wordAdmitsLemma(low, defLm, optLemma string, optRef paradigmRef, optFound bool, ps *paradigmStore) bool {
+	if optLemma == "" {
+		return true
+	}
+	if optLemma == defLm || optLemma == low {
+		return true
+	}
+	for _, c := range l.WordCandidates(low) {
+		if c.Lemma == optLemma {
+			return true
+		}
+	}
+	if optFound && optRef.flags&pfFixd == 0 && int(optRef.pid) > 0 && int(optRef.pid) < len(ps.defs) {
+		def := ps.defs[optRef.pid]
+		for slot := range def.endings {
+			if f, ok := applyParadigmSlot(optLemma, def, slot); ok && f == low {
+				return true
+			}
+		}
+	}
+	if !optFound {
+		if strings.ContainsRune(low, '-') {
+			if nomS, okS := l.inflectHyphenated(low, "nomn", "sing", ps); okS && normYo(strings.ToLower(nomS)) == optLemma {
+				return true
+			}
+			if nomP, okP := l.inflectHyphenated(low, "nomn", "plur", ps); okP && normYo(strings.ToLower(nomP)) == optLemma {
+				return true
+			}
+		}
+		if pref, tail, _, okC := l.splitCompoundPrefixNoun(low, ps); okC && pref+l.Word(tail) == optLemma {
+			return true
+		}
+		if pref, tail, _, okI := l.splitInterfixCompoundNoun(low, ps); okI && pref+l.Word(tail) == optLemma {
+			return true
+		}
+		if pm, okP := l.inferProductiveNoun(low, low); okP {
+			if pm.forms[0] == optLemma || pm.forms[6] == optLemma {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (l *Lemmatizer) resolveWordByOptions(low, optLemma, optGender string, ps *paradigmStore) (lm string, ref paradigmRef, found bool, ok bool) {
+	defLm := l.Word(low)
+	if optLemma != "" {
+		r, has := ps.getWord(optLemma)
+		if !l.wordAdmitsLemma(low, defLm, optLemma, r, has, ps) {
+			return "", paradigmRef{}, false, false
+		}
+		if has {
+			if optGender != "" && r.flags&pfKindMask == pfKindNoun && refGender(r) != optGender {
+				if flm, fref, fok := l.findFixedGenderCandidate(low, optLemma, optGender); fok {
+					return flm, fref, true, true
+				}
+				return "", paradigmRef{}, false, false
+			}
+			return optLemma, r, true, true
+		}
+		if optGender != "" {
+			if flm, fref, fok := l.findFixedGenderCandidate(low, optLemma, optGender); fok {
+				return flm, fref, true, true
+			}
+		}
+		return optLemma, paradigmRef{}, false, true
+	}
+
+	// optLemma == "" && optGender != ""
+	defRef, defFound := ps.getWord(defLm)
+	if defFound {
+		if defRef.flags&pfKindMask == pfKindAdj {
+			return defLm, defRef, true, true
+		}
+		if defRef.flags&pfKindMask == pfKindNoun && refGender(defRef) == optGender {
+			return defLm, defRef, true, true
+		}
+	}
+	for _, c := range l.WordCandidates(low) {
+		if c.POS != "NOUN" {
+			continue
+		}
+		if cRef, cFound := ps.getWord(c.Lemma); cFound && cRef.flags&pfKindMask == pfKindNoun && refGender(cRef) == optGender {
+			return c.Lemma, cRef, true, true
+		}
+	}
+	if flm, fref, fok := l.findFixedGenderCandidate(low, "", optGender); fok {
+		return flm, fref, true, true
+	}
+	// If the word is not in the base paradigm dictionary at all (hyphenated, compound, or productive OOV),
+	// allow caller to resolve via compound/productive fallbacks and validate gender there.
+	if !defFound {
+		return defLm, paradigmRef{}, false, true
+	}
+	return "", paradigmRef{}, false, false
+}
+
 // Inflect inflects a single Russian noun or adjective/participle to targetCase
 // ("nomn", "gent", "datv", "accs", "ablt", "loct") and optional targetNumber ("sing", "plur", or "" to preserve).
 // Indeclinable (Fixd), pluralia tantum (Pltm), singularia tantum (Sgtm), Latin tokens, and SKU codes are protected.
 func (l *Lemmatizer) Inflect(word, targetCase, targetNumber string) (string, bool) {
+	return l.InflectWithOptions(word, targetCase, targetNumber, InflectOptions{})
+}
+
+// InflectWithOptions inflects a single Russian noun or adjective/participle while applying optional
+// disambiguation constraints (explicit Lemma and/or Gender) for homonyms such as "пар" (пар vs пара)
+// or "грейс" (masc financial term vs femn proper name).
+func (l *Lemmatizer) InflectWithOptions(word, targetCase, targetNumber string, opts InflectOptions) (string, bool) {
 	trimmed := strings.TrimSpace(word)
 	if trimmed == "" || (!isPureCyrillicWord(trimmed) && !isAlnumHyphenCyrillic(trimmed)) {
 		return trimmed, false
@@ -655,16 +842,46 @@ func (l *Lemmatizer) Inflect(word, targetCase, targetNumber string) (string, boo
 	if !ok {
 		return trimmed, false
 	}
+	optLemma, optGender, optsOK := normalizeInflectOptions(opts)
+	if !optsOK {
+		return trimmed, false
+	}
 	numWant := parseNumberNorm(targetNumber)
 	low := normYo(strings.ToLower(trimmed))
-	lm := l.Word(low)
+	defLm := l.Word(low)
 
-	ref, found := ps.getWord(lm)
-	if !found && strings.ContainsRune(trimmed, '-') {
-		return l.inflectHyphenated(trimmed, targetCase, targetNumber, ps)
+	var (
+		lm    string
+		ref   paradigmRef
+		found bool
+	)
+	if optLemma != "" || optGender != "" {
+		var resOK bool
+		lm, ref, found, resOK = l.resolveWordByOptions(low, optLemma, optGender, ps)
+		if !resOK {
+			return trimmed, false
+		}
+	} else {
+		lm = defLm
+		ref, found = ps.getWord(lm)
 	}
+
 	if !found {
-		if pref, tail, _, okC := l.splitCompoundPrefixNoun(low, ps); okC {
+		// Fallbacks for hyphenated, prefix/interfix compound, and productive OOV nouns.
+		// wordAdmitsLemma has already validated opts.Lemma against low, so keep trimmed/low
+		// intact to preserve original number (when targetNumber == "") and exact prefix casing (e.g. "USB-").
+		if strings.ContainsRune(trimmed, '-') {
+			if optGender != "" {
+				if href, hok := l.hyphenatedNounMeta(low, ps); !hok || refGender(href) != optGender {
+					return trimmed, false
+				}
+			}
+			return l.inflectHyphenated(trimmed, targetCase, targetNumber, ps)
+		}
+		if pref, tail, cref, okC := l.splitCompoundPrefixNoun(low, ps); okC {
+			if optGender != "" && refGender(cref) != optGender {
+				return trimmed, false
+			}
 			tRunes := []rune(trimmed)
 			pLen := utf8.RuneCountInString(pref)
 			if pLen > 0 && pLen < len(tRunes) {
@@ -677,7 +894,10 @@ func (l *Lemmatizer) Inflect(word, targetCase, targetNumber string) (string, boo
 				return matchCasing(trimmed, pref+tInf), true
 			}
 		}
-		if pref, tail, _, okI := l.splitInterfixCompoundNoun(low, ps); okI {
+		if pref, tail, iref, okI := l.splitInterfixCompoundNoun(low, ps); okI {
+			if optGender != "" && refGender(iref) != optGender {
+				return trimmed, false
+			}
 			tRunes := []rune(trimmed)
 			pLen := utf8.RuneCountInString(pref)
 			if pLen > 0 && pLen < len(tRunes) {
@@ -691,6 +911,9 @@ func (l *Lemmatizer) Inflect(word, targetCase, targetNumber string) (string, boo
 			}
 		}
 		if pm, okP := l.inferProductiveNoun(trimmed, low); okP {
+			if optGender != "" && refGender(pm.ref) != optGender {
+				return trimmed, false
+			}
 			if res, okS := applyProductiveNounSlot(pm, caseIdx, numWant); okS {
 				return matchCasingAndYo(trimmed, res), true
 			}
@@ -698,6 +921,9 @@ func (l *Lemmatizer) Inflect(word, targetCase, targetNumber string) (string, boo
 		return trimmed, false
 	}
 	if ref.flags&pfFixd != 0 {
+		if optLemma != "" && optLemma != low && lm != "" {
+			return matchCasing(trimmed, lm), true
+		}
 		return trimmed, true
 	}
 	if int(ref.pid) >= len(ps.defs) || ref.pid == 0 {
@@ -707,11 +933,14 @@ func (l *Lemmatizer) Inflect(word, targetCase, targetNumber string) (string, boo
 
 	if def.kind == 'N' {
 		effNum := numWant
+		lemmaOverridden := lm != defLm
 		if ref.flags&pfPltm != 0 {
 			effNum = "plur"
 		} else if effNum == "" {
-			// Preserve input word's number when unspecified
-			if bits, has := l.morphBits(low); has {
+			if lemmaOverridden {
+				effNum = inferFormNumberInParadigm(low, lm, def)
+			} else if bits, has := l.morphBits(low); has {
+				// Preserve input word's number when unspecified
 				nCode := int((bits & morphNumberMask) >> morphNumberShift)
 				if nCode == 2 { // plur
 					effNum = "plur"
@@ -725,7 +954,7 @@ func (l *Lemmatizer) Inflect(word, targetCase, targetNumber string) (string, boo
 
 		// Preserve suppletive/irregular inanimate plural nominative forms in accusative
 		// (e.g. "цветы" -> accs "цветы", not "цветки" from paradigm of "цветок").
-		if caseIdx == 3 && effNum == "plur" && ref.flags&pfAnim == 0 && (numWant == "" || numWant == "plur") {
+		if !lemmaOverridden && caseIdx == 3 && effNum == "plur" && ref.flags&pfAnim == 0 && (numWant == "" || numWant == "plur") {
 			if bits, has := l.morphBits(low); has {
 				nCode := int((bits & morphNumberMask) >> morphNumberShift)
 				cases6 := uint8((bits & morphCasesMask) >> morphCasesShift)
@@ -760,11 +989,16 @@ func (l *Lemmatizer) Inflect(word, targetCase, targetNumber string) (string, boo
 	if def.kind == 'A' {
 		// Detect input gender/number when unspecified
 		gender := "masc"
+		if optGender != "" {
+			gender = optGender
+		}
 		effNum := numWant
 		if bits, has := l.morphBits(low); has {
-			gIdx := int((bits & morphGenderMask) >> morphGenderShift)
-			if gIdx > 0 && gIdx < len(genderNames) {
-				gender = genderNames[gIdx]
+			if optGender == "" {
+				gIdx := int((bits & morphGenderMask) >> morphGenderShift)
+				if gIdx > 0 && gIdx < len(genderNames) {
+					gender = genderNames[gIdx]
+				}
 			}
 			if effNum == "" {
 				nIdx := int((bits & morphNumberMask) >> morphNumberShift)
@@ -779,7 +1013,7 @@ func (l *Lemmatizer) Inflect(word, targetCase, targetNumber string) (string, boo
 			effNum = "sing"
 		}
 		anim := (gender == "masc" || effNum == "plur") && ref.flags&pfSubx != 0 && ref.flags&pfAnim != 0
-		return l.InflectAdj(trimmed, targetCase, gender, effNum, anim)
+		return l.inflectAdjResolved(trimmed, low, lm, ref, ps, caseIdx, gender, effNum, anim)
 	}
 	return trimmed, false
 }
@@ -805,6 +1039,10 @@ func (l *Lemmatizer) InflectAdj(adj, targetCase, gender, number string, animate 
 	if !found || ref.flags&pfKindMask != pfKindAdj {
 		return trimmed, false
 	}
+	return l.inflectAdjResolved(trimmed, low, lm, ref, ps, caseIdx, gender, number, animate)
+}
+
+func (l *Lemmatizer) inflectAdjResolved(trimmed, low, lm string, ref paradigmRef, ps *paradigmStore, caseIdx int, gender, number string, animate bool) (string, bool) {
 	if ref.flags&pfFixd != 0 {
 		return trimmed, true
 	}
@@ -1099,14 +1337,24 @@ func (l *Lemmatizer) analyzePhraseSpan(fields []string, ps *paradigmStore) (meta
 //   - InflectPhrase("чехол для телефона", "gent", "")        -> "чехла для телефона"
 //   - InflectPhrase("рабочий день", "gent", "")              -> "рабочего дня"
 func (l *Lemmatizer) InflectPhrase(phrase, targetCase, targetNumber string) (string, bool) {
+	return l.InflectPhraseWithOptions(phrase, targetCase, targetNumber, InflectOptions{})
+}
+
+// InflectPhraseWithOptions inflects a short Russian noun phrase while applying optional
+// disambiguation constraints (explicit Lemma and/or Gender) to the head word of the phrase.
+func (l *Lemmatizer) InflectPhraseWithOptions(phrase, targetCase, targetNumber string, opts InflectOptions) (string, bool) {
 	fields := strings.Fields(phrase)
 	if len(fields) == 0 {
 		return "", false
 	}
 	if len(fields) == 1 {
-		return l.Inflect(fields[0], targetCase, targetNumber)
+		return l.InflectWithOptions(fields[0], targetCase, targetNumber, opts)
 	}
 	if _, ok := parseCaseIndex(targetCase); !ok {
+		return phrase, false
+	}
+	optLemma, optGender, optsOK := normalizeInflectOptions(opts)
+	if !optsOK {
 		return phrase, false
 	}
 	ps := l.getParadigmStore()
@@ -1123,6 +1371,15 @@ func (l *Lemmatizer) InflectPhrase(phrase, targetCase, targetNumber string) (str
 		copy(out, fields)
 		for i := 0; i < activeEnd; i++ {
 			if !metas[i].hasP {
+				continue
+			}
+			if optLemma != "" || optGender != "" {
+				inf, ok := l.InflectWithOptions(fields[i], targetCase, targetNumber, opts)
+				if !ok {
+					return phrase, false
+				}
+				out[i] = inf
+				changed = true
 				continue
 			}
 			if metas[i].isAdj {
@@ -1153,16 +1410,55 @@ func (l *Lemmatizer) InflectPhrase(phrase, targetCase, targetNumber string) (str
 				changed = true
 			}
 		}
-		return strings.Join(out, " "), changed
+		if !changed {
+			return phrase, false
+		}
+		return strings.Join(out, " "), true
 	}
 
 	head := metas[headIdx]
+	headOverridden := false
+	headOpts := opts
+	if optLemma != "" || optGender != "" {
+		rLm, rRef, rFound, rOK := l.resolveWordByOptions(head.low, optLemma, optGender, ps)
+		if !rOK {
+			return phrase, false
+		}
+		if rFound {
+			headOverridden = rLm != head.lemma
+			head.lemma = rLm
+			head.ref = rRef
+			head.isAdj = rRef.flags&pfKindMask == pfKindAdj
+			head.isN = rRef.flags&pfKindMask == pfKindNoun
+			headOpts = InflectOptions{Lemma: rLm, Gender: optGender}
+		} else {
+			if optGender != "" && refGender(head.ref) != optGender {
+				return phrase, false
+			}
+			headOverridden = rLm != head.lemma
+			head.lemma = rLm
+			headOpts = InflectOptions{Lemma: optLemma, Gender: optGender}
+		}
+	}
+
 	// Determine effective number, gender, and animacy from head noun.
 	effNum := parseNumberNorm(targetNumber)
 	if head.ref.flags&pfPltm != 0 {
 		effNum = "plur"
 	} else if effNum == "" {
-		if head.prodIsPl {
+		if headOverridden && int(head.ref.pid) > 0 && int(head.ref.pid) < len(ps.defs) {
+			effNum = inferFormNumberInParadigm(head.low, head.lemma, ps.defs[head.ref.pid])
+			if effNum == "sing" {
+				for i := 0; i < activeEnd; i++ {
+					if i != headIdx && (metas[i].isAdj || metas[i].isSubxMod) {
+						if mb, ok := l.morphBits(metas[i].low); ok && int((mb&morphNumberMask)>>morphNumberShift) == 2 {
+							effNum = "plur"
+							break
+						}
+					}
+				}
+			}
+		} else if head.prodIsPl {
 			effNum = "plur"
 		} else {
 			morphLookup := head.low
@@ -1203,27 +1499,31 @@ func (l *Lemmatizer) InflectPhrase(phrase, targetCase, targetNumber string) (str
 		effNum = "sing"
 	}
 
-	gIdx := int((head.ref.flags & pfGenderMask) >> pfGenderShift)
-	headGender := ""
-	if gIdx > 0 && gIdx < len(genderNames) {
-		headGender = genderNames[gIdx]
+	headGender := refGender(head.ref)
+	if head.isAdj && optGender != "" {
+		headGender = optGender
 	}
 	headAnim := head.ref.flags&pfAnim != 0
 
 	out := make([]string, len(fields))
 	copy(out, fields)
-	anyOK := false
+	headOK := false
 
 	if head.isAdj {
-		if infHead, ok := l.InflectAdj(head.orig, targetCase, headGender, effNum, headAnim); ok {
+		if infHead, ok := l.InflectWithOptions(head.orig, targetCase, effNum, InflectOptions{Lemma: headOpts.Lemma, Gender: headGender}); ok {
 			out[headIdx] = infHead
-			anyOK = true
+			headOK = true
 		}
-	} else if infHead, ok := l.Inflect(head.orig, targetCase, effNum); ok {
+	} else if infHead, ok := l.InflectWithOptions(head.orig, targetCase, effNum, headOpts); ok {
 		out[headIdx] = infHead
-		anyOK = true
+		headOK = true
 	}
 
+	if (optLemma != "" || optGender != "") && !headOK {
+		return phrase, false
+	}
+
+	anyOK := headOK
 	for i := 0; i < activeEnd; i++ {
 		if i == headIdx {
 			continue
@@ -1387,10 +1687,10 @@ func agreementBucket(n float64) string {
 	}
 }
 
-func (l *Lemmatizer) agreeHeadForm(head phraseTokMeta, headGender, bucket string, hasModifiers bool) string {
+func (l *Lemmatizer) agreeHeadForm(head phraseTokMeta, headGender, bucket string, hasModifiers, hasMascSingMod bool, headOpts InflectOptions) (string, bool) {
 	flags := head.ref.flags
 	if flags&pfFixd != 0 {
-		return head.orig
+		return head.orig, true
 	}
 
 	var targetCase, targetNum string
@@ -1425,13 +1725,20 @@ func (l *Lemmatizer) agreeHeadForm(head phraseTokMeta, headGender, bucket string
 		if flags&pfSgtm != 0 {
 			targetCase, targetNum = "gent", "sing"
 		} else {
+			// Counting homonym "пар" ("55 пар", "5 новых пар", "55 пар обуви"):
+			// unless an explicit masculine singular modifier ("водяной пар") or explicit
+			// InflectOptions (Lemma:"пар" / Gender:"masc") forces masculine "паров",
+			// preserve the counting genitive plural of "пара".
+			if headOpts.Lemma == "" && headOpts.Gender == "" && head.low == "пар" && head.lemma == "пар" && !hasMascSingMod {
+				return matchCasing(head.orig, "пар"), true
+			}
 			// Suppletive & zero-ending counting forms for genitive plural after numerals (0, 5..20, 25..30...).
 			switch head.lemma {
 			case "год":
-				return matchCasing(head.orig, "лет")
+				return matchCasing(head.orig, "лет"), true
 			case "человек":
 				if !hasModifiers {
-					return matchCasing(head.orig, "человек")
+					return matchCasing(head.orig, "человек"), true
 				}
 			case "радиан", "стерадиан", "карат", "люмен", "кулон", "сименс", "зиверт",
 				"электронвольт", "миллиграмм", "микрограмм",
@@ -1439,33 +1746,55 @@ func (l *Lemmatizer) agreeHeadForm(head phraseTokMeta, headGender, bucket string
 				"мегабит", "терабит", "килобит",
 				"гигагерц", "мегагерц", "килогерц",
 				"гигаватт", "мегаватт", "милливатт", "миллибар":
-				return matchCasing(head.orig, head.lemma)
+				return matchCasing(head.orig, head.lemma), true
 			}
 			targetCase, targetNum = "gent", "plur"
 		}
 	}
 
 	if head.isAdj {
-		if inf, ok := l.InflectAdj(head.orig, targetCase, headGender, targetNum, flags&pfAnim != 0); ok && inf != "" {
-			return inf
+		if headOpts.Lemma != "" {
+			if inf, ok := l.InflectWithOptions(head.orig, targetCase, targetNum, InflectOptions{Lemma: headOpts.Lemma, Gender: headGender}); ok && inf != "" {
+				return inf, true
+			}
+		} else if inf, ok := l.InflectAdj(head.orig, targetCase, headGender, targetNum, flags&pfAnim != 0); ok && inf != "" {
+			return inf, true
 		}
-		return head.orig
+		return head.orig, false
+	}
+	if headOpts.Lemma != "" || headOpts.Gender != "" {
+		if inf, ok := l.InflectWithOptions(head.orig, targetCase, targetNum, headOpts); ok && inf != "" {
+			return inf, true
+		}
+		return head.orig, false
 	}
 	if inf, ok := l.Inflect(head.orig, targetCase, targetNum); ok && inf != "" {
-		return inf
+		return inf, true
 	}
-	return head.orig
+	return head.orig, false
 }
 
 // AgreeNumber formats a Russian quantity + agreed noun or short noun phrase
 // (e.g. "21 товар", "2 товара", "5 товаров", "1.5 товара", "18 лет", "18 человек",
-// "3 рабочих дня", "14 календарных дней", "3 трудовые функции", "5 ножниц").
+// "55 пар", "3 рабочих дня", "14 календарных дней", "3 трудовые функции", "5 ножниц").
 // Handles suppletive counting forms, ADJF+NOUN phrases, Pltm, Sgtm, Fixd, and trailing brands/prepositional tails.
 func (l *Lemmatizer) AgreeNumber(n float64, phrase string) string {
+	return l.AgreeNumberWithOptions(n, phrase, InflectOptions{})
+}
+
+// AgreeNumberWithOptions formats a Russian quantity + agreed noun or short noun phrase while
+// applying optional disambiguation constraints (explicit Lemma and/or Gender) to the head noun
+// (e.g. AgreeNumberWithOptions(55, "пар", InflectOptions{Lemma: "пар"}) -> "55 паров",
+// AgreeNumberWithOptions(2, "пар", InflectOptions{Gender: "femn"}) -> "2 пары").
+func (l *Lemmatizer) AgreeNumberWithOptions(n float64, phrase string, opts InflectOptions) string {
 	numStr := formatAgreementNumber(n)
 	trimmed := strings.TrimSpace(phrase)
 	if trimmed == "" {
 		return numStr
+	}
+	optLemma, optGender, optsOK := normalizeInflectOptions(opts)
+	if !optsOK {
+		return numStr + " " + trimmed
 	}
 	ps := l.getParadigmStore()
 	if ps == nil || ps.words.Len() == 0 {
@@ -1478,7 +1807,7 @@ func (l *Lemmatizer) AgreeNumber(n float64, phrase string) string {
 		// Support hyphenated compound SI/technical units with an invariable first part
 		// (e.g. "киловатт-час" -> "5 киловатт-часов", "ньютон-метр" -> "2 ньютон-метра",
 		//  "фунт-сила" -> "5 фунт-сил", "килограмм-сила" -> "2 килограмм-силы").
-		if len(fields) == 1 && strings.Count(fields[0], "-") == 1 {
+		if optLemma == "" && optGender == "" && len(fields) == 1 && strings.Count(fields[0], "-") == 1 {
 			parts := strings.SplitN(fields[0], "-", 2)
 			left, right := parts[0], parts[1]
 			if isPureCyrillicWord(left) && isPureCyrillicWord(right) {
@@ -1498,18 +1827,45 @@ func (l *Lemmatizer) AgreeNumber(n float64, phrase string) string {
 	}
 
 	head := metas[headIdx]
-	gIdx := int((head.ref.flags & pfGenderMask) >> pfGenderShift)
-	headGender := ""
-	if gIdx > 0 && gIdx < len(genderNames) {
-		headGender = genderNames[gIdx]
+	headOpts := InflectOptions{}
+	if optLemma != "" || optGender != "" {
+		rLm, rRef, rFound, rOK := l.resolveWordByOptions(head.low, optLemma, optGender, ps)
+		if !rOK {
+			return numStr + " " + trimmed
+		}
+		if rFound {
+			head.lemma = rLm
+			head.ref = rRef
+			head.isAdj = rRef.flags&pfKindMask == pfKindAdj
+			head.isN = rRef.flags&pfKindMask == pfKindNoun
+			headOpts = InflectOptions{Lemma: rLm, Gender: optGender}
+		} else {
+			if optGender != "" && refGender(head.ref) != optGender {
+				return numStr + " " + trimmed
+			}
+			head.lemma = rLm
+			headOpts = InflectOptions{Lemma: optLemma, Gender: optGender}
+		}
+	}
+
+	headGender := refGender(head.ref)
+	if head.isAdj && optGender != "" {
+		headGender = optGender
 	}
 	headAnim := head.ref.flags&pfAnim != 0
 
 	hasModifiers := false
+	hasMascSingMod := false
 	for i := 0; i < activeEnd; i++ {
 		if i != headIdx && (metas[i].isAdj || metas[i].isSubxMod) {
 			hasModifiers = true
-			break
+			if mb, ok := l.morphBits(metas[i].low); ok {
+				mGen := int((mb & morphGenderMask) >> morphGenderShift)
+				mNum := int((mb & morphNumberMask) >> morphNumberShift)
+				if mGen == 1 && mNum == 1 {
+					hasMascSingMod = true
+				}
+			}
 		}
 	}
 
@@ -1517,7 +1873,11 @@ func (l *Lemmatizer) AgreeNumber(n float64, phrase string) string {
 
 	out := make([]string, len(fields))
 	copy(out, fields)
-	out[headIdx] = l.agreeHeadForm(head, headGender, bucket, hasModifiers)
+	headForm, headOK := l.agreeHeadForm(head, headGender, bucket, hasModifiers, hasMascSingMod, headOpts)
+	if (optLemma != "" || optGender != "") && !headOK {
+		return numStr + " " + trimmed
+	}
+	out[headIdx] = headForm
 
 	if hasModifiers {
 		var adjCase, adjNum string

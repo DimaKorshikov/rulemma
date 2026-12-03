@@ -1032,10 +1032,23 @@ class RuLemma:
             return self._native.prep_governs(self._handle, prep, next_word)
         raise RuntimeError("prep_governs() requires native backend (librulemma.so)")
 
-    def inflect(self, word: str, case: str, number: str = "") -> tuple[str, bool]:
-        """Inflect a single Russian noun or adjective/participle to case ('nomn'|'gent'|'datv'|'accs'|'ablt'|'loct')."""
+    def inflect(
+        self,
+        word: str,
+        case: str,
+        number: str = "",
+        *,
+        lemma: str = "",
+        gender: str = "",
+    ) -> tuple[str, bool]:
+        """Inflect a single Russian noun or adjective/participle to case ('nomn'|'gent'|'datv'|'accs'|'ablt'|'loct').
+
+        Optional keyword arguments ``lemma`` and ``gender`` ('masc'|'femn'|'neut') disambiguate homonyms
+        such as 'пар' (lemma='пара' / gender='femn' vs lemma='пар' / gender='masc').
+        Raises ``ValueError`` if any string argument contains an embedded NUL byte.
+        """
         if self._native is not None:
-            return self._native.inflect(self._handle, word, case, number)
+            return self._native.inflect(self._handle, word, case, number, lemma=lemma, gender=gender)
         raise RuntimeError("inflect() requires native backend (librulemma.so)")
 
     def inflect_adj(
@@ -1046,10 +1059,22 @@ class RuLemma:
             return self._native.inflect_adj(self._handle, adj, case, gender, number, animate=animate)
         raise RuntimeError("inflect_adj() requires native backend (librulemma.so)")
 
-    def inflect_phrase(self, phrase: str, case: str, number: str = "") -> tuple[str, bool]:
-        """Inflect a short Russian noun phrase preserving brands, SKU codes, and prepositional tails."""
+    def inflect_phrase(
+        self,
+        phrase: str,
+        case: str,
+        number: str = "",
+        *,
+        lemma: str = "",
+        gender: str = "",
+    ) -> tuple[str, bool]:
+        """Inflect a short Russian noun phrase preserving brands, SKU codes, and prepositional tails.
+
+        Optional keyword arguments ``lemma`` and ``gender`` disambiguate the head noun of homonymous phrases.
+        Raises ``ValueError`` if any string argument contains an embedded NUL byte.
+        """
         if self._native is not None:
-            return self._native.inflect_phrase(self._handle, phrase, case, number)
+            return self._native.inflect_phrase(self._handle, phrase, case, number, lemma=lemma, gender=gender)
         raise RuntimeError("inflect_phrase() requires native backend (librulemma.so)")
 
     def all_forms(self, word: str) -> list[str]:
@@ -1058,10 +1083,21 @@ class RuLemma:
             return self._native.all_forms(self._handle, word)
         raise RuntimeError("all_forms() requires native backend (librulemma.so)")
 
-    def agree_number(self, n: int | float, word: str) -> str:
-        """Format quantity + agreed Russian noun (e.g. agree_number(21, 'товар') -> '21 товар')."""
+    def agree_number(
+        self,
+        n: int | float,
+        word: str,
+        *,
+        lemma: str = "",
+        gender: str = "",
+    ) -> str:
+        """Format quantity + agreed Russian noun (e.g. agree_number(21, 'товар') -> '21 товар', agree_number(55, 'пар') -> '55 пар').
+
+        Optional keyword arguments ``lemma`` and ``gender`` disambiguate homonyms (e.g. lemma='пар' -> '55 паров',
+        gender='femn' -> '2 пары'). Raises ``ValueError`` if any string argument contains an embedded NUL byte.
+        """
         if self._native is not None:
-            return self._native.agree_number(self._handle, float(n), word)
+            return self._native.agree_number(self._handle, float(n), word, lemma=lemma, gender=gender)
         raise RuntimeError("agree_number() requires native backend (librulemma.so)")
 
     def preposition(self, prep: str, next_word: str) -> str:

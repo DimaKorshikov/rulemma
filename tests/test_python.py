@@ -36,7 +36,7 @@ class TestRuLemmaPython(unittest.TestCase):
 
     def test_backend_version_and_abi(self) -> None:
         self.assertEqual(self.lem.backend, "native")
-        self.assertEqual(__version__, "0.6.1")
+        self.assertEqual(__version__, "0.6.2")
         self.assertEqual(self.lem.abi_version, 1)
         self.assertEqual(self.lem.library_version, __version__)
         st = self.lem.stats()
@@ -1015,8 +1015,8 @@ class TestRuLemmaPython(unittest.TestCase):
             require_manifest=True,
         ) as strict_lem:
             vi = strict_lem.version_info()
-            self.assertEqual(vi["package_version"], "0.6.1")
-            self.assertEqual(vi["library_version"], "0.6.1")
+            self.assertEqual(vi["package_version"], "0.6.2")
+            self.assertEqual(vi["library_version"], "0.6.2")
             self.assertEqual(vi["abi_version"], 1)
             self.assertEqual(len(vi["dict_sha256"]), 64)
             self.assertEqual(len(vi["overrides_sha256"]), 64)
@@ -1139,7 +1139,7 @@ class TestRuLemmaPython(unittest.TestCase):
         # P1-4: CLI fallback parity for version validation and arbitrary-option fingerprint()
         with RuLemma(prefer_native=False, min_version="0.5.0", strict_version=True, min_dict_version="2026.12.1") as cli_lem:
             self.assertEqual(cli_lem.backend, "cli")
-            self.assertEqual(cli_lem.library_version, "0.6.1")
+            self.assertEqual(cli_lem.library_version, "0.6.2")
             self.assertEqual(cli_lem.version_info()["dict_sha256"], self.lem.version_info()["dict_sha256"])
             self.assertEqual(cli_lem.version_info()["overrides_sha256"], self.lem.version_info()["overrides_sha256"])
             self.assertEqual(cli_lem.fingerprint(), self.lem.fingerprint())
@@ -1268,6 +1268,146 @@ class TestRuLemmaPython(unittest.TestCase):
         self.assertEqual(self.lem.lemmatize("из нержавеющей стали делать ножи"), "из нержавеющий сталь делать нож")
         self.assertEqual(self.lem.lemmatize("печь из жаростойкой стали купить"), "печь из жаростойкий сталь купить")
         self.assertEqual(self.lem.lemmatize("чехол для цепных пил купить"), "чехол для цепной пила купить")
+
+    def test_v062_homonyms_analyze_and_modern_lexicon(self) -> None:
+        # 1. Default 55 пар counting homonym + explicit lemma/gender disambiguation across C-ABI
+        self.assertEqual(self.lem.agree_number(55, "пар"), "55 пар")
+        self.assertEqual(self.lem.agree_number(55, "новых пар"), "55 новых пар")
+        self.assertEqual(self.lem.agree_number(55, "пар обуви"), "55 пар обуви")
+        self.assertEqual(self.lem.agree_number(55, "водяной пар"), "55 водяных паров")
+        self.assertEqual(self.lem.agree_number(55, "пар", lemma="пар"), "55 паров")
+        self.assertEqual(self.lem.agree_number(55, "пар", gender="masc"), "55 паров")
+        self.assertEqual(self.lem.agree_number(55, "пар", lemma="пара"), "55 пар")
+        self.assertEqual(self.lem.agree_number(55, "пар", gender="femn"), "55 пар")
+        self.assertEqual(self.lem.agree_number(2, "пар", lemma="пара"), "2 пары")
+        self.assertEqual(self.lem.agree_number(2, "новых пар", gender="femn"), "2 новые пары")
+        self.assertEqual(self.lem.agree_number(55, "душ", gender="femn"), "55 душ")
+        self.assertEqual(self.lem.agree_number(5, "аналитик"), "5 аналитиков")
+
+        self.assertEqual(self.lem.inflect("пар", "gent", "plur"), ("паров", True))
+        self.assertEqual(self.lem.inflect("пар", "gent", "plur", lemma="пара"), ("пар", True))
+        self.assertEqual(self.lem.inflect("пар", "gent", "plur", gender="femn"), ("пар", True))
+        self.assertEqual(self.lem.inflect("пар", "nomn", "sing", gender="femn"), ("пара", True))
+        self.assertEqual(self.lem.inflect("пар", "gent", "plur", lemma="пар", gender="femn"), ("пар", False))
+        self.assertEqual(self.lem.inflect("грейс", "gent", "sing"), ("грейса", True))
+        self.assertEqual(self.lem.inflect("грейс", "gent", "sing", gender="femn"), ("грейс", True))
+        self.assertEqual(self.lem.inflect_phrase("новые пар", "gent", "plur", lemma="пара"), ("новых пар", True))
+        self.assertEqual(self.lem.inflect_phrase("новый пар", "accs", "sing", gender="femn"), ("новую пару", True))
+
+        # Audit regressions P1-1, P1-2, P1-4, P1-5, P2-1
+        self.assertEqual(self.lem.inflect("стол", "gent", lemma="кошка"), ("стол", False))
+        self.assertEqual(self.lem.agree_number(5, "новый стол", lemma="кошка"), "5 новый стол")
+        self.assertEqual(self.lem.inflect_phrase("новый стол", "gent", lemma="зззххх"), ("новый стол", False))
+        self.assertEqual(self.lem.inflect("киловатт-час", "gent", "sing", gender="masc"), ("киловатт-часа", True))
+        self.assertEqual(self.lem.inflect("киловатт-час", "gent", "sing", gender="femn"), ("киловатт-час", False))
+        self.assertEqual(self.lem.inflect("USB-кабель", "gent", "sing", gender="masc"), ("USB-кабеля", True))
+        self.assertEqual(self.lem.inflect("сплит-система", "gent", "sing", gender="femn"), ("сплит-системы", True))
+        self.assertEqual(self.lem.inflect("квазидонгл", "gent", "sing", gender="masc"), ("квазидонгла", True))
+        self.assertEqual(self.lem.inflect("USB-кабелей", "datv", lemma="USB-кабель"), ("USB-кабелям", True))
+        self.assertEqual(self.lem.inflect("киловатт-часов", "datv", lemma="киловатт-час"), ("киловатт-часам", True))
+        self.assertEqual(self.lem.inflect("квазидонглов", "datv", lemma="квазидонгл"), ("квазидонглам", True))
+        self.assertEqual(self.lem.inflect_phrase("яркая красная", "gent", lemma="красный"), ("яркая красная", False))
+        self.assertEqual(self.lem.agree_number(5, "киловатт-час", gender="masc"), "5 киловатт-часов")
+
+        # P1-5: NUL bytes in C-ABI scalar string arguments must be rejected, never silently truncated
+        for bad_call in (
+            lambda: self.lem.inflect("пар\x00XYZ", "gent", "plur", lemma="пара"),
+            lambda: self.lem.inflect("пар\x00XYZ", "gent", "plur"),
+            lambda: self.lem.inflect_phrase("пар\x00XYZ", "gent", "plur", lemma="пара"),
+            lambda: self.lem.agree_number(55, "пар\x00XYZ", lemma="пара"),
+            lambda: self.lem.analyze("пар\x00XYZ"),
+            lambda: self.lem.word("пар\x00XYZ"),
+            lambda: self.lem.lookup_word("пар\x00XYZ"),
+            lambda: self.lem.lemmatize("пар\x00XYZ"),
+            lambda: self.lem.lemma_key("пар\x00XYZ"),
+            lambda: self.lem.semantic_key("пар\x00XYZ"),
+            lambda: self.lem.agree_adjective("новый\x00XYZ", "кошка"),
+            lambda: self.lem.adj_to_noun("зимний\x00XYZ"),
+            lambda: self.lem.prep_governs("с\x00", "цинком"),
+            lambda: self.lem.preposition("с\x00", "скидкой"),
+            lambda: self.lem.noun_to_adjs("зима\x00"),
+            lambda: self.lem.normalize_phrase("тест\x00XYZ"),
+            lambda: self.lem.normalize_homoglyphs("тест\x00XYZ"),
+            lambda: self.lem.build_seo_name("Сумка\x00", "Сумка", ["синий"]),
+            lambda: RuLemma(data_dir="data\x00suffix", require_native=True),
+        ):
+            with self.assertRaises(ValueError):
+                bad_call()
+
+        # P2-1: closed handle raises RuntimeError (not AttributeError) and resets outOK + last_error in C-ABI
+        closed_lem = RuLemma()
+        closed_lem.close()
+        with self.assertRaises(RuntimeError):
+            closed_lem.inflect("пар", "gent", "plur", lemma="пара")
+        with self.assertRaises(RuntimeError):
+            closed_lem.agree_number(55, "пар", lemma="пара")
+
+        import ctypes
+        native_lib = self.lem._native._lib
+        ok_flag = ctypes.c_int(37)
+        ptr_bad_json = native_lib.rulemma_inflect_ex(self.lem._handle, b"par", b"gent", b"", b"{", ctypes.byref(ok_flag))
+        self.assertFalse(ptr_bad_json)
+        self.assertEqual(ok_flag.value, 0)
+        ok_flag = ctypes.c_int(37)
+        ptr_bad_handle = native_lib.rulemma_inflect_ex(0, b"par", b"gent", b"", b"{}", ctypes.byref(ok_flag))
+        self.assertFalse(ptr_bad_handle)
+        self.assertEqual(ok_flag.value, 0)
+        self.assertIn("handle", self.lem._native._last_error())
+
+        # 2. Analyze: in_vocab, донгл, грейс (masc + femn homonym), has_yo / yo_ambiguous
+        dongle = self.lem.analyze("донгл")
+        self.assertTrue(dongle.get("in_vocab"))
+        self.assertTrue(dongle["known"])
+        self.assertEqual(dongle["source"], "dict")
+        self.assertEqual(dongle["pos"], "NOUN")
+        self.assertEqual(dongle["gender"], "masc")
+
+        grace = self.lem.analyze("грейс")
+        self.assertTrue(grace.get("in_vocab"))
+        self.assertTrue(grace["known"])
+        self.assertEqual(grace["pos"], "NOUN")
+        self.assertEqual(grace["gender"], "masc")
+        self.assertFalse(grace.get("fixd", False))
+        self.assertTrue(grace.get("is_homonym"))
+        cand_genders = {(c["lemma"], c["pos"], c.get("gender", "")) for c in grace.get("candidates", [])}
+        self.assertIn(("грейс", "NOUN", "masc"), cand_genders)
+        self.assertIn(("грейс", "NOUN", "femn"), cand_genders)
+
+        for amb in ("сложенный", "сложенным", "четвертую", "беленного", "небо", "все", "мел", "совершенный", "передохнем"):
+            info = self.lem.analyze(amb)
+            self.assertTrue(info.get("has_yo"), f"{amb} must set has_yo=True")
+            self.assertTrue(info.get("yo_ambiguous"), f"{amb} must set yo_ambiguous=True")
+        for unamb in ("елка", "ежик", "щетка", "черный", "черному", "желтый", "самолет"):
+            info = self.lem.analyze(unamb)
+            self.assertTrue(info.get("has_yo"), f"{unamb} must set has_yo=True")
+            self.assertFalse(info.get("yo_ambiguous", False), f"{unamb} must keep yo_ambiguous=False")
+        for no_yo in ("дом", "мини-мел"):
+            info = self.lem.analyze(no_yo)
+            self.assertFalse(info.get("has_yo", False), f"{no_yo} must keep has_yo=False")
+            self.assertFalse(info.get("yo_ambiguous", False), f"{no_yo} must keep yo_ambiguous=False")
+
+        # 3. Verified modern general-language lexemes
+        for form, lemma, pos in (
+            ("ритейлеры", "ритейлер", "NOUN"),
+            ("ретейлеры", "ретейлер", "NOUN"),
+            ("дарксторов", "даркстор", "NOUN"),
+            ("вентзазора", "вентзазор", "NOUN"),
+            ("рассинхронизации", "рассинхронизация", "NOUN"),
+            ("фитинговых", "фитинговый", "ADJF"),
+            ("акционных", "акционный", "ADJF"),
+            ("стриминговых", "стриминговый", "ADJF"),
+            ("предзаполненных", "предзаполненный", "PRTF"),
+            ("задвоить", "задвоить", "INFN"),
+            ("задвоили", "задвоить", "VERB"),
+            ("задвоился", "задвоиться", "VERB"),
+            ("задвоились", "задвоиться", "VERB"),
+            ("задвоенных", "задвоенный", "PRTF"),
+        ):
+            info = self.lem.analyze(form)
+            self.assertTrue(info.get("in_vocab"), f"{form} in_vocab")
+            self.assertTrue(info["known"], f"{form} known")
+            self.assertEqual(info["lemma"], lemma, f"{form} lemma")
+            self.assertEqual(info["pos"], pos, f"{form} pos")
 
     def test_batch_and_latency(self) -> None:
         batch = ["зимние кроссовки найк", "кроссовки на зиму найк", "спрей от комаров детский", "кофемашина хуавей"] * 2500

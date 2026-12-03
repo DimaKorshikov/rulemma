@@ -413,12 +413,19 @@ export class RuLemma {
     );
   }
 
-  inflect(word, targetCase, targetNumber = "") {
-    return this.#bridge.call(
-      this.#ensureOpen(),
-      "inflect",
-      JSON.stringify({ word: String(word), case: String(targetCase), number: String(targetNumber || "") })
-    );
+  inflect(word, targetCase, targetNumber = "", options = undefined) {
+    let num = targetNumber;
+    let opts = options;
+    if (num && typeof num === "object") {
+      opts = num;
+      num = "";
+    }
+    const payload = { word: String(word), case: String(targetCase), number: String(num || "") };
+    if (opts && typeof opts === "object") {
+      if (opts.lemma) payload.lemma = String(opts.lemma);
+      if (opts.gender) payload.gender = String(opts.gender);
+    }
+    return this.#bridge.call(this.#ensureOpen(), "inflect", JSON.stringify(payload));
   }
 
   inflectAdj(adj, targetCase, gender, number, animate = false) {
@@ -435,24 +442,32 @@ export class RuLemma {
     );
   }
 
-  inflectPhrase(phrase, targetCase, targetNumber = "") {
-    return this.#bridge.call(
-      this.#ensureOpen(),
-      "inflect_phrase",
-      JSON.stringify({ phrase: String(phrase), case: String(targetCase), number: String(targetNumber || "") })
-    );
+  inflectPhrase(phrase, targetCase, targetNumber = "", options = undefined) {
+    let num = targetNumber;
+    let opts = options;
+    if (num && typeof num === "object") {
+      opts = num;
+      num = "";
+    }
+    const payload = { phrase: String(phrase), case: String(targetCase), number: String(num || "") };
+    if (opts && typeof opts === "object") {
+      if (opts.lemma) payload.lemma = String(opts.lemma);
+      if (opts.gender) payload.gender = String(opts.gender);
+    }
+    return this.#bridge.call(this.#ensureOpen(), "inflect_phrase", JSON.stringify(payload));
   }
 
   allForms(word) {
     return this.#bridge.call(this.#ensureOpen(), "all_forms", String(word));
   }
 
-  agreeNumber(n, phrase) {
-    return this.#bridge.call(
-      this.#ensureOpen(),
-      "agree_number",
-      JSON.stringify({ n: Number(n), phrase: String(phrase) })
-    );
+  agreeNumber(n, phrase, options = undefined) {
+    const payload = { n: Number(n), phrase: String(phrase) };
+    if (options && typeof options === "object") {
+      if (options.lemma) payload.lemma = String(options.lemma);
+      if (options.gender) payload.gender = String(options.gender);
+    }
+    return this.#bridge.call(this.#ensureOpen(), "agree_number", JSON.stringify(payload));
   }
 
   agreeAdjective(adj, productType) {

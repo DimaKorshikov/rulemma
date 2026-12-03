@@ -31,6 +31,8 @@ const (
 	morphFlagHasGoverned uint32 = 1 << 23
 	morphFlagHasNomnNoun uint32 = 1 << 24
 	morphFlagHasPropn    uint32 = 1 << 25
+	morphFlagYoAmbig     uint32 = 1 << 26
+	morphFlagHasYo       uint32 = 1 << 27
 )
 
 // 6-bit Russian grammatical case bitmask values.
@@ -110,19 +112,21 @@ var prepGovernedCases = map[string]uint8{
 	"сквозь": caseBitAccs,
 }
 
-// Candidate represents one valid dictionary (lemma, POS, cases) parse for a wordform.
+// Candidate represents one valid dictionary (lemma, POS, cases, optional gender) parse for a wordform.
 type Candidate struct {
-	Lemma string   `json:"lemma"`
-	POS   string   `json:"pos"`
-	Cases []string `json:"cases,omitempty"`
+	Lemma  string   `json:"lemma"`
+	POS    string   `json:"pos"`
+	Cases  []string `json:"cases,omitempty"`
+	Gender string   `json:"gender,omitempty"`
 }
 
-// WordInfo holds compact morphological analysis results for a Russian wordform (v0.3).
+// WordInfo holds compact morphological analysis results for a Russian wordform (v0.3+).
 type WordInfo struct {
 	Word        string      `json:"word"`
 	Lemma       string      `json:"lemma"`
-	Source      string      `json:"source"` // override | dict | rule | oov
-	Known       bool        `json:"known"`  // true when grammatical tags came from morph dictionary
+	Source      string      `json:"source"`             // override | dict | rule | oov
+	InVocab     bool        `json:"in_vocab,omitempty"` // true when word matched dict or overrides table
+	Known       bool        `json:"known"`              // true when grammatical tags came from morph dictionary or inferred paradigm
 	Inferred    bool        `json:"inferred,omitempty"` // true when tags were inferred from the lemma's inflection paradigm (word absent from morph table)
 	POS         string      `json:"pos"`
 	Gender      string      `json:"gender,omitempty"`
@@ -134,6 +138,8 @@ type WordInfo struct {
 	Fixd        bool        `json:"fixd,omitempty"`
 	HasNoun     bool        `json:"has_noun,omitempty"`
 	HasNomnNoun bool        `json:"has_nomn_noun,omitempty"`
+	HasYo       bool        `json:"has_yo,omitempty"`       // true when a canonical spelling with 'ё' exists in dictionary
+	YoAmbiguous bool        `json:"yo_ambiguous,omitempty"` // true when distinct е/ё spellings coexist in dictionary (homograph)
 	IsHomonym   bool        `json:"is_homonym,omitempty"`
 	Candidates  []Candidate `json:"candidates,omitempty"`
 }
@@ -152,8 +158,9 @@ func decodeCases6(mask uint8) []string {
 }
 
 type morphStore struct {
-	morph     *compactU32Map
-	altLemmas *compactStrMap
+	morph      *compactU32Map
+	altLemmas  *compactStrMap
+	altGenders map[string]string // optional "#G\t<word>\t<g0>|<g1>" sidecar lines inside alt_lemmas.tsv.gz (ignored by v0.3..v0.6.1 readers)
 }
 
 func loadMorphFS(fsys fs.FS) (*compactU32Map, string, string, error) {
@@ -196,23 +203,38 @@ func loadMorphFS(fsys fs.FS) (*compactU32Map, string, string, error) {
 	return out, name, sumHex, nil
 }
 
-func loadAltLemmasFS(fsys fs.FS) (*compactStrMap, string, string, error) {
+func loadAltLemmasFS(fsys fs.FS) (*compactStrMap, map[string]string, string, string, error) {
 	name := firstExistingFS(fsys, "alt_lemmas.tsv.gz", "alt_lemmas.tsv")
 	if name == "" {
-		return nil, "", "", nil
+		return nil, nil, "", "", nil
 	}
 	rc, finalize, err := openHashedMaybeGzipFS(fsys, name)
 	if err != nil {
-		return nil, "", "", fmt.Errorf("open %s: %w", name, err)
+		return nil, nil, "", "", fmt.Errorf("open %s: %w", name, err)
 	}
 	defer rc.Close()
 
 	out := newCompactStrMap(12800, 760*1024)
+	var altGenders map[string]string
 	sc := bufio.NewScanner(rc)
 	sc.Buffer(make([]byte, 64*1024), 1024*1024)
 	for sc.Scan() {
 		line := trimCR(sc.Bytes())
-		if len(line) == 0 || line[0] == '#' {
+		if len(line) == 0 {
+			continue
+		}
+		if line[0] == '#' {
+			// Backward-compatible optional candidate-gender metadata: "#G\t<word>\t<g0>|<g1>".
+			// Pre-0.6.2 engines treat '#' lines as comments and still read full 3-field candidate masks.
+			if bytes.HasPrefix(line, []byte("#G\t")) {
+				rest := line[3:]
+				if tab := bytes.IndexByte(rest, '\t'); tab > 0 && tab+1 < len(rest) {
+					if altGenders == nil {
+						altGenders = make(map[string]string, 8)
+					}
+					altGenders[string(rest[:tab])] = string(rest[tab+1:])
+				}
+			}
 			continue
 		}
 		tab := bytes.IndexByte(line, '\t')
@@ -222,14 +244,26 @@ func loadAltLemmasFS(fsys fs.FS) (*compactStrMap, string, string, error) {
 		out.putBytes(line[:tab], line[tab+1:], false)
 	}
 	if err := sc.Err(); err != nil {
-		return nil, "", "", fmt.Errorf("scan %s: %w", name, err)
+		return nil, nil, "", "", fmt.Errorf("scan %s: %w", name, err)
 	}
 	sumHex, err := finalize()
 	if err != nil {
-		return nil, "", "", fmt.Errorf("hash %s: %w", name, err)
+		return nil, nil, "", "", fmt.Errorf("hash %s: %w", name, err)
 	}
 	out.freeze()
-	return out, name, sumHex, nil
+	return out, altGenders, name, sumHex, nil
+}
+
+func applyAltGenders(cands []Candidate, rawGenders string) {
+	if rawGenders == "" || len(cands) == 0 {
+		return
+	}
+	parts := strings.Split(rawGenders, "|")
+	for i := 0; i < len(cands) && i < len(parts); i++ {
+		if cands[i].Gender == "" && parts[i] != "" {
+			cands[i].Gender = parts[i]
+		}
+	}
 }
 
 func parseAltCandidates(raw string) []Candidate {
@@ -249,11 +283,19 @@ func parseAltCandidates(raw string) []Candidate {
 			out = append(out, Candidate{Lemma: p[:c1], POS: rest})
 			continue
 		}
-		mask6, _ := strconv.ParseUint(rest[c2+1:], 16, 8)
+		tail := rest[c2+1:]
+		maskPart := tail
+		genderPart := ""
+		if c3 := strings.IndexByte(tail, ':'); c3 >= 0 {
+			maskPart = tail[:c3]
+			genderPart = tail[c3+1:]
+		}
+		mask6, _ := strconv.ParseUint(maskPart, 16, 8)
 		out = append(out, Candidate{
-			Lemma: p[:c1],
-			POS:   rest[:c2],
-			Cases: decodeCases6(uint8(mask6)),
+			Lemma:  p[:c1],
+			POS:    rest[:c2],
+			Cases:  decodeCases6(uint8(mask6)),
+			Gender: genderPart,
 		})
 	}
 	return out
@@ -288,9 +330,10 @@ func (l *Lemmatizer) Analyze(word string) WordInfo {
 	}
 	lemma, src := l.LookupWord(w)
 	info := WordInfo{
-		Word:   w,
-		Lemma:  lemma,
-		Source: src,
+		Word:    w,
+		Lemma:   lemma,
+		Source:  src,
+		InVocab: src == SourceDict || src == SourceOverride,
 	}
 
 	bits, ok := l.lookupMorphBits(w)
@@ -329,25 +372,36 @@ func (l *Lemmatizer) Analyze(word string) WordInfo {
 	info.Fixd = bits&morphFlagFixd != 0
 	info.HasNoun = bits&morphFlagHasNoun != 0
 	info.HasNomnNoun = bits&morphFlagHasNomnNoun != 0
+	info.HasYo = bits&morphFlagHasYo != 0
+	info.YoAmbiguous = bits&morphFlagYoAmbig != 0
 
 	var rawAlt string
+	var rawGenders string
 	if l.shared != nil {
 		if ms := l.shared.morphStore.Load(); ms != nil && ms.altLemmas != nil && ms.altLemmas.Len() > 0 {
 			if s, found := ms.altLemmas.Get(w); found {
 				rawAlt = s
+				if ms.altGenders != nil {
+					rawGenders = ms.altGenders[w]
+				}
 			} else if wn := normYo(w); wn != w {
 				rawAlt, _ = ms.altLemmas.Get(wn)
+				if ms.altGenders != nil {
+					rawGenders = ms.altGenders[wn]
+				}
 			}
 		}
 	}
 	if rawAlt != "" {
 		info.Candidates = parseAltCandidates(rawAlt)
+		applyAltGenders(info.Candidates, rawGenders)
 		info.IsHomonym = len(info.Candidates) >= 2
 	} else if info.POS != "" {
 		info.Candidates = []Candidate{{
-			Lemma: info.Lemma,
-			POS:   info.POS,
-			Cases: info.Cases,
+			Lemma:  info.Lemma,
+			POS:    info.POS,
+			Cases:  info.Cases,
+			Gender: info.Gender,
 		}}
 	}
 	return info

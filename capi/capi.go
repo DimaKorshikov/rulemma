@@ -961,8 +961,12 @@ func rulemma_prep_governs(h C.int64_t, prep *C.char, nextWord *C.char) C.int {
 
 //export rulemma_inflect
 func rulemma_inflect(h C.int64_t, word *C.char, targetCase *C.char, targetNumber *C.char, outOK *C.int) *C.char {
+	if outOK != nil {
+		*outOK = 0
+	}
 	lem := getLem(int64(h))
 	if lem == nil {
+		setErr(fmt.Errorf("invalid or closed rulemma handle"))
 		return nil
 	}
 	num := ""
@@ -982,8 +986,12 @@ func rulemma_inflect(h C.int64_t, word *C.char, targetCase *C.char, targetNumber
 
 //export rulemma_inflect_adj
 func rulemma_inflect_adj(h C.int64_t, adj *C.char, targetCase *C.char, gender *C.char, number *C.char, animate C.int, outOK *C.int) *C.char {
+	if outOK != nil {
+		*outOK = 0
+	}
 	lem := getLem(int64(h))
 	if lem == nil {
+		setErr(fmt.Errorf("invalid or closed rulemma handle"))
 		return nil
 	}
 	res, ok := lem.InflectAdj(C.GoString(adj), C.GoString(targetCase), C.GoString(gender), C.GoString(number), animate != 0)
@@ -999,8 +1007,12 @@ func rulemma_inflect_adj(h C.int64_t, adj *C.char, targetCase *C.char, gender *C
 
 //export rulemma_inflect_phrase
 func rulemma_inflect_phrase(h C.int64_t, phrase *C.char, targetCase *C.char, targetNumber *C.char, outOK *C.int) *C.char {
+	if outOK != nil {
+		*outOK = 0
+	}
 	lem := getLem(int64(h))
 	if lem == nil {
+		setErr(fmt.Errorf("invalid or closed rulemma handle"))
 		return nil
 	}
 	num := ""
@@ -1022,6 +1034,7 @@ func rulemma_inflect_phrase(h C.int64_t, phrase *C.char, targetCase *C.char, tar
 func rulemma_all_forms(h C.int64_t, word *C.char) *C.char {
 	lem := getLem(int64(h))
 	if lem == nil {
+		setErr(fmt.Errorf("invalid or closed rulemma handle"))
 		return nil
 	}
 	forms := lem.AllForms(C.GoString(word))
@@ -1036,6 +1049,7 @@ func rulemma_all_forms(h C.int64_t, word *C.char) *C.char {
 func rulemma_agree_number(h C.int64_t, n C.double, word *C.char) *C.char {
 	lem := getLem(int64(h))
 	if lem == nil {
+		setErr(fmt.Errorf("invalid or closed rulemma handle"))
 		return nil
 	}
 	return C.CString(lem.AgreeNumber(float64(n), C.GoString(word)))
@@ -1174,6 +1188,99 @@ func rulemma_is_known_batch(h C.int64_t, payload *C.char, payloadLen C.int, outL
 		*outLen = C.int(len(buf))
 	}
 	return C.CString(string(buf))
+}
+
+func decodeInflectOptionsC(optsJSON *C.char) (rulemma.InflectOptions, error) {
+	if optsJSON == nil {
+		return rulemma.InflectOptions{}, nil
+	}
+	raw := strings.TrimSpace(C.GoString(optsJSON))
+	if raw == "" {
+		return rulemma.InflectOptions{}, nil
+	}
+	var opts rulemma.InflectOptions
+	if err := json.Unmarshal([]byte(raw), &opts); err != nil {
+		return rulemma.InflectOptions{}, err
+	}
+	return opts, nil
+}
+
+// C-ABI v1 string arguments (*C.char) are NUL-terminated UTF-8 C strings and cannot carry embedded NUL bytes;
+// language bindings must reject embedded NUL bytes before calling into C.
+//
+//export rulemma_inflect_ex
+func rulemma_inflect_ex(h C.int64_t, word *C.char, targetCase *C.char, targetNumber *C.char, optsJSON *C.char, outOK *C.int) *C.char {
+	if outOK != nil {
+		*outOK = 0
+	}
+	lem := getLem(int64(h))
+	if lem == nil {
+		setErr(fmt.Errorf("invalid or closed rulemma handle"))
+		return nil
+	}
+	opts, err := decodeInflectOptionsC(optsJSON)
+	if err != nil {
+		setErr(fmt.Errorf("inflect_ex opts json: %w", err))
+		return nil
+	}
+	num := ""
+	if targetNumber != nil {
+		num = C.GoString(targetNumber)
+	}
+	res, ok := lem.InflectWithOptions(C.GoString(word), C.GoString(targetCase), num, opts)
+	if outOK != nil {
+		if ok {
+			*outOK = 1
+		} else {
+			*outOK = 0
+		}
+	}
+	return C.CString(res)
+}
+
+//export rulemma_inflect_phrase_ex
+func rulemma_inflect_phrase_ex(h C.int64_t, phrase *C.char, targetCase *C.char, targetNumber *C.char, optsJSON *C.char, outOK *C.int) *C.char {
+	if outOK != nil {
+		*outOK = 0
+	}
+	lem := getLem(int64(h))
+	if lem == nil {
+		setErr(fmt.Errorf("invalid or closed rulemma handle"))
+		return nil
+	}
+	opts, err := decodeInflectOptionsC(optsJSON)
+	if err != nil {
+		setErr(fmt.Errorf("inflect_phrase_ex opts json: %w", err))
+		return nil
+	}
+	num := ""
+	if targetNumber != nil {
+		num = C.GoString(targetNumber)
+	}
+	res, ok := lem.InflectPhraseWithOptions(C.GoString(phrase), C.GoString(targetCase), num, opts)
+	if outOK != nil {
+		if ok {
+			*outOK = 1
+		} else {
+			*outOK = 0
+		}
+	}
+	return C.CString(res)
+}
+
+//export rulemma_agree_number_ex
+func rulemma_agree_number_ex(h C.int64_t, n C.double, phrase *C.char, optsJSON *C.char) *C.char {
+	lem := getLem(int64(h))
+	if lem == nil {
+		setErr(fmt.Errorf("invalid or closed rulemma handle"))
+		return nil
+	}
+	opts, err := decodeInflectOptionsC(optsJSON)
+	if err != nil {
+		setErr(fmt.Errorf("agree_number_ex opts json: %w", err))
+		return nil
+	}
+	return C.CString(lem.AgreeNumberWithOptions(float64(n), C.GoString(phrase), opts))
 }
 
 func main() {}

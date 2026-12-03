@@ -354,11 +354,16 @@ func dispatchCall(l *rulemma.Lemmatizer, method, payload string) string {
 			Word   string `json:"word"`
 			Case   string `json:"case"`
 			Number string `json:"number"`
+			Lemma  string `json:"lemma"`
+			Gender string `json:"gender"`
 		}
 		if err := json.Unmarshal([]byte(payload), &req); err != nil {
 			return jsonResp(false, nil, "invalid JSON: "+err.Error())
 		}
-		res, ok := l.Inflect(req.Word, req.Case, req.Number)
+		res, ok := l.InflectWithOptions(req.Word, req.Case, req.Number, rulemma.InflectOptions{
+			Lemma:  req.Lemma,
+			Gender: req.Gender,
+		})
 		return jsonResp(true, map[string]any{"result": res, "changed": ok}, "")
 	case "inflect_adj":
 		var req struct {
@@ -379,11 +384,16 @@ func dispatchCall(l *rulemma.Lemmatizer, method, payload string) string {
 				Phrase string `json:"phrase"`
 				Case   string `json:"case"`
 				Number string `json:"number"`
+				Lemma  string `json:"lemma"`
+				Gender string `json:"gender"`
 			}
 			if err := json.Unmarshal([]byte(payload), &req); err != nil {
 				return jsonResp(false, nil, "invalid JSON: "+err.Error())
 			}
-			res, ok := l.InflectPhrase(req.Phrase, req.Case, req.Number)
+			res, ok := l.InflectPhraseWithOptions(req.Phrase, req.Case, req.Number, rulemma.InflectOptions{
+				Lemma:  req.Lemma,
+				Gender: req.Gender,
+			})
 			return jsonResp(true, map[string]any{"result": res, "changed": ok}, "")
 		}
 		// Legacy tab-delimited format: "phrase\tcase[\tnumber]"
@@ -407,11 +417,16 @@ func dispatchCall(l *rulemma.Lemmatizer, method, payload string) string {
 		var req struct {
 			N      float64 `json:"n"`
 			Phrase string  `json:"phrase"`
+			Lemma  string  `json:"lemma"`
+			Gender string  `json:"gender"`
 		}
 		if err := json.Unmarshal([]byte(payload), &req); err != nil {
 			return jsonResp(false, nil, "invalid JSON: "+err.Error())
 		}
-		return jsonResp(true, l.AgreeNumber(req.N, req.Phrase), "")
+		return jsonResp(true, l.AgreeNumberWithOptions(req.N, req.Phrase, rulemma.InflectOptions{
+			Lemma:  req.Lemma,
+			Gender: req.Gender,
+		}), "")
 	case "agree_adjective":
 		var req struct {
 			Adj         string `json:"adj"`

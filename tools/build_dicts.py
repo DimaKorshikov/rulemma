@@ -154,6 +154,8 @@ CORE_EXTRA_WORDS: tuple[str, ...] = (
     "черкассы", "черкасс", "черкассам", "черкассами", "черкассах",
     "рыл", "орал",
     "абонирование", "абонировании", "абортарий", "абортарии", "абинский", "абинской",
+    # v0.6.2: classic Russian е/ё verb homographs guaranteed in morph.tsv.gz
+    "передохнем", "передохнете", "передохнешь", "передохнет", "узнаете",
 )
 
 # Common Russian product types missing or lacking gender/number in raw types.json.
@@ -971,6 +973,12 @@ FLAG_HAS_VERB      = 1 << 22
 FLAG_HAS_GOVERNED  = 1 << 23
 FLAG_HAS_NOMN_NOUN = 1 << 24
 FLAG_HAS_PROPN     = 1 << 25
+FLAG_YO_AMBIG      = 1 << 26
+FLAG_HAS_YO        = 1 << 27
+
+# Forms overridden by modern_ru_lexicon where a real OpenCorpora homonym (e.g. femn Name "Грейс")
+# must still be preserved as a secondary candidate in alt_lemmas.tsv.gz.
+MODERN_PRESERVE_OC_ALT_FORMS: frozenset[str] = frozenset({"грейс"})
 
 # Strict pluralia tantum nouns (no valid singular form) so Inflect/AgreeNumber always guard Pltm.
 STRICT_PLTM_LEMMAS: frozenset[str] = frozenset({
@@ -1220,15 +1228,167 @@ def build_modern_morph_table() -> tuple[dict[str, int], dict[str, str]]:
     return mm, ml
 
 
+def _compute_yo_flags(known, has_standard: bool) -> int:
+    """Compute dictionary 'ё' flags from OpenCorpora surface spellings for a ё-normalized wordform.
+
+    FLAG_HAS_YO:   at least one valid OpenCorpora spelling contains 'ё' (e.g. ёлка, чёрный, небо/нёбо).
+    FLAG_YO_AMBIG: distinct е/ё spellings coexist (e.g. сложенный/сложённый, небо/нёбо, все/всё),
+                   signaling that context-free yo-ification is unsafe.
+    """
+    surf_forms: set[str] = set()
+    for p in known:
+        is_noisy = any(g in p.tag for g in ("Arch", "Infr", "Slng", "Dist", "Erro"))
+        if has_standard and is_noisy and p.score < 0.05:
+            continue
+        surf_forms.add(p.word.lower())
+    if not surf_forms:
+        return 0
+    yo_forms = [sf for sf in surf_forms if "ё" in sf]
+    if not yo_forms:
+        return 0
+    yo_bits = FLAG_HAS_YO
+    if any("ё" not in sf for sf in surf_forms) or len(yo_forms) >= 2:
+        yo_bits |= FLAG_YO_AMBIG
+    return yo_bits
+
+
+def _encode_oc_morph_entry(
+    w: str,
+    lm: str,
+    known,
+    has_standard: bool,
+    yo_flags: int,
+) -> tuple[int, str | None]:
+    """Encode a single OpenCorpora-attested wordform into uint32 morph bits and optional alt_lemmas entry."""
+    # Choose primary parse consistent with rulemma's canonical lemma lm
+    # (prefer declinable common noun over Abbr/Fixd homonym such as бак=БАК, мак=МАК, воз=ВОЗ).
+    primary = None
+    primary_abbr = None
+    for p in known:
+        if _parse_cand_lemma(p) == lm:
+            if p.tag.POS == "NOUN" and ("Abbr" in p.tag or ("Orgn" in p.tag and "Sgtm" in p.tag)):
+                if primary_abbr is None:
+                    primary_abbr = p
+                continue
+            primary = p
+            break
+    if primary is None and primary_abbr is not None:
+        primary = primary_abbr
+    if primary is None:
+        for p in known:
+            if p.tag.POS == "NOUN" and "Pltm" in p.tag and norm_yo(p.normal_form) == lm:
+                primary = p
+                break
+    if primary is None:
+        primary = known[0]
+
+    pos_str = str(primary.tag.POS or "")
+    pos_code = POS_CODES.get(pos_str, 0)
+    gen_code = GENDER_CODES.get(str(primary.tag.gender or ""), 0)
+
+    # Detect number across parses matching primary lemma & POS
+    nums_seen: set[str] = set()
+    for p in known:
+        if str(p.tag.POS or "") == pos_str and _parse_cand_lemma(p) == lm:
+            if p.tag.number in ("sing", "plur"):
+                nums_seen.add(str(p.tag.number))
+    if "Fixd" in primary.tag and pos_str in ("NOUN", "ADJF"):
+        num_code = NUMBER_CODES["both"]
+    elif len(nums_seen) >= 2:
+        num_code = NUMBER_CODES["both"]
+    elif len(nums_seen) == 1:
+        num_code = NUMBER_CODES[next(iter(nums_seen))]
+    else:
+        num_code = NUMBER_CODES.get(str(primary.tag.number or ""), 0)
+
+    cases6 = 0
+    flags = yo_flags
+    if "anim" in primary.tag:
+        flags |= FLAG_ANIM
+    elif "inan" in primary.tag:
+        flags |= FLAG_INAN
+    if "Pltm" in primary.tag or lm in STRICT_PLTM_LEMMAS:
+        flags |= FLAG_PLTM
+    if "Sgtm" in primary.tag:
+        flags |= FLAG_SGTM
+    if "Fixd" in primary.tag:
+        flags |= FLAG_FIXD
+
+    # Aggregate POS/case flags & homonym candidates across all known dictionary parses
+    cand_best: dict[tuple[str, str], tuple[float, int, bool]] = {}
+
+    for p in known:
+        p_pos = str(p.tag.POS or "")
+        if p_pos == "NOUN":
+            flags |= FLAG_HAS_NOUN
+            if "nomn" in p.tag or "Fixd" in p.tag:
+                flags |= FLAG_HAS_NOMN_NOUN
+        elif p_pos in ("ADJF", "PRTF", "ADJS"):
+            flags |= FLAG_HAS_ADJ
+        elif p_pos in ("VERB", "INFN", "GRND", "PRTS"):
+            flags |= FLAG_HAS_VERB
+        if any(g in p.tag for g in ("Name", "Surn", "Patr", "Geox")):
+            flags |= FLAG_HAS_PROPN
+
+        c6 = 0
+        if p_pos in GOVERNED_POS_SET:
+            flags |= FLAG_HAS_GOVERNED
+            if "Fixd" in p.tag:
+                c6 = CASE_MASK_ALL
+            elif p.tag.case:
+                c6 = CASE_TO_6BIT.get(str(p.tag.case), 0)
+            cases6 |= c6
+
+        is_noisy = any(g in p.tag for g in ("Arch", "Infr", "Slng", "Dist", "Erro"))
+        if has_standard and is_noisy and p.score < 0.05:
+            continue
+        if not p_pos:
+            continue
+        c_lem = _parse_cand_lemma(p)
+        key = (c_lem, p_pos)
+        prev = cand_best.get(key)
+        if prev is None:
+            cand_best[key] = (float(p.score), c6, is_noisy)
+        else:
+            cand_best[key] = (max(prev[0], float(p.score)), prev[1] | c6, prev[2] and is_noisy)
+
+    bits = pos_code | (gen_code << 5) | (num_code << 7) | ((cases6 & CASE_MASK_ALL) << CASE_BIT_OFFSET) | flags
+
+    # Ensure primary (lm, pos_str) is represented in candidates
+    prim_key = (lm, pos_str) if pos_str else None
+    if prim_key and prim_key not in cand_best:
+        cand_best[prim_key] = (1.0, cases6, False)
+
+    alt_entry: str | None = None
+    # Keep only genuinely homonymous forms (>= 2 distinct (lemma, POS) parses)
+    if len(cand_best) >= 2:
+        items = sorted(
+            cand_best.items(),
+            key=lambda kv: (kv[0] != prim_key, -kv[1][0], kv[0][0], kv[0][1]),
+        )
+        kept = []
+        for idx_c, ((c_lem, c_pos), (sc, c6, _)) in enumerate(items):
+            if idx_c == 0 or sc >= 0.005 or c_pos == "NOUN":
+                kept.append(f"{c_lem}:{c_pos}:{c6:x}")
+            if len(kept) >= 5:
+                break
+        if len(kept) >= 2:
+            alt_entry = "|".join(kept)
+    return bits, alt_entry
+
+
 def build_morph_and_alt_lemmas(
     clean_lemmas: dict[str, str],
     clean_types: dict[str, tuple[str, str]],
     morph: pymorphy3.MorphAnalyzer,
-) -> tuple[dict[str, int], dict[str, str]]:
-    """Build compact uint32 morphology table and homonym alternative-lemmas table for known wordforms."""
+) -> tuple[dict[str, int], dict[str, str], dict[str, str]]:
+    """Build compact uint32 morphology table, 3-field homonym candidates, and optional #G gender metadata."""
     morph_map: dict[str, int] = {}
     alt_map: dict[str, str] = {}
+    alt_gender_map: dict[str, str] = {}
     modern_morph, modern_lemmas_map = build_modern_morph_table()
+    pos_code_to_name = {v: k for k, v in POS_CODES.items()}
+    gen_code_to_name = {v: k for k, v in GENDER_CODES.items()}
 
     all_words = sorted(set(clean_lemmas.keys()) | set(SINGLE_LETTER_WORDS))
     for w in all_words:
@@ -1260,134 +1420,114 @@ def build_morph_and_alt_lemmas(
                 morph_map[w] = bits
             continue
 
-        if w in modern_morph and (
-            w in modern_lex.MODERN_OC_FORCE_FORMS
-            or (lm == modern_lemmas_map.get(w) and not any(_parse_cand_lemma(p) == lm for p in known))
-        ):
-            morph_map[w] = modern_morph[w]
-            continue
-
-        # Choose primary parse consistent with rulemma's canonical lemma lm
-        # (prefer declinable common noun over Abbr/Fixd homonym such as бак=БАК, мак=МАК, воз=ВОЗ).
-        primary = None
-        primary_abbr = None
-        for p in known:
-            if _parse_cand_lemma(p) == lm:
-                if p.tag.POS == "NOUN" and ("Abbr" in p.tag or ("Orgn" in p.tag and "Sgtm" in p.tag)):
-                    if primary_abbr is None:
-                        primary_abbr = p
-                    continue
-                primary = p
-                break
-        if primary is None and primary_abbr is not None:
-            primary = primary_abbr
-        if primary is None:
-            for p in known:
-                if p.tag.POS == "NOUN" and "Pltm" in p.tag and norm_yo(p.normal_form) == lm:
-                    primary = p
-                    break
-        if primary is None:
-            primary = known[0]
-
-        pos_str = str(primary.tag.POS or "")
-        pos_code = POS_CODES.get(pos_str, 0)
-        gen_code = GENDER_CODES.get(str(primary.tag.gender or ""), 0)
-
-        # Detect number across parses matching primary lemma & POS
-        nums_seen: set[str] = set()
-        for p in known:
-            if str(p.tag.POS or "") == pos_str and _parse_cand_lemma(p) == lm:
-                if p.tag.number in ("sing", "plur"):
-                    nums_seen.add(str(p.tag.number))
-        if "Fixd" in primary.tag and pos_str in ("NOUN", "ADJF"):
-            num_code = NUMBER_CODES["both"]
-        elif len(nums_seen) >= 2:
-            num_code = NUMBER_CODES["both"]
-        elif len(nums_seen) == 1:
-            num_code = NUMBER_CODES[next(iter(nums_seen))]
-        else:
-            num_code = NUMBER_CODES.get(str(primary.tag.number or ""), 0)
-
-        cases6 = 0
-        flags = 0
-        if "anim" in primary.tag:
-            flags |= FLAG_ANIM
-        elif "inan" in primary.tag:
-            flags |= FLAG_INAN
-        if "Pltm" in primary.tag or lm in STRICT_PLTM_LEMMAS:
-            flags |= FLAG_PLTM
-        if "Sgtm" in primary.tag:
-            flags |= FLAG_SGTM
-        if "Fixd" in primary.tag:
-            flags |= FLAG_FIXD
-
-        # Aggregate POS/case flags & homonym candidates across all known dictionary parses
-        cand_best: dict[tuple[str, str], tuple[float, int, bool]] = {}
         has_standard = any(
             not any(g in p.tag for g in ("Arch", "Infr", "Slng", "Dist", "Erro"))
             for p in known
         )
+        yo_flags = _compute_yo_flags(known, has_standard)
 
-        for p in known:
-            p_pos = str(p.tag.POS or "")
-            if p_pos == "NOUN":
-                flags |= FLAG_HAS_NOUN
-                if "nomn" in p.tag or "Fixd" in p.tag:
-                    flags |= FLAG_HAS_NOMN_NOUN
-            elif p_pos in ("ADJF", "PRTF", "ADJS"):
-                flags |= FLAG_HAS_ADJ
-            elif p_pos in ("VERB", "INFN", "GRND", "PRTS"):
-                flags |= FLAG_HAS_VERB
-            if any(g in p.tag for g in ("Name", "Surn", "Patr", "Geox")):
-                flags |= FLAG_HAS_PROPN
+        if w in modern_morph and (
+            w in modern_lex.MODERN_OC_FORCE_FORMS
+            or (lm == modern_lemmas_map.get(w) and not any(_parse_cand_lemma(p) == lm for p in known))
+        ):
+            bits = modern_morph[w] | yo_flags
+            if w in MODERN_PRESERVE_OC_ALT_FORMS:
+                prim_pos = pos_code_to_name.get(bits & 0x1F, "")
+                prim_gen = gen_code_to_name.get((bits >> 5) & 0x3, "")
+                prim_c6 = (bits >> CASE_BIT_OFFSET) & CASE_MASK_ALL
+                merged_c6 = prim_c6
+                oc_cands: dict[tuple[str, str, str], int] = {}
+                for p in known:
+                    if any(g in p.tag for g in ("Name", "Surn", "Patr", "Geox")):
+                        bits |= FLAG_HAS_PROPN
+                    p_pos = str(p.tag.POS or "")
+                    if not p_pos:
+                        continue
+                    c6 = 0
+                    if p_pos in GOVERNED_POS_SET:
+                        bits |= FLAG_HAS_GOVERNED
+                        if "Fixd" in p.tag:
+                            c6 = CASE_MASK_ALL
+                        elif p.tag.case:
+                            c6 = CASE_TO_6BIT.get(str(p.tag.case), 0)
+                        merged_c6 |= c6
+                    c_lem = _parse_cand_lemma(p)
+                    c_gen = str(p.tag.gender or "")
+                    ck = (c_lem, p_pos, c_gen)
+                    oc_cands[ck] = oc_cands.get(ck, 0) | c6
+                bits = (bits & ~(CASE_MASK_ALL << CASE_BIT_OFFSET)) | ((merged_c6 & CASE_MASK_ALL) << CASE_BIT_OFFSET)
+                prim_ck = (lm, prim_pos, prim_gen)
+                oc_cands.pop(prim_ck, None)
+                if prim_pos and oc_cands:
+                    # Keep main entry strictly 3-field (lemma:POS:mask6) for 100% v0.3..v0.6.1 compatibility;
+                    # store optional per-candidate genders in a backward-compatible "#G\t<word>\t<g0>|<g1>" line.
+                    entries = [f"{lm}:{prim_pos}:{prim_c6:x}"]
+                    genders = [prim_gen]
+                    for (c_lem, c_pos, c_gen), c6 in sorted(oc_cands.items()):
+                        entries.append(f"{c_lem}:{c_pos}:{c6:x}")
+                        genders.append(c_gen)
+                    alt_map[w] = "|".join(entries[:5])
+                    if any(genders[:5]):
+                        alt_gender_map[w] = "|".join(genders[:5])
+            morph_map[w] = bits
+            continue
 
-            c6 = 0
-            if p_pos in GOVERNED_POS_SET:
-                flags |= FLAG_HAS_GOVERNED
-                if "Fixd" in p.tag:
-                    c6 = CASE_MASK_ALL
-                elif p.tag.case:
-                    c6 = CASE_TO_6BIT.get(str(p.tag.case), 0)
-                cases6 |= c6
-
-            is_noisy = any(g in p.tag for g in ("Arch", "Infr", "Slng", "Dist", "Erro"))
-            if has_standard and is_noisy and p.score < 0.05:
-                continue
-            if not p_pos:
-                continue
-            c_lem = _parse_cand_lemma(p)
-            key = (c_lem, p_pos)
-            prev = cand_best.get(key)
-            if prev is None:
-                cand_best[key] = (float(p.score), c6, is_noisy)
-            else:
-                cand_best[key] = (max(prev[0], float(p.score)), prev[1] | c6, prev[2] and is_noisy)
-
-        bits = pos_code | (gen_code << 5) | (num_code << 7) | ((cases6 & CASE_MASK_ALL) << CASE_BIT_OFFSET) | flags
+        bits, alt_entry = _encode_oc_morph_entry(w, lm, known, has_standard, yo_flags)
         morph_map[w] = bits
+        if alt_entry:
+            alt_map[w] = alt_entry
 
-        # Ensure primary (lm, pos_str) is represented in candidates
-        prim_key = (lm, pos_str) if pos_str else None
-        if prim_key and prim_key not in cand_best:
-            cand_best[prim_key] = (1.0, cases6, False)
+    return morph_map, alt_map, alt_gender_map
 
-        # Keep only genuinely homonymous forms (>= 2 distinct (lemma, POS) parses)
-        if len(cand_best) >= 2:
-            # Sort: primary first, then by score descending
-            items = sorted(
-                cand_best.items(),
-                key=lambda kv: (kv[0] != prim_key, -kv[1][0], kv[0][0], kv[0][1]),
+
+def supplement_yo_ambig_adj_forms(
+    morph_map: dict[str, int],
+    alt_map: dict[str, str],
+    paradigms_list: list[tuple[int, str, int, str]],
+    paradigm_words: list[tuple[str, int, int]],
+    morph: pymorphy3.MorphAnalyzer,
+) -> int:
+    """Materialize inflected ADJF/PRTF forms whose OpenCorpora е/ё flags differ from their lemma
+    (e.g. 'четвертую' = четвёртую/четвертую, 'беленного', 'сложенным') directly in morph_map
+    so paradigm-based morph inference never marks a real е/ё homograph as safe to yo-ify.
+    """
+    pdefs = {pid: (kind, strip, endings.split(",")) for pid, kind, strip, endings in paradigms_list}
+    added = 0
+    seen: set[str] = set()
+    for lm, pid, wflags in paradigm_words:
+        if (wflags & PF_YO_ALT) != 0:
+            continue
+        lbits = morph_map.get(lm, 0)
+        if (lbits & FLAG_HAS_YO) == 0:
+            continue
+        pdef = pdefs.get(pid)
+        if not pdef or pdef[0] != "A":
+            continue
+        _, strip, ends = pdef
+        stem = lm[:-strip] if strip else lm
+        lm_yo = lbits & (FLAG_HAS_YO | FLAG_YO_AMBIG)
+        for end in ends:
+            if not end or end == "-":
+                continue
+            form = stem + end
+            if form in morph_map or form in seen:
+                continue
+            seen.add(form)
+            known = [p for p in morph.parse(form) if is_in_opencorpora(p)]
+            if not known:
+                continue
+            has_standard = any(
+                not any(g in p.tag for g in ("Arch", "Infr", "Slng", "Dist", "Erro"))
+                for p in known
             )
-            kept = []
-            for idx_c, ((c_lem, c_pos), (sc, c6, _)) in enumerate(items):
-                if idx_c == 0 or sc >= 0.005 or c_pos == "NOUN":
-                    kept.append(f"{c_lem}:{c_pos}:{c6:x}")
-                if len(kept) >= 5:
-                    break
-            if len(kept) >= 2:
-                alt_map[w] = "|".join(kept)
-
-    return morph_map, alt_map
+            yf = _compute_yo_flags(known, has_standard)
+            if (yf & FLAG_YO_AMBIG) != 0 or yf != lm_yo:
+                bits, alt_entry = _encode_oc_morph_entry(form, lm, known, has_standard, yf)
+                morph_map[form] = bits
+                if alt_entry and form not in alt_map:
+                    alt_map[form] = alt_entry
+                added += 1
+    return added
 
 
 def _inflect_raw_form(parse, grams: set[str]) -> str:
@@ -1463,6 +1603,9 @@ def build_paradigms(
         "молдинг", "рейлинг", "сайдинг", "диммер", "парктроник", "консилер",
         "ортез", "стайлер", "кляймер", "скиммер", "тажин", "урбеч", "спред",
         "грызунок", "подступенок", "скрадок", "сухпаек", "подсачек", "билинза",
+        # v0.6.2
+        "донгл", "грейс", "ритейлер", "ретейлер", "даркстор", "вентзазор", "рассинхронизация",
+        "фитинговый", "акционный", "стриминговый", "предзаполненный", "задвоенный",
     }
     for lm in modern_noun_specs:
         cand_lemmas.add(lm)
@@ -2288,12 +2431,15 @@ def main() -> None:
         raise RuntimeError(f"Broken *лет*->*год* entries detected in clean_lemmas: {bad_let_god[:10]}")
 
     print("[build] Building v0.3 morph.tsv.gz & alt_lemmas.tsv.gz...", flush=True)
-    morph_map, alt_map = build_morph_and_alt_lemmas(clean_lemmas, clean_types, morph)
+    morph_map, alt_map, alt_gender_map = build_morph_and_alt_lemmas(clean_lemmas, clean_types, morph)
     print(f"[build] morph={len(morph_map):,}, alt_lemmas={len(alt_map):,} ({time.monotonic()-t0:.1f}s)", flush=True)
 
     print("[build] Building v0.3 paradigms.tsv.gz...", flush=True)
     paradigms_list, paradigm_words, yo_rows = build_paradigms(clean_lemmas, clean_types, morph)
     print(f"[build] paradigms={len(paradigms_list):,}, inflectable_lemmas={len(paradigm_words):,}, yo_slot_rows={len(yo_rows):,} ({time.monotonic()-t0:.1f}s)", flush=True)
+
+    yo_suppl = supplement_yo_ambig_adj_forms(morph_map, alt_map, paradigms_list, paradigm_words, morph)
+    print(f"[build] Supplemented {yo_suppl:,} inflected е/ё homograph forms into morph.tsv.gz (morph={len(morph_map):,}, alt_lemmas={len(alt_map):,})", flush=True)
 
     # Save compact .tsv.gz files
     DATA_DIR.mkdir(parents=True, exist_ok=True)
@@ -2307,10 +2453,9 @@ def main() -> None:
         DATA_DIR / "morph.tsv.gz",
         sorted((w, f"{bits:x}") for w, bits in morph_map.items()),
     )
-    write_tsv_gz(
-        DATA_DIR / "alt_lemmas.tsv.gz",
-        sorted((w, val) for w, val in alt_map.items()),
-    )
+    alt_rows: list[tuple[str, ...]] = sorted((w, val) for w, val in alt_map.items())
+    alt_rows.extend(("#G", w, gval) for w, gval in sorted(alt_gender_map.items()))
+    write_tsv_gz(DATA_DIR / "alt_lemmas.tsv.gz", alt_rows)
     paradigm_rows: list[tuple[str, ...]] = [
         ("P", str(pid), kind, str(strip), endings) for pid, kind, strip, endings in paradigms_list
     ]
