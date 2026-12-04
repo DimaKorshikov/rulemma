@@ -991,6 +991,14 @@ FLAG_HAS_YO        = 1 << 27
 # must still be preserved as a secondary candidate in alt_lemmas.tsv.gz.
 MODERN_PRESERVE_OC_ALT_FORMS: frozenset[str] = frozenset({"грейс"})
 
+# Forms overridden by modern_ru_lexicon that are absent from OpenCorpora (is_known=False)
+# where an explicit secondary candidate (lemma, POS, gender, case_mask6) must still be exposed
+# in alt_lemmas.tsv.gz (e.g. feminine proper noun / toponym "Бада" alongside masculine noun "БАД").
+MODERN_EXPLICIT_ALT_CANDS: dict[str, tuple[tuple[str, str, str, int], ...]] = {
+    "бада": (("бада", "NOUN", "femn", CASE_TO_6BIT["nomn"]),),
+    "баде": (("бада", "NOUN", "femn", CASE_TO_6BIT["datv"] | CASE_TO_6BIT["loct"]),),
+}
+
 # Strict pluralia tantum nouns (no valid singular form) so Inflect/AgreeNumber always guard Pltm.
 STRICT_PLTM_LEMMAS: frozenset[str] = frozenset({
     "ножницы", "духи", "брекеты", "колготки", "трусы", "щипцы", "бокорезы",
@@ -1095,12 +1103,17 @@ def build_modern_morph_table() -> tuple[dict[str, int], dict[str, str]]:
     ml: dict[str, str] = {}
 
     # 1. Invariables (highest priority within modern layer)
-    for w, pos in modern_lex.MODERN_INVARIABLES:
+    for item in modern_lex.MODERN_INVARIABLES:
+        w, pos = item[0], item[1]
+        gender = item[2] if len(item) > 2 else ("neut" if pos == "NOUN" else "")
+        number = item[3] if len(item) > 3 else ("both" if pos == "NOUN" else "")
         bits = POS_CODES.get(pos, 0)
         if pos == "NOUN":
+            g_code = GENDER_CODES.get(gender, 0)
+            n_code = NUMBER_CODES.get(number, NUMBER_CODES["both"])
             bits |= (
-                (GENDER_CODES["neut"] << 5)
-                | (NUMBER_CODES["both"] << 7)
+                (g_code << 5)
+                | (n_code << 7)
                 | (CASE_MASK_ALL << CASE_BIT_OFFSET)
                 | FLAG_INAN
                 | FLAG_FIXD
@@ -1108,6 +1121,10 @@ def build_modern_morph_table() -> tuple[dict[str, int], dict[str, str]]:
                 | FLAG_HAS_GOVERNED
                 | FLAG_HAS_NOMN_NOUN
             )
+            if number == "plur":
+                bits |= FLAG_PLTM
+            elif number == "sing":
+                bits |= FLAG_SGTM
         elif pos == "ADJF":
             bits |= (
                 (NUMBER_CODES["both"] << 7)
@@ -1418,7 +1435,28 @@ def build_morph_and_alt_lemmas(
 
         if not known:
             if w in modern_morph:
-                morph_map[w] = modern_morph[w]
+                bits = modern_morph[w]
+                if w in MODERN_EXPLICIT_ALT_CANDS:
+                    prim_pos = pos_code_to_name.get(bits & 0x1F, "")
+                    prim_gen = gen_code_to_name.get((bits >> 5) & 0x3, "")
+                    prim_c6 = (bits >> CASE_BIT_OFFSET) & CASE_MASK_ALL
+                    merged_c6 = prim_c6
+                    entries = [f"{lm}:{prim_pos}:{prim_c6:x}"]
+                    genders = [prim_gen]
+                    for c_lem, c_pos, c_gen, c6 in MODERN_EXPLICIT_ALT_CANDS[w]:
+                        if c_pos == "NOUN" and (c6 & CASE_TO_6BIT["nomn"]):
+                            bits |= FLAG_HAS_NOMN_NOUN
+                        if c_pos in GOVERNED_POS_SET:
+                            bits |= FLAG_HAS_GOVERNED
+                            merged_c6 |= c6
+                        bits |= FLAG_HAS_PROPN
+                        entries.append(f"{c_lem}:{c_pos}:{c6:x}")
+                        genders.append(c_gen)
+                    bits = (bits & ~(CASE_MASK_ALL << CASE_BIT_OFFSET)) | ((merged_c6 & CASE_MASK_ALL) << CASE_BIT_OFFSET)
+                    alt_map[w] = "|".join(entries[:5])
+                    if any(genders[:5]):
+                        alt_gender_map[w] = "|".join(genders[:5])
+                morph_map[w] = bits
                 continue
             # Fallback to curated types.tsv.gz if available (e.g. кофемашина, мфу)
             tinfo = clean_types.get(w) or clean_types.get(lm)
@@ -1631,6 +1669,8 @@ def build_paradigms(
         # v0.6.2
         "донгл", "грейс", "ритейлер", "ретейлер", "даркстор", "вентзазор", "рассинхронизация",
         "фитинговый", "акционный", "стриминговый", "предзаполненный", "задвоенный",
+        # v0.6.4
+        "ревью", "превью", "бад",
     }
     for lm in modern_noun_specs:
         cand_lemmas.add(lm)
@@ -2342,7 +2382,8 @@ def main() -> None:
             modern_claimed.add(form)
             modern_updated += 1
 
-    for w, _ in modern_lex.MODERN_INVARIABLES:
+    for item in modern_lex.MODERN_INVARIABLES:
+        w = item[0]
         register_modern(w, w)
     for spec in modern_lex.MODERN_NOUNS:
         for f in modern_lex.noun_lemma_forms(spec):

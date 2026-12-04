@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "dict_version": "2026.12.5",
+  "dict_version": "2026.12.6",
   "engine_min_version": "0.3.0",
   "files": {
     "lemmas": "lemmas.tsv.gz",
@@ -13,23 +13,23 @@
     "overrides": "overrides.tsv"
   },
   "counts": {
-    "lemmas": 238017,
+    "lemmas": 238022,
     "adj_forms": 74451,
     "types": 4669,
-    "adj_noun": 3955,
-    "morph": 152011,
-    "alt_lemmas": 12489,
-    "paradigms": 46201,
+    "adj_noun": 3953,
+    "morph": 152075,
+    "alt_lemmas": 12492,
+    "paradigms": 46204,
     "overrides": 550
   },
   "sha256": {
-    "lemmas.tsv.gz": "4e9d85fba794acbac1076d797799723a194febc16e662cb44839e8caa9f8af9a",
-    "adj_forms.tsv.gz": "453bb617affd545c63dde7fadc210d1597d7e4fb1686ffcf68be4fca51f456d3",
-    "types.tsv.gz": "0d9b08ec270f5a123db97f5647058ca111523705f9dd892a5c65d9149d7039db",
-    "adj_noun.tsv.gz": "f0e7baccb20311344de9adfdd151da040805a22d533de4b8bd44acf5bd05e314",
-    "morph.tsv.gz": "a892aa7a3ec697699005e92aa5576e54263df625151d93a9cd56bf6426a4bcbc",
-    "alt_lemmas.tsv.gz": "b1981c78efb07542e783d7bd206956034bb0ee61127c1812733bbb963c4ab679",
-    "paradigms.tsv.gz": "83e9fb1f1c1caddadbc3f1115f2bfd33ca7a1a268ef7a3ecc75377f8187fe340",
+    "lemmas.tsv.gz": "568508cd5cc0e47fca52daca6cfc319e2a0eebed2ea455ac861888897f69dbe1",
+    "adj_forms.tsv.gz": "3f085cee4cc542c4a399335ce0ed1692fb63d8de53fb878c9ea350981a941999",
+    "types.tsv.gz": "c0b2dc0f535e21ca5af0496b7ca6ec4e88105bad8018ef83812395e6741a5d77",
+    "adj_noun.tsv.gz": "fa9f9c5ba61df402084fad56f419d3eabe8107d678d6bdaac30ad94d5322dd30",
+    "morph.tsv.gz": "771bfd7430e5bb1183171ad185a2211c271916c3c89fdcd974654671667d7ebf",
+    "alt_lemmas.tsv.gz": "3371ecc0fef25347d34d24d8f0885c767aa8ce5f7e602b53c91a360ad067f8f0",
+    "paradigms.tsv.gz": "cdc105e5620adfd35648af240ff09029bbf43449d56f903c53b39c3885a38da4",
     "overrides.tsv": "dc14e6cda59b22b090267d1b03d5df3f0918764934ef2e792512501187bd0840"
   }
 }

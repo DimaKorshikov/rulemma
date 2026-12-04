@@ -719,6 +719,10 @@ MODERN_NOUNS: tuple[ModernNounSpec, ...] = (
     ModernNounSpec("даркстор", "masc", force=True),
     ModernNounSpec("вентзазор", "masc", force=True),
     ModernNounSpec("рассинхронизация", "femn", force=True),
+    # v0.6.4: verified modern general-language nouns from production feedback
+    ModernNounSpec("ревью", "neut", kind="fixd", force=True),
+    ModernNounSpec("превью", "neut", kind="fixd", force=True),
+    ModernNounSpec("бад", "masc", force=True),
 )
 
 # --- 2. Modern Adjectives (full 26-slot declension + adj_forms agreement) ---
@@ -1018,9 +1022,11 @@ MODERN_VERBS: tuple[ModernVerbSpec, ...] = (
     ModernVerbSpec("предзаполнить", "it", extra_forms=("предзаполнен", "предзаполнена", "предзаполнено", "предзаполнены"), force=True),
 )
 
-# --- 4. Modern Invariables (adverbs, particles, interjections, colloquial markers) ---
-# tuple of (word, POS)
-MODERN_INVARIABLES: tuple[tuple[str, str], ...] = (
+# --- 4. Modern Invariables (adverbs, particles, interjections, abbreviations) ---
+# tuple of (word, POS) or (word, "NOUN", gender, number) where:
+#   gender in {"masc", "femn", "neut", ""} ("" = ambiguous gender or pluralia tantum)
+#   number in {"sing", "plur", "both"}
+MODERN_INVARIABLES: tuple[tuple[str, ...], ...] = (
     ("вуаля", "INTJ"),
     ("нифига", "ADVB"),
     ("нафига", "ADVB"),
@@ -1127,6 +1133,60 @@ MODERN_INVARIABLES: tuple[tuple[str, str], ...] = (
     ("снилс", "NOUN"),
     ("огрн", "NOUN"),
     ("дпс", "NOUN"),
+    # v0.6.4: verified adverb + general-language Russian technical/engineering/official abbreviations
+    # with normative gender & number ("" gender = pluralia tantum or genuinely ambiguous across expansions)
+    ("небыстро", "ADVB"),
+    ("двс", "NOUN", "masc", "both"),   # двигатель внутреннего сгорания
+    ("впн", "NOUN", "masc", "both"),   # VPN (сервис/канал)
+    ("гбц", "NOUN", "femn", "both"),   # головка блока цилиндров
+    ("двп", "NOUN", "femn", "both"),   # древесноволокнистая плита
+    ("дпк", "NOUN", "masc", "both"),   # древесно-полимерный композит
+    ("пва", "NOUN", "masc", "both"),   # поливинилацетат (клей ПВА)
+    ("снт", "NOUN", "neut", "both"),   # садовое некоммерческое товарищество
+    ("шим", "NOUN", "femn", "both"),   # широтно-импульсная модуляция
+    ("огэ", "NOUN", "masc", "both"),   # основной государственный экзамен
+    ("чпу", "NOUN", "neut", "both"),   # числовое программное управление
+    ("гур", "NOUN", "masc", "both"),   # гидроусилитель руля
+    ("пэт", "NOUN", "masc", "both"),   # полиэтилентерефталат
+    ("смд", "NOUN", "", "both"),       # SMD (компонент/деталь/монтаж — род зависит от контекста)
+    ("гбо", "NOUN", "neut", "both"),   # газобаллонное оборудование
+    ("пуэ", "NOUN", "", "plur"),       # правила устройства электроустановок
+    ("ппс", "NOUN", "", "both"),       # ППС (служба ж.р. / пенополистирол м.р.)
+    ("доу", "NOUN", "neut", "both"),   # дошкольное образовательное учреждение
+    ("грм", "NOUN", "masc", "both"),   # газораспределительный механизм
+    ("сдо", "NOUN", "femn", "both"),   # система дистанционного обучения
+    ("гдз", "NOUN", "", "plur"),       # готовые домашние задания
+    ("авр", "NOUN", "masc", "both"),   # автоматический ввод резерва
+    ("гвс", "NOUN", "neut", "sing"),   # горячее водоснабжение
+    ("эбу", "NOUN", "masc", "both"),   # электронный блок управления
+    ("ттх", "NOUN", "", "plur"),       # тактико-технические характеристики
+    ("мрт", "NOUN", "femn", "both"),   # магнитно-резонансная томография
+    ("гвл", "NOUN", "masc", "both"),   # гипсоволокнистый лист
+    ("гкл", "NOUN", "masc", "both"),   # гипсокартонный лист
+    ("впр", "NOUN", "femn", "both"),   # всероссийская проверочная работа / функция ВПР
+    ("птс", "NOUN", "masc", "both"),   # паспорт транспортного средства
+    ("эур", "NOUN", "masc", "both"),   # электроусилитель руля
+    ("ггц", "NOUN", "masc", "both"),   # гигагерц
+    ("мгц", "NOUN", "masc", "both"),   # мегагерц
+    ("мач", "NOUN", "masc", "both"),   # миллиампер-час
+    ("атм", "NOUN", "femn", "both"),   # атмосфера (единица давления)
+    ("узо", "NOUN", "neut", "both"),   # устройство защитного отключения
+    ("ппр", "NOUN", "masc", "both"),   # полипропилен / проект производства работ
+    ("овз", "NOUN", "", "plur"),       # ограниченные возможности здоровья
+    ("ппу", "NOUN", "masc", "both"),   # пенополиуретан
+    ("гис", "NOUN", "femn", "both"),   # геоинформационная / госинформационная система
+    ("птф", "NOUN", "femn", "both"),   # противотуманная фара (левая ПТФ / противотуманные фары)
+    ("пвз", "NOUN", "masc", "both"),   # пункт выдачи заказов
+    ("цсп", "NOUN", "femn", "both"),   # цементно-стружечная плита
+    ("дхо", "NOUN", "masc", "both"),   # дневной ходовой огонь (левый ДХО / дневные ходовые огни)
+    ("дцп", "NOUN", "masc", "sing"),   # детский церебральный паралич
+    ("мкд", "NOUN", "masc", "both"),   # многоквартирный дом
+    ("мгн", "NOUN", "", "plur"),       # маломобильные группы населения
+    ("зип", "NOUN", "", "both"),       # ЗИП (комплект м.р. / запчасти мн.ч.)
+    ("тгк", "NOUN", "", "both"),       # ТГК (компания ж.р. / телеграм-канал м.р.)
+    ("скс", "NOUN", "femn", "both"),   # структурированная кабельная система
+    ("кср", "NOUN", "masc", "both"),   # классификатор строительных ресурсов
+    ("усб", "NOUN", "", "both"),       # УСБ (USB м.р. / УСБ ср.р. / опечатка ОСБ ж.р.)
 )
 
 
@@ -1455,6 +1515,19 @@ def verify_modern_lexicon() -> dict[str, int]:
         seen_v.add(vs.lemma)
         fs = conjugate_modern_verb(vs)
         v_forms += len(fs)
+    seen_inv: set[str] = set()
+    for item in MODERN_INVARIABLES:
+        assert len(item) in (2, 4), f"invalid invariable spec: {item}"
+        w, pos = item[0], item[1]
+        assert w not in seen_inv, f"duplicate modern invariable: {w}"
+        seen_inv.add(w)
+        if len(item) == 4:
+            _, _, g, n = item
+            assert pos == "NOUN", f"gender/number tuple only supported for NOUN: {item}"
+            assert g in ("", "masc", "femn", "neut"), f"invalid gender: {item}"
+            assert n in ("sing", "plur", "both"), f"invalid number: {item}"
+            if n == "plur":
+                assert g == "", f"plur invariable must have empty gender: {item}"
     return {
         "nouns": len(MODERN_NOUNS),
         "noun_forms": n_forms,

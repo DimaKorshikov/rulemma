@@ -215,6 +215,9 @@ BLOCKED_PAIRS: set[tuple[str, str]] = {
     ("передвижной", "передвижение"),
     ("показательный", "показатель"),
     ("плоский", "плоскость"),       # плоский телевизор != плоскость
+    # v0.6.4: Verified brand/toponym & qualitative semantic drift from real query feedback
+    ("балтийский", "балтика"),      # балтийское пиво != пиво Балтика
+    ("жидкий", "жидкость"),         # жидкий акрил / жидкое мыло / жидкие обои != жидкость
 }
 
 # Qualitative abstract noun suffixes: reject adj->noun when noun ends in -ость/-есть/-ота/-ета/-изм

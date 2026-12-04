@@ -36,7 +36,7 @@ class TestRuLemmaPython(unittest.TestCase):
 
     def test_backend_version_and_abi(self) -> None:
         self.assertEqual(self.lem.backend, "native")
-        self.assertEqual(__version__, "0.6.3")
+        self.assertEqual(__version__, "0.6.4")
         self.assertEqual(self.lem.abi_version, 1)
         self.assertEqual(self.lem.library_version, __version__)
         st = self.lem.stats()
@@ -1015,8 +1015,8 @@ class TestRuLemmaPython(unittest.TestCase):
             require_manifest=True,
         ) as strict_lem:
             vi = strict_lem.version_info()
-            self.assertEqual(vi["package_version"], "0.6.3")
-            self.assertEqual(vi["library_version"], "0.6.3")
+            self.assertEqual(vi["package_version"], "0.6.4")
+            self.assertEqual(vi["library_version"], "0.6.4")
             self.assertEqual(vi["abi_version"], 1)
             self.assertEqual(len(vi["dict_sha256"]), 64)
             self.assertEqual(len(vi["overrides_sha256"]), 64)
@@ -1139,7 +1139,7 @@ class TestRuLemmaPython(unittest.TestCase):
         # P1-4: CLI fallback parity for version validation and arbitrary-option fingerprint()
         with RuLemma(prefer_native=False, min_version="0.5.0", strict_version=True, min_dict_version="2026.12.1") as cli_lem:
             self.assertEqual(cli_lem.backend, "cli")
-            self.assertEqual(cli_lem.library_version, "0.6.3")
+            self.assertEqual(cli_lem.library_version, "0.6.4")
             self.assertEqual(cli_lem.version_info()["dict_sha256"], self.lem.version_info()["dict_sha256"])
             self.assertEqual(cli_lem.version_info()["overrides_sha256"], self.lem.version_info()["overrides_sha256"])
             self.assertEqual(cli_lem.fingerprint(), self.lem.fingerprint())
@@ -1585,6 +1585,97 @@ class TestRuLemmaPython(unittest.TestCase):
         self.assertEqual(py_long, go_long)
         self.assertEqual(py_norm_homo(py_long), py_long)
         self.assertLess(dt_py, 0.1, f"standalone Python normalize_homoglyphs took {dt_py:.3f}s on 1602-char token")
+
+    def test_v064_feedback_and_abbreviations(self) -> None:
+        # 1. Blocked adj_noun semantic drift pairs
+        self.assertEqual(self.lem.adj_to_noun("балтийский"), ("балтийский", False))
+        self.assertEqual(self.lem.adj_to_noun("жидкий"), ("жидкий", False))
+        k1 = self.lem.key("пиво балтика", semantic=True, profile="technical", compact_codes=True)
+        k2 = self.lem.key("балтийское пиво", semantic=True, profile="technical", compact_codes=True)
+        self.assertEqual(k1, "балтика пиво")
+        self.assertEqual(k2, "балтийский пиво")
+        self.assertNotEqual(k1, k2)
+        self.assertEqual(self.lem.key("жидкий акрил", semantic=True, profile="technical"), "акрил жидкий")
+
+        # 2. Modern general-language nouns (ревью, превью, бад) & adverb (небыстро)
+        for word in ("ревью", "превью"):
+            info = self.lem.analyze(word)
+            self.assertTrue(info.get("in_vocab"))
+            self.assertTrue(info.get("known"))
+            self.assertEqual(info.get("pos"), "NOUN")
+            self.assertEqual(info.get("gender"), "neut")
+            self.assertTrue(info.get("fixd"))
+            self.assertEqual(self.lem.inflect(word, "gent"), (word, True))
+            self.assertEqual(self.lem.inflect_phrase(f"подробное {word}", "gent"), (f"подробного {word}", True))
+            self.assertEqual(self.lem.agree_number(5, word), f"5 {word}")
+
+        adv = self.lem.analyze("небыстро")
+        self.assertTrue(adv.get("in_vocab"))
+        self.assertTrue(adv.get("known"))
+        self.assertEqual(adv.get("pos"), "ADVB")
+        self.assertEqual(adv.get("lemma"), "небыстро")
+        self.assertTrue(adv.get("is_homonym"))
+        adv_cands = {(c["lemma"], c["pos"]) for c in adv.get("candidates", [])}
+        self.assertIn(("небыстро", "ADVB"), adv_cands)
+        self.assertIn(("небыстрый", "ADJS"), adv_cands)
+
+        for form in ("бад", "бада", "бадов", "бады", "бадами"):
+            info = self.lem.analyze(form)
+            self.assertTrue(info.get("in_vocab"))
+            self.assertTrue(info.get("known"))
+            self.assertEqual(info.get("pos"), "NOUN")
+            self.assertEqual(info.get("gender"), "masc")
+            self.assertEqual(info.get("lemma"), "бад")
+        self.assertEqual(self.lem.agree_number(5, "бад"), "5 бадов")
+        self.assertEqual(self.lem.agree_adjective("новая", "бад"), ("новый", True))
+        self.assertEqual(self.lem.agree_adjective("новый", "бад"), ("новый", False))
+
+        # Secondary feminine toponym candidate "бада" preserved on overlapping forms бада/баде
+        for form, want_alt_case, want_nomn in (("бада", "nomn", True), ("баде", "loct", False)):
+            info = self.lem.analyze(form)
+            self.assertTrue(info.get("is_homonym"), form)
+            self.assertEqual(bool(info.get("has_nomn_noun")), want_nomn, form)
+            cands = info.get("candidates", [])
+            self.assertTrue(any(c["lemma"] == "бад" and c.get("gender") == "masc" for c in cands), form)
+            self.assertTrue(
+                any(c["lemma"] == "бада" and c.get("gender") == "femn" and want_alt_case in c.get("cases", []) for c in cands),
+                form,
+            )
+
+        # 3. General-language invariable technical/official abbreviations: exact gender, number & agreement
+        for ab, want_gen, want_num, agree_in, want_agree in (
+            ("двс", "masc", "both", "новая", ("новый", True)),
+            ("пвз", "masc", "both", "новая", ("новый", True)),
+            ("впн", "masc", "both", "новая", ("новый", True)),
+            ("огэ", "masc", "both", "новая", ("новый", True)),
+            ("дхо", "masc", "both", "левая", ("левый", True)),
+            ("гбц", "femn", "both", "новый", ("новая", True)),
+            ("мрт", "femn", "both", "новый", ("новая", True)),
+            ("двп", "femn", "both", "новый", ("новая", True)),
+            ("птф", "femn", "both", "левый", ("левая", True)),
+            ("узо", "neut", "both", "новый", ("новое", True)),
+            ("снт", "neut", "both", "новый", ("новое", True)),
+            ("чпу", "neut", "both", "новый", ("новое", True)),
+            ("ттх", "", "plur", "новый", ("новые", True)),
+            ("пуэ", "", "plur", "новый", ("новые", True)),
+            ("гдз", "", "plur", "новый", ("новые", True)),
+            ("ппс", "", "both", "новый", ("новый", False)),
+            ("тгк", "", "both", "новый", ("новый", False)),
+            ("смд", "", "both", "новая", ("новая", False)),
+            ("зип", "", "both", "новая", ("новая", False)),
+        ):
+            info = self.lem.analyze(ab)
+            self.assertTrue(info.get("in_vocab"), ab)
+            self.assertTrue(info.get("known"), ab)
+            self.assertEqual(info.get("pos"), "NOUN", ab)
+            self.assertTrue(info.get("fixd"), ab)
+            self.assertEqual(info.get("gender", ""), want_gen, ab)
+            self.assertEqual(info.get("number", ""), want_num, ab)
+            self.assertEqual(self.lem.agree_adjective(agree_in, ab), want_agree, ab)
+            if want_gen == "masc":
+                self.assertEqual(self.lem.agree_adjective("новый", ab), ("новый", False), ab)
+        self.assertEqual(self.lem.agree_adjective("левая", "ПТФ"), ("левая", False))
+        self.assertEqual(self.lem.agree_adjective("левый", "ДХО"), ("левый", False))
 
     def test_batch_and_latency(self) -> None:
         batch = ["зимние кроссовки найк", "кроссовки на зиму найк", "спрей от комаров детский", "кофемашина хуавей"] * 2500

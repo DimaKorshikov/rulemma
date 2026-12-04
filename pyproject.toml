@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "rulemma"
-version = "0.6.3"
+version = "0.6.4"
 description = "Быстрый лемматизатор русского языка и e-commerce запросов на Go с нативными Python-биндингами (CGO), дедупликацией ключей, морфоанализом и склонением"
 readme = {file = "README.md", content-type = "text/markdown"}
 license = "MIT"

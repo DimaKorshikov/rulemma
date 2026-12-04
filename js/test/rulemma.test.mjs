@@ -640,3 +640,81 @@ test("v0.6.3 verb morphology, reverse paradigm lookup, counting units, and hybri
     lem.close();
   }
 });
+
+test("v0.6.4 adj_noun drift fixes, modern nouns/adverb, and technical abbreviations", async () => {
+  const lem = await createRuLemma({ tables: "full" });
+  try {
+    assert.equal(lem.semanticKey("балтийское пиво"), "балтийский пиво");
+    assert.equal(lem.semanticKey("жидкий акрил"), "акрил жидкий");
+    const k1 = lem.key("пиво балтика", { semantic: true, profile: "technical", compactCodes: true });
+    const k2 = lem.key("балтийское пиво", { semantic: true, profile: "technical", compactCodes: true });
+    assert.equal(k1, "балтика пиво");
+    assert.equal(k2, "балтийский пиво");
+    assert.notEqual(k1, k2);
+    assert.equal(lem.key("жидкий акрил", { semantic: true, profile: "technical" }), "акрил жидкий");
+
+    for (const w of ["ревью", "превью"]) {
+      const info = lem.analyze(w);
+      assert.equal(info.in_vocab, true);
+      assert.equal(info.known, true);
+      assert.equal(info.pos, "NOUN");
+      assert.equal(info.gender, "neut");
+      assert.equal(info.fixd, true);
+      assert.deepEqual(lem.inflect(w, "gent", "sing"), { result: w, changed: true });
+      assert.equal(lem.agreeNumber(5, w), `5 ${w}`);
+    }
+
+    const adv = lem.analyze("небыстро");
+    assert.equal(adv.in_vocab, true);
+    assert.equal(adv.known, true);
+    assert.equal(adv.pos, "ADVB");
+    assert.equal(adv.is_homonym, true);
+    assert.ok(adv.candidates.some((c) => c.lemma === "небыстро" && c.pos === "ADVB"));
+    assert.ok(adv.candidates.some((c) => c.lemma === "небыстрый" && c.pos === "ADJS"));
+
+    assert.equal(lem.word("бадов"), "бад");
+    assert.equal(lem.analyze("бады").gender, "masc");
+    assert.equal(lem.agreeNumber(5, "бад"), "5 бадов");
+    const bada = lem.analyze("бада");
+    assert.equal(bada.lemma, "бад");
+    assert.equal(bada.is_homonym, true);
+    assert.equal(bada.has_nomn_noun, true);
+    const bade = lem.analyze("баде");
+    assert.equal(bade.lemma, "бад");
+    assert.equal(bade.is_homonym, true);
+    assert.equal(Boolean(bade.has_nomn_noun), false);
+    assert.ok(bade.candidates.some((c) => c.lemma === "бад" && c.gender === "masc"));
+    assert.ok(bade.candidates.some((c) => c.lemma === "бада" && c.gender === "femn"));
+
+    for (const [ab, gender, number, adjIn, agreed, agreedOk] of [
+      ["двс", "masc", "both", "новая", "новый", true],
+      ["пвз", "masc", "both", "новая", "новый", true],
+      ["дхо", "masc", "both", "левая", "левый", true],
+      ["гбц", "femn", "both", "новый", "новая", true],
+      ["мрт", "femn", "both", "новый", "новая", true],
+      ["птф", "femn", "both", "левый", "левая", true],
+      ["узо", "neut", "both", "новый", "новое", true],
+      ["снт", "neut", "both", "новый", "новое", true],
+      ["ттх", undefined, "plur", "новый", "новые", true],
+      ["пуэ", undefined, "plur", "новый", "новые", true],
+      ["ппс", undefined, "both", "новый", "новый", false],
+      ["тгк", undefined, "both", "новая", "новая", false],
+    ]) {
+      const info = lem.analyze(ab);
+      assert.equal(info.in_vocab, true, ab);
+      assert.equal(info.known, true, ab);
+      assert.equal(info.pos, "NOUN", ab);
+      assert.equal(info.fixd, true, ab);
+      assert.equal(info.gender, gender, ab);
+      assert.equal(info.number, number, ab);
+      assert.deepEqual(lem.agreeAdjective(adjIn, ab), { result: agreed, changed: agreedOk }, ab);
+      if (gender === "masc") {
+        assert.deepEqual(lem.agreeAdjective("новый", ab), { result: "новый", changed: false }, ab);
+      }
+    }
+    assert.deepEqual(lem.agreeAdjective("левая", "ПТФ"), { result: "левая", changed: false });
+    assert.deepEqual(lem.agreeAdjective("левый", "ДХО"), { result: "левый", changed: false });
+  } finally {
+    lem.close();
+  }
+});
