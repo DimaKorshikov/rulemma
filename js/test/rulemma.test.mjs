@@ -718,3 +718,30 @@ test("v0.6.4 adj_noun drift fixes, modern nouns/adverb, and technical abbreviati
     lem.close();
   }
 });
+
+test("v0.6.5 adj_noun audit fixes and general-language declension", async () => {
+  const lem = await createRuLemma({ tables: "full" });
+  try {
+    assert.notEqual(lem.semanticKey("душевный подарок"), lem.semanticKey("подарок для душа"));
+    assert.notEqual(lem.semanticKey("семенной картофель"), lem.semanticKey("семена картофеля"));
+    assert.notEqual(lem.semanticKey("разливное пиво"), lem.semanticKey("разлив пива"));
+    assert.equal(lem.semanticKey("паровая швабра"), lem.semanticKey("швабра пар"));
+    assert.notEqual(lem.semanticKey("паровая швабра"), lem.semanticKey("пара швабр"));
+    assert.equal(lem.semanticKey("паллетный стеллаж"), lem.semanticKey("стеллаж для паллет"));
+    assert.equal(lem.word("вагина"), "вагина");
+    assert.equal(lem.word("гальваника"), "гальваника");
+    assert.equal(lem.word("кракелюр"), "кракелюр");
+    assert.equal(lem.word("муром"), "муром");
+    assert.equal(lem.word("видяхи"), "видяха");
+    assert.equal(lem.word("лыжероллеров"), "лыжероллер");
+    assert.equal(lem.word("эспадрильи"), "эспадрилья");
+    assert.equal(lem.word("ошиповкой"), "ошиповка");
+    assert.equal(lem.word("антипробуксовочные"), "антипробуксовочный");
+    assert.equal(lem.agreeNumber(5, "видяха"), "5 видях");
+    assert.equal(lem.agreeNumber(5, "лыжероллер"), "5 лыжероллеров");
+    assert.equal(lem.agreeNumber(5, "ошиповка"), "5 ошиповок");
+    assert.equal(Boolean(lem.analyze("аудиобар").is_homonym), false);
+  } finally {
+    lem.close();
+  }
+});

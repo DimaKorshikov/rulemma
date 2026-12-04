@@ -127,6 +127,13 @@ MODERN_OC_FORCE_FORMS: frozenset[str] = frozenset({
     "грейс", "грейса", "грейсу", "грейсом", "грейсе", "грейсы", "грейсов", "грейсам", "грейсами", "грейсах",
     "ритейлер", "ритейлера", "ритейлеру", "ритейлером", "ритейлере", "ритейлеры", "ритейлеров", "ритейлерам", "ритейлерами", "ритейлерах",
     "ретейлер", "ретейлера", "ретейлеру", "ретейлером", "ретейлере", "ретейлеры", "ретейлеров", "ретейлерам", "ретейлерами", "ретейлерах",
+    # v0.6.5: general-language OC homonym/declension fixes (вагина, гальваника, кракелюр, муром, лыжероллер, эспадрилья)
+    "вагина", "вагины", "вагине", "вагину", "вагиной", "вагинам", "вагинами", "вагинах",
+    "гальваника", "гальваники", "гальванике", "гальванику", "гальваникой",
+    "кракелюр", "кракелюра", "кракелюру", "кракелюром", "кракелюре", "кракелюры", "кракелюров", "кракелюрам", "кракелюрами", "кракелюрах",
+    "муром", "мурома", "мурому", "муромом", "муроме",
+    "лыжероллер", "лыжероллера", "лыжероллеру", "лыжероллером", "лыжероллере", "лыжероллеры", "лыжероллеров", "лыжероллерам", "лыжероллерами", "лыжероллерах",
+    "эспадрилья", "эспадрильи", "эспадрилье", "эспадрилью", "эспадрильей", "эспадрилий", "эспадрильям", "эспадрильями", "эспадрильях",
 })
 
 
@@ -723,6 +730,21 @@ MODERN_NOUNS: tuple[ModernNounSpec, ...] = (
     ModernNounSpec("ревью", "neut", kind="fixd", force=True),
     ModernNounSpec("превью", "neut", kind="fixd", force=True),
     ModernNounSpec("бад", "masc", force=True),
+    # v0.6.5: general-language OC homonym/declension fixes & modern everyday nouns
+    ModernNounSpec("вагина", "femn", skip_forms=("вагин",), force=True),
+    ModernNounSpec("гальваника", "femn", kind="sgtm", force=True),
+    ModernNounSpec("кракелюр", "masc", force=True),
+    ModernNounSpec("муром", "masc", kind="sgtm", force=True),
+    ModernNounSpec("видяха", "femn", gen_pl="видях", force=True),
+    ModernNounSpec("лыжероллер", "masc", force=True),
+    ModernNounSpec("эспадрилья", "femn", gen_pl="эспадрилий", force=True),
+    ModernNounSpec("ошиповка", "femn", gen_pl="ошиповок", force=True),
+    ModernNounSpec("аудиобар", "masc", force=True),
+    ModernNounSpec("аэрогрильница", "femn", force=True),
+    ModernNounSpec("бумагоуничтожитель", "masc", force=True),
+    ModernNounSpec("термовентилятор", "masc", force=True),
+    ModernNounSpec("велосидение", "neut", gen_pl="велосидений", force=True),
+    ModernNounSpec("велосиденье", "neut", gen_pl="велосидений", force=True),
 )
 
 # --- 2. Modern Adjectives (full 26-slot declension + adj_forms agreement) ---
@@ -821,6 +843,10 @@ MODERN_ADJS: tuple[ModernAdjSpec, ...] = (
     ModernAdjSpec("стриминговый", force=True),
     ModernAdjSpec("предзаполненный", force=True),
     ModernAdjSpec("задвоенный", force=True),
+    # v0.6.5: modern everyday/technical adjectives missing from OpenCorpora
+    ModernAdjSpec("антипробуксовочный", force=True),
+    ModernAdjSpec("противобуксовочный", force=True),
+    ModernAdjSpec("мусоросжигательный", force=True),
 )
 
 # --- 3. Modern Verbs (regular Russian conjugation generator -> lemmas & morph) ---

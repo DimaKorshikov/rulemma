@@ -36,7 +36,7 @@ class TestRuLemmaPython(unittest.TestCase):
 
     def test_backend_version_and_abi(self) -> None:
         self.assertEqual(self.lem.backend, "native")
-        self.assertEqual(__version__, "0.6.4")
+        self.assertEqual(__version__, "0.6.5")
         self.assertEqual(self.lem.abi_version, 1)
         self.assertEqual(self.lem.library_version, __version__)
         st = self.lem.stats()
@@ -1015,8 +1015,8 @@ class TestRuLemmaPython(unittest.TestCase):
             require_manifest=True,
         ) as strict_lem:
             vi = strict_lem.version_info()
-            self.assertEqual(vi["package_version"], "0.6.4")
-            self.assertEqual(vi["library_version"], "0.6.4")
+            self.assertEqual(vi["package_version"], "0.6.5")
+            self.assertEqual(vi["library_version"], "0.6.5")
             self.assertEqual(vi["abi_version"], 1)
             self.assertEqual(len(vi["dict_sha256"]), 64)
             self.assertEqual(len(vi["overrides_sha256"]), 64)
@@ -1139,7 +1139,7 @@ class TestRuLemmaPython(unittest.TestCase):
         # P1-4: CLI fallback parity for version validation and arbitrary-option fingerprint()
         with RuLemma(prefer_native=False, min_version="0.5.0", strict_version=True, min_dict_version="2026.12.1") as cli_lem:
             self.assertEqual(cli_lem.backend, "cli")
-            self.assertEqual(cli_lem.library_version, "0.6.4")
+            self.assertEqual(cli_lem.library_version, "0.6.5")
             self.assertEqual(cli_lem.version_info()["dict_sha256"], self.lem.version_info()["dict_sha256"])
             self.assertEqual(cli_lem.version_info()["overrides_sha256"], self.lem.version_info()["overrides_sha256"])
             self.assertEqual(cli_lem.fingerprint(), self.lem.fingerprint())
@@ -1676,6 +1676,89 @@ class TestRuLemmaPython(unittest.TestCase):
                 self.assertEqual(self.lem.agree_adjective("новый", ab), ("новый", False), ab)
         self.assertEqual(self.lem.agree_adjective("левая", "ПТФ"), ("левая", False))
         self.assertEqual(self.lem.agree_adjective("левый", "ДХО"), ("левый", False))
+
+    def test_v065_adj_noun_audit_and_general_lexicon(self) -> None:
+        # Blocked false collisions in adj_noun
+        for adj in (
+            "душевный", "сорочий", "стрелковый", "окский",
+            "борисовский", "демидовский", "львовский", "максимовский",
+            "обуховский", "третьяковский", "федотовский", "юсуповский",
+            "семенной", "разливной",
+        ):
+            self.assertEqual(self.lem.adj_to_noun(adj), (adj, False), adj)
+        self.assertNotEqual(
+            self.lem.semantic_key("душевный подарок"),
+            self.lem.semantic_key("подарок для душа"),
+        )
+        self.assertNotEqual(
+            self.lem.semantic_key("семенной картофель"),
+            self.lem.semantic_key("семена картофеля"),
+        )
+        self.assertNotEqual(
+            self.lem.semantic_key("разливное пиво"),
+            self.lem.semantic_key("разлив пива"),
+        )
+        # Fixed distorted targets & new curated relational pairs
+        for adj, want in (
+            ("паровой", "пар"),
+            ("денежный", "деньги"),
+            ("вагинальный", "вагина"),
+            ("гальванический", "гальваника"),
+            ("кракелюрный", "кракелюр"),
+            ("бойловый", "бойл"),
+            ("крестильный", "крестины"),
+            ("муромский", "муром"),
+            ("паллетный", "паллет"),
+            ("аминокислотный", "аминокислота"),
+            ("гвоздевой", "гвоздь"),
+            ("нитевой", "нить"),
+            ("ульевой", "улей"),
+            ("каретный", "карета"),
+            ("планетный", "планета"),
+        ):
+            self.assertEqual(self.lem.adj_to_noun(adj), (want, True), adj)
+            self.assertEqual(self.lem.word(want), want, want)
+        self.assertEqual(
+            self.lem.semantic_key("паровая швабра"),
+            self.lem.semantic_key("швабра пар"),
+        )
+        self.assertNotEqual(
+            self.lem.semantic_key("паровая швабра"),
+            self.lem.semantic_key("пара швабр"),
+        )
+        # General-language OpenCorpora fixes + modern declinable nouns/adjs
+        for form, want in (
+            ("вагина", "вагина"),
+            ("вагину", "вагина"),
+            ("гальваника", "гальваника"),
+            ("гальваники", "гальваника"),
+            ("кракелюр", "кракелюр"),
+            ("кракелюра", "кракелюр"),
+            ("муром", "муром"),
+            ("муроме", "муром"),
+            ("видяхи", "видяха"),
+            ("лыжероллеров", "лыжероллер"),
+            ("эспадрильи", "эспадрилья"),
+            ("эспадрилий", "эспадрилья"),
+            ("ошиповкой", "ошиповка"),
+            ("ошиповок", "ошиповка"),
+            ("аудиобара", "аудиобар"),
+            ("аэрогрильницы", "аэрогрильница"),
+            ("бумагоуничтожителя", "бумагоуничтожитель"),
+            ("термовентиляторы", "термовентилятор"),
+            ("велосиденьем", "велосиденье"),
+            ("антипробуксовочные", "антипробуксовочный"),
+            ("мусоросжигательного", "мусоросжигательный"),
+        ):
+            self.assertEqual(self.lem.word(form), want, form)
+        self.assertEqual(self.lem.agree_number(5, "видяха"), "5 видях")
+        self.assertEqual(self.lem.agree_number(5, "лыжероллер"), "5 лыжероллеров")
+        self.assertEqual(self.lem.agree_number(5, "ошиповка"), "5 ошиповок")
+        self.assertFalse(self.lem.analyze("аудиобар").get("is_homonym", False))
+        self.assertEqual(
+            self.lem.inflect("гальванику", "nomn", "sing", lemma="гальваник", gender="masc"),
+            ("гальваник", True),
+        )
 
     def test_batch_and_latency(self) -> None:
         batch = ["зимние кроссовки найк", "кроссовки на зиму найк", "спрей от комаров детский", "кофемашина хуавей"] * 2500

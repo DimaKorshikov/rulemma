@@ -167,6 +167,8 @@ CORE_EXTRA_WORDS: tuple[str, ...] = (
     "оспорить", "оспаривать", "подешеветь", "подорожать",
     "вложить", "доехать", "основать", "отозвать", "переделывать",
     "праздновать", "рвануть", "скакнуть", "покупаю", "достаю", "жарю",
+    # v0.6.5: preserve nominative profession noun alongside гальваника
+    "гальваник",
 )
 
 # Common Russian product types missing or lacking gender/number in raw types.json.
@@ -987,16 +989,23 @@ FLAG_HAS_PROPN     = 1 << 25
 FLAG_YO_AMBIG      = 1 << 26
 FLAG_HAS_YO        = 1 << 27
 
-# Forms overridden by modern_ru_lexicon where a real OpenCorpora homonym (e.g. femn Name "Грейс")
-# must still be preserved as a secondary candidate in alt_lemmas.tsv.gz.
-MODERN_PRESERVE_OC_ALT_FORMS: frozenset[str] = frozenset({"грейс"})
+# Lemmas overridden by modern_ru_lexicon whose real OpenCorpora homonyms (e.g. femn Name "Грейс",
+# "Вагин", "гальваник", "кракелюра", "мур"/"мурома") must be preserved in alt_lemmas.tsv.gz
+# across ALL of their forced wordforms automatically (prevents manual form-list drift).
+MODERN_PRESERVE_OC_ALT_LEMMAS: frozenset[str] = frozenset({
+    "грейс",
+    "вагина",
+    "гальваника",
+    "кракелюр",
+    "муром",
+})
 
-# Forms overridden by modern_ru_lexicon that are absent from OpenCorpora (is_known=False)
-# where an explicit secondary candidate (lemma, POS, gender, case_mask6) must still be exposed
-# in alt_lemmas.tsv.gz (e.g. feminine proper noun / toponym "Бада" alongside masculine noun "БАД").
+# Forms where an explicit secondary candidate (lemma, POS, gender, case_mask6) must be exposed
+# in alt_lemmas.tsv.gz (e.g. feminine proper noun "Бада" alongside "БАД", or gen pl of "вагина" alongside "Вагин").
 MODERN_EXPLICIT_ALT_CANDS: dict[str, tuple[tuple[str, str, str, int], ...]] = {
     "бада": (("бада", "NOUN", "femn", CASE_TO_6BIT["nomn"]),),
     "баде": (("бада", "NOUN", "femn", CASE_TO_6BIT["datv"] | CASE_TO_6BIT["loct"]),),
+    "вагин": (("вагина", "NOUN", "femn", CASE_TO_6BIT["gent"]),),
 }
 
 # Strict pluralia tantum nouns (no valid singular form) so Inflect/AgreeNumber always guard Pltm.
@@ -1424,6 +1433,11 @@ def build_morph_and_alt_lemmas(
     alt_map: dict[str, str] = {}
     alt_gender_map: dict[str, str] = {}
     modern_morph, modern_lemmas_map = build_modern_morph_table()
+    modern_noun_forms = {
+        form
+        for spec in modern_lex.MODERN_NOUNS
+        for form in modern_lex.noun_lemma_forms(spec)
+    }
     pos_code_to_name = {v: k for k, v in POS_CODES.items()}
     gen_code_to_name = {v: k for k, v in GENDER_CODES.items()}
 
@@ -1484,18 +1498,21 @@ def build_morph_and_alt_lemmas(
         )
         yo_flags = _compute_yo_flags(known, has_standard)
 
+        pure_known = [p for p in known if has_pure_dict_parse(p)]
+
         if w in modern_morph and (
             w in modern_lex.MODERN_OC_FORCE_FORMS
+            or (w in modern_noun_forms and lm == modern_lemmas_map.get(w) and not pure_known)
             or (lm == modern_lemmas_map.get(w) and not any(_parse_cand_lemma(p) == lm for p in known))
         ):
             bits = modern_morph[w] | yo_flags
-            if w in MODERN_PRESERVE_OC_ALT_FORMS:
+            if w in modern_lex.MODERN_OC_FORCE_FORMS and lm in MODERN_PRESERVE_OC_ALT_LEMMAS and pure_known:
                 prim_pos = pos_code_to_name.get(bits & 0x1F, "")
                 prim_gen = gen_code_to_name.get((bits >> 5) & 0x3, "")
                 prim_c6 = (bits >> CASE_BIT_OFFSET) & CASE_MASK_ALL
                 merged_c6 = prim_c6
                 oc_cands: dict[tuple[str, str, str], int] = {}
-                for p in known:
+                for p in pure_known:
                     if any(g in p.tag for g in ("Name", "Surn", "Patr", "Geox")):
                         bits |= FLAG_HAS_PROPN
                     p_pos = str(p.tag.POS or "")
@@ -1509,6 +1526,10 @@ def build_morph_and_alt_lemmas(
                         elif p.tag.case:
                             c6 = CASE_TO_6BIT.get(str(p.tag.case), 0)
                         merged_c6 |= c6
+                    if p_pos == "NOUN":
+                        bits |= FLAG_HAS_NOUN
+                        if c6 & CASE_TO_6BIT["nomn"]:
+                            bits |= FLAG_HAS_NOMN_NOUN
                     c_lem = _parse_cand_lemma(p)
                     c_gen = str(p.tag.gender or "")
                     ck = (c_lem, p_pos, c_gen)
@@ -1531,6 +1552,29 @@ def build_morph_and_alt_lemmas(
             continue
 
         bits, alt_entry, alt_gender_entry = _encode_oc_morph_entry(w, lm, known, has_standard, yo_flags)
+        if w in MODERN_EXPLICIT_ALT_CANDS:
+            prim_pos = pos_code_to_name.get(bits & 0x1F, "")
+            prim_gen = gen_code_to_name.get((bits >> 5) & 0x3, "")
+            prim_c6 = (bits >> CASE_BIT_OFFSET) & CASE_MASK_ALL
+            merged_c6 = prim_c6
+            entries = alt_entry.split("|") if alt_entry else ([f"{lm}:{prim_pos}:{prim_c6:x}"] if prim_pos else [])
+            genders = alt_gender_entry.split("|") if alt_gender_entry else ([prim_gen] * len(entries))
+            for c_lem, c_pos, c_gen, c6 in MODERN_EXPLICIT_ALT_CANDS[w]:
+                if c_pos == "NOUN":
+                    bits |= FLAG_HAS_NOUN
+                    if c6 & CASE_TO_6BIT["nomn"]:
+                        bits |= FLAG_HAS_NOMN_NOUN
+                if c_pos in GOVERNED_POS_SET:
+                    bits |= FLAG_HAS_GOVERNED
+                    merged_c6 |= c6
+                ent = f"{c_lem}:{c_pos}:{c6:x}"
+                if ent not in entries:
+                    entries.append(ent)
+                    genders.append(c_gen)
+            bits = (bits & ~(CASE_MASK_ALL << CASE_BIT_OFFSET)) | ((merged_c6 & CASE_MASK_ALL) << CASE_BIT_OFFSET)
+            if len(entries) >= 2:
+                alt_entry = "|".join(entries[:5])
+                alt_gender_entry = "|".join(genders[:5]) if any(genders[:5]) else ""
         morph_map[w] = bits
         if alt_entry:
             alt_map[w] = alt_entry
@@ -1619,6 +1663,7 @@ def build_paradigms(
     clean_lemmas: dict[str, str],
     clean_types: dict[str, tuple[str, str]],
     morph: pymorphy3.MorphAnalyzer,
+    extra_lemmas: set[str] | None = None,
 ) -> tuple[list[tuple[int, str, int, str]], list[tuple[str, int, int]], list[tuple[str, str]]]:
     """Build compact deduplicated suffix inflection paradigms for NOUN and ADJF/PRTF lemmas."""
     cand_lemmas: set[str] = set()
@@ -1628,6 +1673,10 @@ def build_paradigms(
     for t in clean_types:
         if CYR_WORD_RE.fullmatch(t):
             cand_lemmas.add(norm_yo(t))
+    if extra_lemmas:
+        for lm in extra_lemmas:
+            if CYR_WORD_RE.fullmatch(lm):
+                cand_lemmas.add(norm_yo(lm))
 
     paradigm_to_id: dict[tuple[str, int, str], int] = {}
     paradigms_list: list[tuple[int, str, int, str]] = []
@@ -2544,8 +2593,20 @@ def main() -> None:
     morph_map, alt_map, alt_gender_map = build_morph_and_alt_lemmas(clean_lemmas, clean_types, morph)
     print(f"[build] morph={len(morph_map):,}, alt_lemmas={len(alt_map):,} ({time.monotonic()-t0:.1f}s)", flush=True)
 
+    preserved_alt_nouns: set[str] = set()
+    for w in modern_lex.MODERN_OC_FORCE_FORMS:
+        if clean_lemmas.get(w) not in MODERN_PRESERVE_OC_ALT_LEMMAS:
+            continue
+        ent = alt_map.get(w, "")
+        for part in ent.split("|"):
+            fields = part.split(":")
+            if len(fields) >= 2 and fields[1] == "NOUN" and fields[0]:
+                preserved_alt_nouns.add(fields[0])
+
     print("[build] Building v0.3 paradigms.tsv.gz...", flush=True)
-    paradigms_list, paradigm_words, yo_rows = build_paradigms(clean_lemmas, clean_types, morph)
+    paradigms_list, paradigm_words, yo_rows = build_paradigms(
+        clean_lemmas, clean_types, morph, extra_lemmas=preserved_alt_nouns
+    )
     print(f"[build] paradigms={len(paradigms_list):,}, inflectable_lemmas={len(paradigm_words):,}, yo_slot_rows={len(yo_rows):,} ({time.monotonic()-t0:.1f}s)", flush=True)
 
     yo_suppl = supplement_yo_ambig_adj_forms(morph_map, alt_map, alt_gender_map, paradigms_list, paradigm_words, morph)
