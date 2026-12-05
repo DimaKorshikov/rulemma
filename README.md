@@ -56,15 +56,15 @@ Go (stdlib) · Python (ctypes, 0 зависимостей) · JavaScript / TypeS
 
 <a id="динамика-версий"></a>
 
-## Динамика версий (v0.2.0 → v0.4.0)
+## Динамика версий (v0.2.0 → v0.6.6)
 
-За пять релизов объём словарных и грамматических таблиц вырос почти вдвое (250k → 481k записей), точность доведена до 99.2% / 100.0% / 100.0%, а переход на байтовую арену без указателей для сборщика мусора (GC) в v0.4.0 снизил базовый RSS на 40% (62.4 → 37.1 МБ) и ускорил загрузку в 2–3.2 раза.
+От v0.2.0 до v0.6.6 объём словарных и грамматических таблиц вырос в 2.2 раза (250k → 548k записей), точность доведена до 99.2% / 100.0% / 100.0%, а переход на байтовую арену без указателей для сборщика мусора (GC) в v0.4.0 и ленивая загрузка таблиц удерживают базовый RSS на уровне 46.6 МБ даже после добавления современной лексики, 14 761 инфинитива OpenCorpora и послотовых карт «ё».
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/DimaKorshikov/rulemma/main/assets/version-evolution-dark.svg" />
     <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/DimaKorshikov/rulemma/main/assets/version-evolution-light.svg" />
-    <img src="https://raw.githubusercontent.com/DimaKorshikov/rulemma/main/assets/version-evolution-light.svg" alt="График динамики версий rulemma v0.2.0 — v0.4.0: память RSS, холодный старт, охват словарей и WASM" width="960" />
+    <img src="https://raw.githubusercontent.com/DimaKorshikov/rulemma/main/assets/version-evolution-light.svg" alt="График динамики версий rulemma v0.2.0 — v0.6.6: память RSS, холодный старт, охват словарей и WASM" width="960" />
   </picture>
 </p>
 
@@ -74,7 +74,8 @@ Go (stdlib) · Python (ctypes, 0 зависимостей) · JavaScript / TypeS
 | v0.2.2 | 288k | 172&nbsp;мс | 60.9&nbsp;МБ | 3 755 причастий, защита 2–3-букв. слов, `embedded`, ABI v1 |
 | v0.3.0 | 461k | 198&nbsp;мс | 62.1&nbsp;МБ | `profile="technical"`, омоглифы, `Analyze`, `InflectPhrase`, fork |
 | v0.3.1 | 481k | 185 / 187&nbsp;мс | 62.4&nbsp;МБ | Разбор несловарных слов `inferred`, чистка 2 694 артефактов и 50 `adj_noun` |
-| **v0.4.0** | 481k | 93 / 59&nbsp;мс | 37.1&nbsp;МБ | Байтовая арена без GC (5.5k вместо 297k), `LoadMemory`, WASM 1.09 МБ |
+| v0.4.0 | 481k | 93 / 59&nbsp;мс | 37.1&nbsp;МБ | Байтовая арена без GC (5.5k вместо 297k), `LoadMemory`, WASM 1.09 МБ |
+| **v0.6.6** | **548k** | **95&nbsp;мс** | **46.6&nbsp;МБ** | Живой русский, `WithOverrides`, PyPI + WASM 1.32 МБ, 14 761 `INFN`, защита дефисных кодов |
 
 <details>
 <summary>Подробное сравнение Go, Python и WebAssembly в v0.4.0 (до и после)</summary>
@@ -129,15 +130,15 @@ Go (stdlib) · Python (ctypes, 0 зависимостей) · JavaScript / TypeS
 
 <br />
 
-Воспроизводимый скрипт: [benchmarks/bench_js.mjs](https://github.com/DimaKorshikov/rulemma/blob/main/benchmarks/bench_js.mjs) (отдельный процесс Node.js 22 на каждую библиотеку, 20 000 запросов):
+Воспроизводимый скрипт: [benchmarks/bench_js.mjs](https://github.com/DimaKorshikov/rulemma/blob/main/benchmarks/bench_js.mjs) (сырые результаты: [benchmarks/results_js.json](https://github.com/DimaKorshikov/rulemma/blob/main/benchmarks/results_js.json), отдельный процесс Node.js 22 на каждую библиотеку, 20 000 запросов, замер всех трёх библиотек подряд в равных условиях):
 
 | Библиотека (Node.js 22) | Общий RU | E-Com | Совр. RU | Старт | 1 запрос | Батч 20k |
 |---|---:|---:|---:|---:|---:|---:|
-| **rulemma 0.6.5** (Go WASM, MIT) | 99.2% | 100.0% | 100.0% | 476 мс | 107.5 мкс | 34 287 запр/с |
-| az.js (OpenCorpora ~2015) | 88.7% | 63.3% | 74.6% | 83 мс | 47.2 мкс | 20 594 запр/с |
-| natural (`PorterStemmerRu`) | 16.5% | 49.2% | 40.7% | 0 мс | 18.8 мкс | 177 779 запр/с |
+| **rulemma 0.6.6** (Go WASM, MIT) | 99.2% | 100.0% | 100.0% | 1 154 мс | 210.6 мкс | 12 165 запр/с |
+| az.js (OpenCorpora ~2015) | 88.7% | 63.3% | 74.6% | 1 418 мс | 275.0 мкс | 4 438 запр/с |
+| natural (`PorterStemmerRu`) | 16.5% | 49.2% | 40.7% | 0 мс | 61.4 мкс | 57 133 запр/с |
 
-Пакет `rulemma` в Node.js работает офлайн без `node-gyp` и внешних процессов, в 1.7 раза быстрее `az.js` при пакетной обработке и на 25–37 процентных пунктов точнее на товарной и современной лексике, сохраняя полный набор методов ядра (`semanticKey`, `key`, `analyze`, `inflectPhrase`, `agreeNumber`).
+Пакет `rulemma` в Node.js работает офлайн без `node-gyp` и внешних процессов, в 2.7 раза быстрее `az.js` при пакетной обработке и на 25–37 процентных пунктов точнее на товарной и современной лексике, сохраняя полный набор методов ядра (`semanticKey`, `key`, `analyze`, `inflectPhrase`, `agreeNumber`).
 
 </details>
 
@@ -409,7 +410,7 @@ make build-wasm
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/DimaKorshikov/rulemma/main/assets/pipeline-dark.svg" />
     <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/DimaKorshikov/rulemma/main/assets/pipeline-light.svg" />
-    <img src="https://raw.githubusercontent.com/DimaKorshikov/rulemma/main/assets/pipeline-light.svg" alt="Архитектура конвейера rulemma: очистка, байтовая арена без GC, ленивые таблицы и среды выполнения" width="960" />
+    <img src="https://raw.githubusercontent.com/DimaKorshikov/rulemma/main/assets/pipeline-light.svg" alt="Архитектура конвейера rulemma 0.6.6: очистка, байтовая арена без GC, ленивые таблицы и среды выполнения" width="960" />
   </picture>
 </p>
 

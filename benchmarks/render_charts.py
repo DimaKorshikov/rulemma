@@ -1,6 +1,12 @@
 """Generate Light and Dark SVG charts for README.md from actual benchmark & release metrics.
 
-Zero external dependencies (Python stdlib only). Writes:
+Zero external dependencies (Python stdlib only). Single source of truth:
+  - version.go            (current release version)
+  - data/manifest.json    (current dict_version, table counts, total size)
+  - benchmarks/results.json    (current Python benchmark + scaling)
+  - benchmarks/results_js.json (optional, for exact WASM thin gzip-9 size)
+
+Writes:
   - assets/version-evolution-light.svg
   - assets/version-evolution-dark.svg
   - assets/benchmark-light.svg
@@ -10,13 +16,19 @@ Zero external dependencies (Python stdlib only). Writes:
 """
 from __future__ import annotations
 
+import gzip
 import html
 import json
+import math
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 ASSETS = ROOT / "assets"
 RESULTS_PATH = ROOT / "benchmarks/results.json"
+RESULTS_JS_PATH = ROOT / "benchmarks/results_js.json"
+MANIFEST_PATH = ROOT / "data/manifest.json"
+VERSION_GO_PATH = ROOT / "version.go"
 
 THEMES = {
     "light": {
@@ -69,20 +81,99 @@ def fmt_int(n: int) -> str:
     return f"{n:,}".replace(",", " ")
 
 
-def render_version_evolution(theme_name: str, t: dict[str, str]) -> str:
-    # Verified historical release metrics from git tags v0.2.0..v0.4.0
-    # Base RSS and load_ms from isolated subprocess benchmark (v0.2.2..v0.4.0) + v0.2.0 initial
+def load_context() -> dict:
+    version_go = VERSION_GO_PATH.read_text(encoding="utf-8")
+    m_ver = re.search(r'Version\s*=\s*"([^"]+)"', version_go)
+    if not m_ver:
+        raise RuntimeError("version.go: missing Version constant")
+    version = m_ver.group(1)
+
+    manifest = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
+    results = json.loads(RESULTS_PATH.read_text(encoding="utf-8"))
+    results_js = json.loads(RESULTS_JS_PATH.read_text(encoding="utf-8")) if RESULTS_JS_PATH.is_file() else {}
+
+    data_dir = ROOT / "data"
+    total_data_bytes = sum((data_dir / fname).stat().st_size for fname in manifest["files"].values())
+    data_mib = total_data_bytes / (1024 * 1024)
+
+    wasm_gz_mb = results_js.get("wasm_thin_gzip_mb")
+    if wasm_gz_mb is None:
+        for cand in (ROOT / "bin/wasm/rulemma-thin.wasm", ROOT / "js/wasm/rulemma-thin.wasm"):
+            if cand.is_file():
+                gz_len = len(gzip.compress(cand.read_bytes(), compresslevel=9))
+                wasm_gz_mb = round(gz_len / (1024 * 1024), 2)
+                break
+    if wasm_gz_mb is None:
+        wasm_gz_mb = 1.32
+
+    scale_rows = results.get("rulemma_scale") or results.get("scaling") or []
+    scale_1m = next((r for r in scale_rows if int(r.get("queries", r.get("n", 0))) >= 1_000_000), None)
+    models = {m["key"]: m for m in results["models"]}
+    ru = models["rulemma"]
+    peak_qps = max(
+        [int(ru["batch_qps"])]
+        + [int(r.get("lemmatize_qps", 0)) for r in scale_rows]
+        + [int(r.get("semkey_qps", r.get("sem_qps", 0))) for r in scale_rows]
+    )
+
+    return {
+        "version": version,
+        "manifest": manifest,
+        "results": results,
+        "results_js": results_js,
+        "models": models,
+        "ru": ru,
+        "scale_rows": scale_rows,
+        "scale_1m": scale_1m,
+        "peak_qps": peak_qps,
+        "data_mib": data_mib,
+        "wasm_gz_mb": float(wasm_gz_mb),
+    }
+
+
+def render_version_evolution(theme_name: str, t: dict[str, str], ctx: dict) -> str:
+    # Verified historical release milestones (v0.2.0..v0.4.0) + live current release from manifest/results.json
+    ver = ctx["version"]
+    vtag = f"v{ver}"
+    manifest = ctx["manifest"]
+    counts = manifest["counts"]
+    dict_ver = manifest["dict_version"]
+    ru = ctx["ru"]
+    pm_rss = float(ctx["models"]["pymorphy3_cached"]["load_rss_mb"])
+
+    ru_base_rss = float(ru["load_rss_mb"])
+    ru_peak_rss = float(ru["peak_rss_mb"])
+    ru_load_ms = int(round(float(ru["load_ms"])))
+    ru_gen_acc = float(ru["general_acc"])
+
+    core_k = (
+        counts["lemmas"]
+        + counts["adj_forms"]
+        + counts["types"]
+        + counts["adj_noun"]
+        + counts["overrides"]
+    ) / 1000.0
+    morph_k = (counts["morph"] + counts["alt_lemmas"] + counts["paradigms"]) / 1000.0
+    tot_k = int(round(core_k + morph_k))
+    growth_x = tot_k / 250.0
+
+    peak_k = int(round(ctx["peak_qps"] / 1000.0))
+    scale_1m = ctx["scale_1m"]
+    s1_sec = float(scale_1m.get("lemmatize_s", scale_1m.get("sem_s", 0.0))) if scale_1m else 0.0
+    wasm_gz = ctx["wasm_gz_mb"]
+    data_mib = ctx["data_mib"]
+
     W, H = 960, 470
     out: list[str] = [
-        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{W}" height="{H}" role="img" aria-label="Динамика версий rulemma от v0.2.0 до v0.4.0">',
-        "<title>Динамика версий rulemma v0.2.0 — v0.4.0: память, холодный старт, охват словарей и WASM</title>",
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{W}" height="{H}" role="img" aria-label="Динамика версий rulemma от v0.2.0 до {esc(vtag)}">',
+        f"<title>Динамика версий rulemma v0.2.0 — {esc(vtag)}: память, холодный старт, охват словарей и WASM</title>",
         f'<rect width="{W}" height="{H}" rx="14" fill="{t["bg"]}" stroke="{t["border"]}" stroke-width="1"/>',
-        # Header (pill strictly aligned with title line y=15..41; subtitle sits cleanly below at y=60)
-        f'<text x="28" y="34" font-family="{FONT}" font-size="17.5" font-weight="700" fill="{t["ink"]}">Динамика версий rulemma (v0.2.0 → v0.4.0)</text>',
-        f'<text x="28" y="60" font-family="{FONT}" font-size="11.5" fill="{t["muted"]}">Словари выросли вдвое (250k → 481k), байтовая арена снизила RAM на 40.5% и ускорила старт в 2–3.2×</text>',
+        # Header
+        f'<text x="28" y="34" font-family="{FONT}" font-size="17.5" font-weight="700" fill="{t["ink"]}">Динамика версий rulemma (v0.2.0 → {esc(vtag)})</text>',
+        f'<text x="28" y="60" font-family="{FONT}" font-size="11.5" fill="{t["muted"]}">Словари выросли в {growth_x:.1f}× (250k → {tot_k}k записей), байтовая арена держит базу RSS на уровне {ru_base_rss:.1f} МБ</text>',
         # Badge top-right
-        f'<rect data-pill="1" x="700" y="15" width="236" height="26" rx="13" fill="{t["accent_soft"]}" stroke="{t["accent"]}" stroke-opacity="0.35"/>',
-        f'<text x="818" y="32" text-anchor="middle" font-family="{FONT}" font-size="11.5" font-weight="700" fill="{t["accent"]}">v0.4.0: 37.1 МБ RAM &lt; pymorphy3</text>',
+        f'<rect data-pill="1" x="676" y="15" width="260" height="26" rx="13" fill="{t["accent_soft"]}" stroke="{t["accent"]}" stroke-opacity="0.35"/>',
+        f'<text x="806" y="32" text-anchor="middle" font-family="{FONT}" font-size="11.5" font-weight="700" fill="{t["accent"]}">{esc(vtag)}: {tot_k}k записей · {ru_base_rss:.1f} МБ RSS</text>',
     ]
 
     # --- LEFT CARD: Memory (RSS MB) & Cold Start (ms) ---
@@ -99,7 +190,6 @@ def render_version_evolution(theme_name: str, t: dict[str, str]) -> str:
 
     # Plot area inside left card
     px, py, pw, ph = lx + 46, ly + 72, lw - 86, 152
-    # Y-axis left: 0..120 MB, Y-axis right: 0..240 ms (exact 2:1 ratio!)
     for mb in (0, 30, 60, 90, 120):
         yy = py + ph - (mb / 120.0) * ph
         out.append(f'<line x1="{px}" y1="{yy:.1f}" x2="{px+pw}" y2="{yy:.1f}" stroke="{t["grid"]}" stroke-width="1"/>')
@@ -113,19 +203,20 @@ def render_version_evolution(theme_name: str, t: dict[str, str]) -> str:
         ("v0.3.0", 62.1, 106.1, 198),
         ("v0.3.1", 62.4, 105.2, 185),
         ("v0.4.0", 37.1, 65.3, 93),
+        (vtag, ru_base_rss, ru_peak_rss, min(240, ru_load_ms)),
     ]
-    xs_left = [px + 32 + i * ((pw - 64) / (len(rel_left) - 1)) for i in range(len(rel_left))]
+    xs_left = [px + 26 + i * ((pw - 52) / (len(rel_left) - 1)) for i in range(len(rel_left))]
 
-    # Reference line: pymorphy3 base RSS = 45.0 MB (label centered in clean gap between v0.2.2 and v0.3.0)
-    y_pm = py + ph - (45.0 / 120.0) * ph
+    # Reference line: pymorphy3 base RSS
+    y_pm = py + ph - (pm_rss / 120.0) * ph
     out.append(f'<line x1="{px}" y1="{y_pm:.1f}" x2="{px+pw}" y2="{y_pm:.1f}" stroke="{t["ref_line"]}" stroke-width="1.2" stroke-dasharray="4,4"/>')
     pm_mid_x = (xs_left[0] + xs_left[1]) / 2.0
-    out.append(f'<rect x="{pm_mid_x-41:.1f}" y="{y_pm-15:.1f}" width="82" height="13.5" rx="3" fill="{t["card"]}" fill-opacity="0.95"/>')
-    out.append(f'<text x="{pm_mid_x:.1f}" y="{y_pm-5:.1f}" text-anchor="middle" font-family="{FONT}" font-size="9.5" font-weight="600" fill="{t["ref_line"]}">pymorphy3: 45 МБ</text>')
+    out.append(f'<rect x="{pm_mid_x-44:.1f}" y="{y_pm-15:.1f}" width="88" height="13.5" rx="3" fill="{t["card"]}" fill-opacity="0.95"/>')
+    out.append(f'<text x="{pm_mid_x:.1f}" y="{y_pm-5:.1f}" text-anchor="middle" font-family="{FONT}" font-size="9.5" font-weight="600" fill="{t["ref_line"]}">pymorphy3: {pm_rss:.1f} МБ</text>')
 
-    # Bars for cold start ms (scaled 0..240) — slim soft fill without heavy border
-    bar_w = 16
-    for i, (ver, base_mb, peak_mb, ms) in enumerate(rel_left):
+    # Bars for cold start ms (scaled 0..240)
+    bar_w = 14
+    for i, (rver, base_mb, peak_mb, ms) in enumerate(rel_left):
         cx = xs_left[i]
         bh = (ms / 240.0) * ph
         by = py + ph - bh
@@ -133,11 +224,12 @@ def render_version_evolution(theme_name: str, t: dict[str, str]) -> str:
             f'<rect x="{cx-bar_w/2:.1f}" y="{by:.1f}" width="{bar_w}" height="{bh:.1f}" rx="4" '
             f'fill="{t["green"]}" fill-opacity="0.20"/>'
         )
-        # X-axis label
-        fw = "700" if ver == "v0.4.0" else "600"
-        fc = t["accent"] if ver == "v0.4.0" else t["ink"]
-        out.append(f'<text x="{cx:.1f}" y="{py+ph+17}" text-anchor="middle" font-family="{MONO}" font-size="11" font-weight="{fw}" fill="{fc}">{ver}</text>')
-        out.append(f'<text x="{cx:.1f}" y="{py+ph+31}" text-anchor="middle" font-family="{MONO}" font-size="9.5" fill="{t["green"]}">{ms} мс</text>')
+        is_cur = rver == vtag
+        fw = "700" if is_cur else "600"
+        fc = t["accent"] if is_cur else t["ink"]
+        ms_lbl = ru_load_ms if is_cur else ms
+        out.append(f'<text x="{cx:.1f}" y="{py+ph+17}" text-anchor="middle" font-family="{MONO}" font-size="10.5" font-weight="{fw}" fill="{fc}">{esc(rver)}</text>')
+        out.append(f'<text x="{cx:.1f}" y="{py+ph+31}" text-anchor="middle" font-family="{MONO}" font-size="9.5" fill="{t["green"]}">{ms_lbl} мс</text>')
 
     # Polyline: Peak RSS
     pts_peak = " ".join(f"{xs_left[i]:.1f},{py+ph-(r[2]/120.0)*ph:.1f}" for i, r in enumerate(rel_left))
@@ -146,16 +238,16 @@ def render_version_evolution(theme_name: str, t: dict[str, str]) -> str:
     pts_base = " ".join(f"{xs_left[i]:.1f},{py+ph-(r[1]/120.0)*ph:.1f}" for i, r in enumerate(rel_left))
     out.append(f'<polyline fill="none" stroke="{t["accent"]}" stroke-width="2.8" points="{pts_base}"/>')
 
-    for i, (ver, base_mb, peak_mb, ms) in enumerate(rel_left):
+    for i, (rver, base_mb, peak_mb, ms) in enumerate(rel_left):
         cx = xs_left[i]
         yp = py + ph - (peak_mb / 120.0) * ph
         yb = py + ph - (base_mb / 120.0) * ph
         out.append(f'<circle cx="{cx:.1f}" cy="{yp:.1f}" r="4.5" fill="{t["card"]}" stroke="{t["blue"]}" stroke-width="2.4"/>')
-        out.append(f'<text x="{cx:.1f}" y="{yp-9:.1f}" text-anchor="middle" font-family="{MONO}" font-size="10.5" font-weight="700" fill="{t["blue"]}">{peak_mb:.1f}</text>')
+        out.append(f'<text x="{cx:.1f}" y="{yp-9:.1f}" text-anchor="middle" font-family="{MONO}" font-size="10.2" font-weight="700" fill="{t["blue"]}">{peak_mb:.1f}</text>')
         out.append(f'<circle cx="{cx:.1f}" cy="{yb:.1f}" r="5" fill="{t["accent"]}" stroke="{t["card"]}" stroke-width="2"/>')
-        y_lbl = yb + 18 if ver == "v0.4.0" else yb - 10
-        out.append(f'<rect x="{cx-17:.1f}" y="{y_lbl-10.5:.1f}" width="34" height="13" rx="3" fill="{t["card"]}" fill-opacity="0.88"/>')
-        out.append(f'<text x="{cx:.1f}" y="{y_lbl:.1f}" text-anchor="middle" font-family="{MONO}" font-size="10.5" font-weight="700" fill="{t["accent"]}">{base_mb:.1f}</text>')
+        y_lbl = yb + 18 if rver in ("v0.4.0", vtag) else yb - 10
+        out.append(f'<rect x="{cx-17:.1f}" y="{y_lbl-10.5:.1f}" width="34" height="13" rx="3" fill="{t["card"]}" fill-opacity="0.90"/>')
+        out.append(f'<text x="{cx:.1f}" y="{y_lbl:.1f}" text-anchor="middle" font-family="{MONO}" font-size="10.2" font-weight="700" fill="{t["accent"]}">{base_mb:.1f}</text>')
 
     # --- RIGHT CARD: Dictionary coverage & quality milestones ---
     rx, ry, rw, rh = 492, 78, 444, 266
@@ -169,51 +261,53 @@ def render_version_evolution(theme_name: str, t: dict[str, str]) -> str:
     out.append(f'<circle cx="{rx+320}" cy="{ry+45}" r="4" fill="{t["green"]}"/>')
     out.append(f'<text x="{rx+329}" y="{ry+49}" font-family="{FONT}" font-size="11" fill="{t["muted"]}">Точность RU</text>')
 
-    # Stacked bar plot area
+    # Stacked bar plot area (dynamic Y scale to fit current dict growth cleanly)
     qx, qy, qw, qh = rx + 42, ry + 72, rw - 64, 152
-    max_k = 550.0
-    for kv in (0, 150, 300, 450):
+    max_k = float(max(650, int(math.ceil((tot_k + 100) / 150.0) * 150)))
+    step_k = 150
+    for kv in range(0, int(max_k), step_k):
         yy = qy + qh - (kv / max_k) * qh
         out.append(f'<line x1="{qx}" y1="{yy:.1f}" x2="{qx+qw}" y2="{yy:.1f}" stroke="{t["grid"]}" stroke-width="1"/>')
         out.append(f'<text x="{qx-8}" y="{yy+3.5:.1f}" text-anchor="end" font-family="{MONO}" font-size="10" fill="{t["muted"]}">{kv}k</text>')
 
-    # (ver, core_k = lemmas+adj_forms+types+adj_noun+ov, morph_k = morph+alt+paradigms, ru_acc, tag)
     rel_right = [
         ("v0.2.0", 249.8, 0.0, "96.2%", "старт"),
         ("v0.2.2", 288.0, 0.0, "99.2%", "PRTF"),
         ("v0.3.0", 288.2, 173.0, "99.2%", "morph+inf"),
-        ("v0.3.1", 297.4, 183.9, "99.2%", "OOV-вывод"),
         ("v0.4.0", 297.4, 183.9, "99.2%", "арена"),
+        (vtag, core_k, morph_k, f"{ru_gen_acc:.1f}%", "текущий"),
     ]
     xs_right = [qx + 34 + i * ((qw - 68) / (len(rel_right) - 1)) for i in range(len(rel_right))]
     bw = 38
-    for i, (ver, core_k, morph_k, acc, tag) in enumerate(rel_right):
+    for i, (rver, ck, mk, acc, tag) in enumerate(rel_right):
         cx = xs_right[i]
-        h_core = (core_k / max_k) * qh
-        h_morph = (morph_k / max_k) * qh
+        h_core = (ck / max_k) * qh
+        h_morph = (mk / max_k) * qh
         y_core = qy + qh - h_core
         y_top = y_core - h_morph
         out.append(f'<rect x="{cx-bw/2:.1f}" y="{y_core:.1f}" width="{bw}" height="{h_core:.1f}" rx="3" fill="{t["accent"]}" fill-opacity="0.88"/>')
-        if morph_k > 0:
+        if mk > 0:
             out.append(f'<rect x="{cx-bw/2:.1f}" y="{y_top:.1f}" width="{bw}" height="{h_morph:.1f}" rx="3" fill="{t["blue"]}" fill-opacity="0.88"/>')
-        tot_k = int(round(core_k + morph_k))
-        out.append(f'<text x="{cx:.1f}" y="{y_top-19:.1f}" text-anchor="middle" font-family="{MONO}" font-size="10" font-weight="700" fill="{t["ink"]}">{tot_k}k</text>')
+        rk = int(round(ck + mk))
+        out.append(f'<text x="{cx:.1f}" y="{y_top-19:.1f}" text-anchor="middle" font-family="{MONO}" font-size="10" font-weight="700" fill="{t["ink"]}">{rk}k</text>')
         out.append(f'<text x="{cx:.1f}" y="{y_top-6:.1f}" text-anchor="middle" font-family="{MONO}" font-size="9.5" font-weight="600" fill="{t["green"]}">{acc}</text>')
-        fw = "700" if ver == "v0.4.0" else "600"
-        fc = t["accent"] if ver == "v0.4.0" else t["ink"]
-        out.append(f'<text x="{cx:.1f}" y="{qy+qh+17}" text-anchor="middle" font-family="{MONO}" font-size="10.5" font-weight="{fw}" fill="{fc}">{ver}</text>')
+        is_cur = rver == vtag
+        fw = "700" if is_cur else "600"
+        fc = t["accent"] if is_cur else t["ink"]
+        out.append(f'<text x="{cx:.1f}" y="{qy+qh+17}" text-anchor="middle" font-family="{MONO}" font-size="10.5" font-weight="{fw}" fill="{fc}">{esc(rver)}</text>')
         out.append(f'<text x="{cx:.1f}" y="{qy+qh+31}" text-anchor="middle" font-family="{FONT}" font-size="9.5" fill="{t["muted"]}">{esc(tag)}</text>')
 
-    # --- BOTTOM STRIP: v0.4.0 Breakthrough KPI cards (Go / Python / WebAssembly) ---
+    # --- BOTTOM STRIP: Current release KPI cards ---
     bx, by, bw_tot, bh_tot = 24, 358, 912, 92
     out.append(f'<rect x="{bx}" y="{by}" width="{bw_tot}" height="{bh_tot}" rx="12" fill="{t["card"]}" stroke="{t["border"]}"/>')
-    out.append(f'<text x="{bx+18}" y="{by+24}" font-family="{FONT}" font-size="12.5" font-weight="700" fill="{t["ink"]}">Прорыв v0.4.0 (байтовая арена без GC-указателей + тонкий WASM)</text>')
+    out.append(f'<text x="{bx+18}" y="{by+24}" font-family="{FONT}" font-size="12.5" font-weight="700" fill="{t["ink"]}">Итог эволюции к {esc(vtag)} (словарь {esc(dict_ver)} · байтовая арена без GC · WASM)</text>')
 
+    scale_sub = f"1M за {s1_sec:.2f} с · без GIL" if s1_sec > 0 else "20k батч · без GIL"
     kpis = [
-        ("Go Load(\"data\")", "187 мс → 59 мс", "3.2× быстрее · 11.3 МБ Heap", t["accent"]),
-        ("Heap-объекты Go", "297k → 5.5k", "54× меньше нагрузки на GC", t["blue"]),
-        ("Python (все 8 таблиц)", "93.5 → 42.3 МБ", "-51.2 МБ RAM · база 30.8 МБ", t["green"]),
-        ("WASM (браузер)", "156.8 → 46.1 МБ", "3.4× меньше · 1.09 МБ gzip", t["accent"]),
+        (f"Словари ({dict_ver})", f"250k → {tot_k}k", f"{data_mib:.2f} МиБ на диске · 8 таблиц", t["accent"]),
+        ("База RSS (Python)", f"62.4 → {ru_base_rss:.1f} МБ", f"арена · 0 GC · пик {ru_peak_rss:.1f} МБ", t["blue"]),
+        ("Скорость (Python CGO)", f"до {peak_k}k запр/с", scale_sub, t["green"]),
+        ("WASM (браузер / Node)", f"{wasm_gz:.2f} МБ gzip", "thin-модуль · офлайн · 0 завис.", t["accent"]),
     ]
     cw = 212
     gap = 12
@@ -229,20 +323,22 @@ def render_version_evolution(theme_name: str, t: dict[str, str]) -> str:
     return "\n".join(out) + "\n"
 
 
-def render_benchmark(theme_name: str, t: dict[str, str], results: dict) -> str:
-    models = {m["key"]: m for m in results["models"]}
-    ru_model = models["rulemma"]
-    ru_label = str(ru_model.get("model") or "rulemma (Go CGO)")
-    # Extract clean short label "rulemma X.Y.Z" from model name
-    ru_short = " ".join(ru_label.split()[:2]) if ru_label.startswith("rulemma ") else "rulemma"
-    scale_rows = results.get("scaling") or []
-    scale_1m = next((r for r in scale_rows if int(r.get("n", 0)) >= 1_000_000), None)
+def render_benchmark(theme_name: str, t: dict[str, str], ctx: dict) -> str:
+    results = ctx["results"]
+    models = ctx["models"]
+    ru_model = ctx["ru"]
+    ru_short = f"rulemma {ctx['version']}"
+    py_ver_parts = str(results.get("python_version", "3.12")).split(".")
+    py_short = ".".join(py_ver_parts[:2]) if len(py_ver_parts) >= 2 else "3.12"
+
+    scale_1m = ctx["scale_1m"]
     if scale_1m:
-        s1_sec = float(scale_1m["sem_s"])
-        s1_k = int(round(float(scale_1m["sem_qps"]) / 1000.0))
+        s1_sec = float(scale_1m.get("lemmatize_s", scale_1m.get("sem_s", 0.0)))
+        s1_k = int(round(float(scale_1m.get("lemmatize_qps", scale_1m.get("sem_qps", 0.0))) / 1000.0))
         pill_1m = f"1M запросов: {s1_sec:.2f} с ({s1_k}k/с)"
     else:
         pill_1m = f"Батч: {int(round(ru_model['batch_qps'] / 1000.0))}k запр/с"
+
     order = [
         ("rulemma", f"{ru_short} (Go CGO)", True),
         ("pymorphy3_cached", "pymorphy3 (lru_cache 200k)", False),
@@ -260,10 +356,10 @@ def render_benchmark(theme_name: str, t: dict[str, str], results: dict) -> str:
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{W}" height="{H}" role="img" aria-label="Сравнение производительности и точности {esc(ru_short)} с 7 библиотеками">',
         f"<title>Бенчмарк {esc(ru_short)} против 7 библиотек русского NLP (20 000 уникальных 7-словных запросов)</title>",
         f'<rect width="{W}" height="{H}" rx="14" fill="{t["bg"]}" stroke="{t["border"]}" stroke-width="1"/>',
-        f'<text x="28" y="34" font-family="{FONT}" font-size="17.5" font-weight="700" fill="{t["ink"]}">Бенчмарк 8 библиотек: батч из Python (20k запросов)</text>',
-        f'<text x="28" y="60" font-family="{FONT}" font-size="11.5" fill="{t["muted"]}">Отдельный процесс на библиотеку · 20 000 уникальных 7-словных запросов · Ryzen 9 5950X · Python 3.12 · Go 1.23</text>',
-        f'<rect data-pill="1" x="712" y="15" width="224" height="26" rx="13" fill="{t["green_soft"]}" stroke="{t["green"]}" stroke-opacity="0.35"/>',
-        f'<text x="824" y="32" text-anchor="middle" font-family="{FONT}" font-size="11.5" font-weight="700" fill="{t["green"]}">{esc(pill_1m)}</text>',
+        f'<text x="28" y="34" font-family="{FONT}" font-size="17.5" font-weight="700" fill="{t["ink"]}">Бенчмарк {esc(ru_short)}: батч из Python (20k запросов)</text>',
+        f'<text x="28" y="60" font-family="{FONT}" font-size="11.5" fill="{t["muted"]}">Отдельный процесс на библиотеку · 20 000 уникальных 7-словных запросов · Ryzen 9 5950X · Python {esc(py_short)} · Go 1.23</text>',
+        f'<rect data-pill="1" x="700" y="15" width="236" height="26" rx="13" fill="{t["green_soft"]}" stroke="{t["green"]}" stroke-opacity="0.35"/>',
+        f'<text x="818" y="32" text-anchor="middle" font-family="{FONT}" font-size="11.5" font-weight="700" fill="{t["green"]}">{esc(pill_1m)}</text>',
     ]
 
     # Table headers
@@ -337,17 +433,27 @@ def render_benchmark(theme_name: str, t: dict[str, str], results: dict) -> str:
     return "\n".join(out) + "\n"
 
 
-def render_pipeline(theme_name: str, t: dict[str, str]) -> str:
+def render_pipeline(theme_name: str, t: dict[str, str], ctx: dict) -> str:
+    ver = ctx["version"]
+    vtag = f"v{ver}"
+    manifest = ctx["manifest"]
+    counts = manifest["counts"]
+    dict_ver = manifest["dict_version"]
+    ru = ctx["ru"]
+    peak_k = int(round(ctx["peak_qps"] / 1000.0))
+    ru_base_rss = float(ru["load_rss_mb"])
+    wasm_gz = ctx["wasm_gz_mb"]
+
     W, H = 960, 318
     out: list[str] = [
-        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{W}" height="{H}" role="img" aria-label="Архитектура конвейера rulemma">',
-        "<title>Архитектура конвейера rulemma: от сырого запроса до Go, Python, CLI и WASM</title>",
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{W}" height="{H}" role="img" aria-label="Архитектура конвейера rulemma {esc(vtag)}">',
+        f"<title>Архитектура конвейера rulemma {esc(vtag)}: от сырого запроса до Go, Python, CLI и WASM</title>",
         f'<rect width="{W}" height="{H}" rx="14" fill="{t["bg"]}" stroke="{t["border"]}" stroke-width="1"/>',
         # Header
-        f'<text x="28" y="34" font-family="{FONT}" font-size="17.5" font-weight="700" fill="{t["ink"]}">Архитектура конвейера rulemma</text>',
+        f'<text x="28" y="34" font-family="{FONT}" font-size="17.5" font-weight="700" fill="{t["ink"]}">Архитектура конвейера rulemma {esc(vtag)}</text>',
         f'<text x="28" y="58" font-family="{FONT}" font-size="11.5" fill="{t["muted"]}">От сырого запроса к каноническому ключу, морфологии и склонению без внешних зависимостей и GC-пауз</text>',
-        f'<rect data-pill="1" x="724" y="15" width="212" height="26" rx="13" fill="{t["blue_soft"]}" stroke="{t["blue"]}" stroke-opacity="0.35"/>',
-        f'<text x="830" y="32" text-anchor="middle" font-family="{FONT}" font-size="11.5" font-weight="700" fill="{t["blue"]}">0 зависимостей · 0 GC pointers</text>',
+        f'<rect data-pill="1" x="692" y="15" width="244" height="26" rx="13" fill="{t["blue_soft"]}" stroke="{t["blue"]}" stroke-opacity="0.35"/>',
+        f'<text x="814" y="32" text-anchor="middle" font-family="{FONT}" font-size="11.5" font-weight="700" fill="{t["blue"]}">dict {esc(dict_ver)} · 0 GC pointers</text>',
     ]
 
     # 4 calm horizontal cards with arrows between them
@@ -365,7 +471,7 @@ def render_pipeline(theme_name: str, t: dict[str, str]) -> str:
             [
                 ("Омоглифы RU/EN", "cм → см, intеl → intel"),
                 ("Токенизатор", "default или technical"),
-                ("Характеристики", "2,6 л.с. · 100×100 · б/у"),
+                ("Коды и единицы", "ТУ-154 · 8/256гб · б/у"),
             ],
         ),
         (
@@ -374,8 +480,8 @@ def render_pipeline(theme_name: str, t: dict[str, str]) -> str:
             t["accent"],
             t["accent_soft"],
             [
-                ("1. overrides.tsv", "469 правил (приоритет)"),
-                ("2. compactStrMap", "214 274 форм · maphash"),
+                ("1. overrides.tsv", f"{fmt_int(counts['overrides'])} правил (приоритет)"),
+                ("2. compactStrMap", f"{fmt_int(counts['lemmas'])} форм · maphash"),
                 ("3. OOV fallback", "проверка по словарю"),
             ],
         ),
@@ -385,9 +491,9 @@ def render_pipeline(theme_name: str, t: dict[str, str]) -> str:
             t["blue"],
             t["blue_soft"],
             [
-                ("adj_noun", "3 960 пар прил. → сущ."),
-                ("morph + омонимы", "127k форм + 11.9k разб."),
-                ("paradigms + OOV", "44.8k лемм · atomic"),
+                ("adj_noun", f"{fmt_int(counts['adj_noun'])} пар прил. → сущ."),
+                ("morph + омонимы", f"{counts['morph']/1000:.1f}k форм + {counts['alt_lemmas']/1000:.1f}k разб."),
+                ("paradigms + OOV", f"{counts['paradigms']/1000:.1f}k записей · atomic"),
             ],
         ),
         (
@@ -405,9 +511,7 @@ def render_pipeline(theme_name: str, t: dict[str, str]) -> str:
 
     for idx, (step_lbl, heading, col, soft, rows) in enumerate(stages):
         x = xs[idx]
-        # Card shell
         out.append(f'<rect x="{x}" y="{cy}" width="{cw}" height="{ch}" rx="11" fill="{t["card"]}" stroke="{t["border"]}" stroke-width="1"/>')
-        # Soft top strip
         out.append(f'<rect x="{x+1}" y="{cy+1}" width="{cw-2}" height="32" rx="10" fill="{soft}"/>')
         out.append(f'<rect x="{x+1}" y="{cy+22}" width="{cw-2}" height="11" fill="{soft}"/>')
         out.append(f'<line x1="{x}" y1="{cy+33}" x2="{x+cw}" y2="{cy+33}" stroke="{t["border"]}" stroke-width="0.8"/>')
@@ -421,7 +525,6 @@ def render_pipeline(theme_name: str, t: dict[str, str]) -> str:
             out.append(f'<text x="{x+25}" y="{ry+13}" font-family="{MONO}" font-size="9.5" fill="{t["muted"]}">{esc(v)}</text>')
             ry += 28
 
-        # Arrow to next card
         if idx < 3:
             ax1 = x + cw + 4
             ax2 = xs[idx + 1] - 6
@@ -429,12 +532,12 @@ def render_pipeline(theme_name: str, t: dict[str, str]) -> str:
             out.append(f'<line x1="{ax1}" y1="{ay:.1f}" x2="{ax2-4}" y2="{ay:.1f}" stroke="{t["ref_line"]}" stroke-width="1.6"/>')
             out.append(f'<polygon points="{ax2},{ay:.1f} {ax2-7},{ay-4.5:.1f} {ax2-7},{ay+4.5:.1f}" fill="{t["ref_line"]}"/>')
 
-    # Bottom strip: 3 runtime targets
+    # Bottom strip: 3 runtime targets (all numbers synchronized with current release)
     by, bh = 250, 48
     targets = [
         ("Go stdlib (нативно)", "59 мс старт · 15.6 МБ RSS · 3.6 мкс/запр", t["blue"]),
-        ("Python ctypes / CGO", "998k запр/с · 37.2 МБ RSS · без GIL", t["accent"]),
-        ("CLI & WebAssembly", "TSV до 1.6M/с · WASM 1.10 МБ gzip", t["green"]),
+        ("Python ctypes / CGO", f"до {peak_k}k запр/с · {ru_base_rss:.1f} МБ RSS · без GIL", t["accent"]),
+        ("CLI & WebAssembly", f"TSV до 1.6M/с · WASM {wasm_gz:.2f} МБ gzip", t["green"]),
     ]
     tw = 294
     tgap = 15
@@ -451,18 +554,18 @@ def render_pipeline(theme_name: str, t: dict[str, str]) -> str:
 
 def main() -> int:
     ASSETS.mkdir(parents=True, exist_ok=True)
-    results = json.loads(RESULTS_PATH.read_text(encoding="utf-8"))
+    ctx = load_context()
     for name, palette in THEMES.items():
         (ASSETS / f"version-evolution-{name}.svg").write_text(
-            render_version_evolution(name, palette), encoding="utf-8"
+            render_version_evolution(name, palette, ctx), encoding="utf-8"
         )
         (ASSETS / f"benchmark-{name}.svg").write_text(
-            render_benchmark(name, palette, results), encoding="utf-8"
+            render_benchmark(name, palette, ctx), encoding="utf-8"
         )
         (ASSETS / f"pipeline-{name}.svg").write_text(
-            render_pipeline(name, palette), encoding="utf-8"
+            render_pipeline(name, palette, ctx), encoding="utf-8"
         )
-    print(f"[charts] Generated 6 Light/Dark SVG charts in {ASSETS}")
+    print(f"[charts] Generated 6 Light/Dark SVG charts for rulemma v{ctx['version']} in {ASSETS}")
     return 0
 
 

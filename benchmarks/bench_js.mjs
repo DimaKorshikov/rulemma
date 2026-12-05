@@ -15,6 +15,7 @@ import fs from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import zlib from "node:zlib";
 
 import { createRuLemma } from "../js/dist/index.mjs";
 
@@ -197,7 +198,10 @@ async function benchNatural(gen, eco, mod, queries2k, queries20k) {
 }
 
 async function main() {
-  const worker = process.argv[2] || "all";
+  const args = process.argv.slice(2);
+  const saveJson = args.includes("--save");
+  const posArgs = args.filter((a) => !a.startsWith("--"));
+  const worker = posArgs[0] || "all";
   const gen = loadPairs("benchmarks/gold_general_ru.tsv");
   const ecoAll = loadPairs("benchmarks/gold_ecommerce_ru.tsv");
   const eco = ecoAll.slice(0, 120);
@@ -228,6 +232,40 @@ async function main() {
     }).trim();
     const row = JSON.parse(out);
     if (row) results.push(row);
+  }
+  if (saveJson) {
+    const outPath = path.join(REPO_ROOT, "benchmarks", "results_js.json");
+    const wasmPath = path.join(REPO_ROOT, "js", "wasm", "rulemma-thin.wasm");
+    let wasmRawMb = null;
+    let wasmGzipMb = null;
+    if (fs.existsSync(wasmPath)) {
+      const buf = fs.readFileSync(wasmPath);
+      wasmRawMb = Number((buf.length / (1024 * 1024)).toFixed(2));
+      let gzLen;
+      try {
+        gzLen = execFileSync("gzip", ["-c", "-9", wasmPath], { maxBuffer: 16 * 1024 * 1024 }).length;
+      } catch {
+        gzLen = zlib.gzipSync(buf, { level: 9 }).length;
+      }
+      wasmGzipMb = Number((gzLen / (1024 * 1024)).toFixed(2));
+    }
+    const ruRow = results.find((r) => String(r.model || "").startsWith("rulemma "));
+    const mVer = ruRow ? String(ruRow.model).match(/^rulemma\s+(\d+\.\d+\.\d+)/) : null;
+    const payload = {
+      node_version: process.version,
+      rulemma_version: mVer ? mVer[1] : null,
+      wasm_thin_raw_mb: wasmRawMb,
+      wasm_thin_gzip_mb: wasmGzipMb,
+      datasets: {
+        general_ru: gen.length,
+        ecommerce_ru: eco.length,
+        modern_ru: mod.length,
+        single_queries: queries2k.length,
+        batch_queries: queries20k.length,
+      },
+      models: results,
+    };
+    fs.writeFileSync(outPath, JSON.stringify(payload, null, 2) + "\n", "utf8");
   }
   console.log(JSON.stringify(results, null, 2));
 }

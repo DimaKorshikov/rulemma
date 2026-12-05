@@ -1,0 +1,54 @@
+{
+  "node_version": "v22.22.0",
+  "rulemma_version": "0.6.6",
+  "wasm_thin_raw_mb": 4.9,
+  "wasm_thin_gzip_mb": 1.32,
+  "datasets": {
+    "general_ru": 133,
+    "ecommerce_ru": 120,
+    "modern_ru": 386,
+    "single_queries": 2000,
+    "batch_queries": 20000
+  },
+  "models": [
+    {
+      "model": "rulemma 0.6.6 (Go WASM)",
+      "load_ms": 1154.1,
+      "load_rss_mb": 135.1,
+      "after_batch_rss_mb": 205.3,
+      "general_acc": 99.2,
+      "ecom_acc": 100,
+      "modern_acc": 100,
+      "single_us": 210.6,
+      "batch_qps": 12165,
+      "semkey_qps": 5781,
+      "notes": "Лемматизация + ключи + морфология + склонение, 0 зависимостей"
+    },
+    {
+      "model": "az.js (OpenCorpora ~2015)",
+      "load_ms": 1418.3,
+      "load_rss_mb": 106.2,
+      "after_batch_rss_mb": 141,
+      "general_acc": 88.7,
+      "ecom_acc": 63.3,
+      "modern_acc": 74.6,
+      "single_us": 275,
+      "batch_qps": 4438,
+      "semkey_qps": null,
+      "notes": "Только морфология OpenCorpora ~2015, без ключей/склонения фраз"
+    },
+    {
+      "model": "natural (PorterStemmerRu)",
+      "load_ms": 0,
+      "load_rss_mb": 117.5,
+      "after_batch_rss_mb": 142.1,
+      "general_acc": 16.5,
+      "ecom_acc": 49.2,
+      "modern_acc": 40.7,
+      "single_us": 61.4,
+      "batch_qps": 57133,
+      "semkey_qps": null,
+      "notes": "Стеммер (режет окончания, не возвращает лемму)"
+    }
+  ]
+}

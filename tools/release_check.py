@@ -1,13 +1,16 @@
 """Pre-release consistency & open-source hygiene check for rulemma.
 
 Zero external dependencies (Python stdlib only). Checks:
-1. Single-source version/ABI/schema consistency across Go, Python, manifest, README, CHANGELOG.
+1. Single-source version/ABI/schema consistency across Go, Python, JS, conda-forge, manifest, README, CHANGELOG.
 2. Dictionary manifest checksums and entry counts (via tools/update_manifest.py).
-3. Synchronization of dictionary counts and size in README.md.
-4. Synchronization of benchmark numbers between benchmarks/results.json and README.md
-   (both summary table and methodology notes).
-5. Keep a Changelog structure (dated release header + comparison link).
-6. Repository hygiene (no tracked binaries, build artifacts, secrets, or local absolute paths).
+3. Synchronization of dictionary counts and size in README.md and js/README.md.
+4. Synchronization of Python & Node.js/WASM benchmarks (benchmarks/results.json, benchmarks/results_js.json,
+   benchmarks/RESULTS.md and README.md — including collapsed <details> tables).
+5. Strict synchronization of ALL 6 SVG infographics in assets/ (benchmark, pipeline, version-evolution; Light & Dark)
+   with current version, manifest counts, benchmark metrics and benchmarks/render_charts.py output.
+6. Detection of stale past-version mentions in active README / RESULTS / js/README / SVG sections.
+7. Keep a Changelog structure (dated release header + comparison link).
+8. Repository hygiene (no tracked binaries, build artifacts, secrets, or local absolute paths).
 """
 from __future__ import annotations
 
@@ -179,9 +182,163 @@ def check_benchmarks_sync(version: str, errors: list[str]) -> None:
             if needle not in notes_sec:
                 errors.append(f"README.md methodology notes out of sync ({name}: expected {needle!r})")
 
-    # Check RESULTS.md matches current version
-    if version and f"{version}" not in results_md:
-        errors.append(f"benchmarks/RESULTS.md does not mention version {version}")
+    # Check RESULTS.md matches current version and has no stale rulemma X.Y.Z
+    if version and f"rulemma](../README.md) {version}" not in results_md:
+        errors.append(f"benchmarks/RESULTS.md does not list current version 'rulemma {version}'")
+    for m in re.finditer(r"rulemma(?:\]\([^)]+\))?\s+(\d+\.\d+\.\d+)", results_md):
+        if m.group(1) != version:
+            errors.append(
+                f"benchmarks/RESULTS.md contains stale version {m.group(1)!r} (expected {version!r})"
+            )
+
+
+def check_js_benchmark_sync(version: str, errors: list[str]) -> None:
+    """Verify Node.js/WASM benchmark results_js.json and README.md Node.js table match current version."""
+    js_res_path = ROOT / "benchmarks/results_js.json"
+    if not js_res_path.is_file():
+        errors.append(
+            "benchmarks/results_js.json not found "
+            "(run: make build-npm && NODE_PATH=$PWD/tmp/js-bench-env/node_modules node benchmarks/bench_js.mjs --save)"
+        )
+        return
+    data = json.loads(js_res_path.read_text(encoding="utf-8"))
+    if version and data.get("rulemma_version") != version:
+        errors.append(
+            f"benchmarks/results_js.json rulemma_version={data.get('rulemma_version')!r} != {version!r} "
+            "(rerun benchmarks/bench_js.mjs --save on current release)"
+        )
+    models = data.get("models") or []
+    ru = next((m for m in models if str(m.get("model", "")).startswith("rulemma ")), None)
+    if not ru:
+        errors.append("benchmarks/results_js.json missing 'rulemma' model entry")
+        return
+    if version and f"rulemma {version}" not in str(ru.get("model", "")):
+        errors.append(
+            f"benchmarks/results_js.json model label {ru.get('model')!r} does not match current version {version!r}"
+        )
+
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    js_marker = "<summary>Сравнение в Node.js 22"
+    if js_marker not in readme:
+        errors.append("README.md missing Node.js 22 comparison section")
+        return
+    js_sec = readme.split(js_marker, 1)[1].split("</details>", 1)[0]
+    expected_header = f"**rulemma {version}** (Go WASM, MIT)"
+    if expected_header not in js_sec:
+        errors.append(
+            f"README.md Node.js 22 table missing current version row {expected_header!r}"
+        )
+    for m in models:
+        name = str(m.get("model", ""))
+        qps_str = f"{fmt_int(int(m['batch_qps']))} запр/с"
+        us_str = f"{float(m['single_us']):.1f} мкс"
+        if qps_str not in js_sec:
+            errors.append(f"README.md Node.js table out of sync for {name!r}: expected {qps_str!r}")
+        if us_str not in js_sec:
+            errors.append(f"README.md Node.js table out of sync for {name!r}: expected {us_str!r}")
+
+
+def check_svg_charts_sync(version: str, errors: list[str]) -> None:
+    """Verify all 6 SVG infographics in assets/ reflect current version, manifest and benchmarks
+    and match deterministic output of benchmarks/render_charts.py."""
+    assets_dir = ROOT / "assets"
+    expected_svgs = (
+        "benchmark-light.svg",
+        "benchmark-dark.svg",
+        "pipeline-light.svg",
+        "pipeline-dark.svg",
+        "version-evolution-light.svg",
+        "version-evolution-dark.svg",
+    )
+    for fname in expected_svgs:
+        if not (assets_dir / fname).is_file():
+            errors.append(f"Missing SVG infographic: assets/{fname} (run 'make charts')")
+
+    # 1. Exact deterministic match with benchmarks/render_charts.py
+    bench_dir = str(ROOT / "benchmarks")
+    if bench_dir not in sys.path:
+        sys.path.insert(0, bench_dir)
+    try:
+        import render_charts  # noqa: E402
+
+        ctx = render_charts.load_context()
+        generated = {}
+        for theme_name, palette in render_charts.THEMES.items():
+            generated[f"version-evolution-{theme_name}.svg"] = render_charts.render_version_evolution(
+                theme_name, palette, ctx
+            )
+            generated[f"benchmark-{theme_name}.svg"] = render_charts.render_benchmark(
+                theme_name, palette, ctx
+            )
+            generated[f"pipeline-{theme_name}.svg"] = render_charts.render_pipeline(
+                theme_name, palette, ctx
+            )
+        for fname, expected_content in generated.items():
+            path = assets_dir / fname
+            if path.is_file() and path.read_text(encoding="utf-8") != expected_content:
+                errors.append(
+                    f"assets/{fname} is out of date with version.go/manifest/benchmarks (run 'make charts')"
+                )
+    except Exception as exc:
+        errors.append(f"Failed to verify SVG charts via benchmarks/render_charts.py: {exc}")
+
+    # 2. Explicit version & stale-version guards on SVG contents
+    vtag = f"v{version}"
+    for theme in ("light", "dark"):
+        bench_svg_path = assets_dir / f"benchmark-{theme}.svg"
+        if bench_svg_path.is_file():
+            txt = bench_svg_path.read_text(encoding="utf-8")
+            if f"rulemma {version}" not in txt:
+                errors.append(f"assets/benchmark-{theme}.svg missing current version 'rulemma {version}'")
+            for m in re.finditer(r"rulemma\s+v?(\d+\.\d+\.\d+)", txt):
+                if m.group(1) != version:
+                    errors.append(
+                        f"assets/benchmark-{theme}.svg contains stale version {m.group(0)!r} (expected {version!r})"
+                    )
+
+        pipe_svg_path = assets_dir / f"pipeline-{theme}.svg"
+        if pipe_svg_path.is_file():
+            txt = pipe_svg_path.read_text(encoding="utf-8")
+            if f"rulemma {vtag}" not in txt:
+                errors.append(f"assets/pipeline-{theme}.svg missing current version 'rulemma {vtag}'")
+            for m in re.finditer(r"rulemma\s+v?(\d+\.\d+\.\d+)", txt):
+                if m.group(1) != version:
+                    errors.append(
+                        f"assets/pipeline-{theme}.svg contains stale version {m.group(0)!r} (expected {version!r})"
+                    )
+
+        evo_svg_path = assets_dir / f"version-evolution-{theme}.svg"
+        if evo_svg_path.is_file():
+            txt = evo_svg_path.read_text(encoding="utf-8")
+            if f"v0.2.0 → {vtag}" not in txt:
+                errors.append(
+                    f"assets/version-evolution-{theme}.svg does not reach current version 'v0.2.0 → {vtag}'"
+                )
+
+
+def check_stale_version_mentions(version: str, errors: list[str]) -> None:
+    """Catch forgotten old version numbers in README.md and js/README.md active sections."""
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    # Every 'rulemma X.Y.Z' in README.md refers to the current release (historical entries use 'v0.2.0' etc.)
+    for m in re.finditer(r"\brulemma\s+(\d+\.\d+\.\d+)\b", readme):
+        if m.group(1) != version:
+            errors.append(
+                f"README.md contains stale version reference {m.group(0)!r} (expected 'rulemma {version}')"
+            )
+    # Release badge and evolution heading must point to current version
+    if f"release-v{version}-" not in readme:
+        errors.append(f"README.md release badge missing 'release-v{version}-'")
+    if f"Динамика версий (v0.2.0 → v{version})" not in readme:
+        errors.append(f"README.md evolution heading missing 'Динамика версий (v0.2.0 → v{version})'")
+
+    js_readme_path = ROOT / "js/README.md"
+    if js_readme_path.is_file():
+        js_readme = js_readme_path.read_text(encoding="utf-8")
+        for m in re.finditer(r"\b(?:rulemma\s+|npm-v)v?(\d+\.\d+\.\d+)\b", js_readme):
+            if m.group(1) != version:
+                errors.append(
+                    f"js/README.md contains stale version reference {m.group(0)!r} (expected {version!r})"
+                )
 
 
 def check_changelog(version: str, errors: list[str]) -> None:
@@ -272,6 +429,9 @@ def main() -> int:
     check_manifest_and_readme_counts(errors)
     check_backlinks_and_platform_docs(version, errors)
     check_benchmarks_sync(version, errors)
+    check_js_benchmark_sync(version, errors)
+    check_svg_charts_sync(version, errors)
+    check_stale_version_mentions(version, errors)
     check_changelog(version, errors)
     check_repo_hygiene(errors)
 
@@ -283,7 +443,7 @@ def main() -> int:
 
     print(
         f"[release-check] OK: version={version}, abi={abi}, dict_schema={schema}, "
-        "manifest/README/CHANGELOG/benchmarks/hygiene verified"
+        "manifest/README/CHANGELOG/benchmarks(Py+JS)/6-SVGs/backlinks/hygiene verified"
     )
     return 0
 
