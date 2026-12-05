@@ -28,10 +28,10 @@ func (l *Lemmatizer) inferMorphBits(word string) (uint32, bool) {
 //  2. Reverse paradigm lookup for OOV inflected noun forms of dictionary lemmas in paradigms.tsv.gz
 //     (e.g. "налогоплательщика" -> "налогоплательщик", "вандалами" -> "вандал", "мэру" -> "мэр");
 //  3. Regular superlative adjective endings on -ш- (высшим, лучшего, крупнейших);
-//  4. Compound/prefixed Cyrillic words whose known tail (>= 5 runes, e.g. поддержкой in господдержкой)
+//  4. Unambiguous Russian reflexive/infinitive/gerund OOV verb endings (-ться, -лась, -ется, -овать, -вшись);
+//  5. Compound/prefixed Cyrillic words whose known tail (>= 5 runes, e.g. поддержкой in господдержкой)
 //     exists as NOUN/ADJF/PRTF in morph.tsv.gz (excluding feminine past-tense verbs like "закрыла");
-//  5. Productive OOV noun paradigms (guarded against past-tense verbs and masc/neut genitives);
-//  6. Unambiguous Russian reflexive/infinitive/gerund OOV verb endings (-ться, -лась, -ется, -овать, -вшись).
+//  6. Productive OOV noun paradigms (guarded against past-tense verbs and masc/neut genitives).
 func (l *Lemmatizer) inferMorphFull(word string) (uint32, string, []Candidate, bool) {
 	w := normYo(strings.Trim(strings.ToLower(word), "-"))
 	if w == "" {
@@ -63,13 +63,13 @@ func (l *Lemmatizer) inferMorphFull(word string) (uint32, string, []Candidate, b
 	if bits, ok := l.inferSuperlativeAdj(w); ok {
 		return bits, "", nil, true
 	}
+	if bits, ok := inferUnambigVerb(w); ok {
+		return bits, "", nil, true
+	}
 	if bits, ok := l.inferFromCompoundTail(w); ok {
 		return bits, "", nil, true
 	}
 	if bits, ok := l.inferFromProductive(word, w); ok {
-		return bits, "", nil, true
-	}
-	if bits, ok := inferUnambigVerb(w); ok {
 		return bits, "", nil, true
 	}
 	return 0, "", nil, false
@@ -187,7 +187,7 @@ func inferUnambigVerb(w string) (uint32, bool) {
 	if strings.ContainsRune(w, '-') {
 		return 0, false
 	}
-	n := len([]rune(w))
+	n := utf8.RuneCountInString(w)
 	if n < 6 {
 		return 0, false
 	}

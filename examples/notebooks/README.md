@@ -1,5 +1,7 @@
 # Jupyter-тетрадки с HTTP API `rulemma.ru`
 
+[Официальный сайт rulemma.ru](https://rulemma.ru/) · [Попробовать в браузере (WASM)](https://rulemma.ru/tools/) · [Документация HTTP API](https://rulemma.ru/api/) · [Все примеры](../README.md)
+
 Готовые интерактивные тетрадки для Google Colab и локального Jupyter. Не нужно устанавливать Go, собирать нативную библиотеку или ставить сторонние pip-пакеты — все запросы к `https://rulemma.ru/v1` работают через стандартную библиотеку Python (`urllib.request`).
 
 ### Регистрация и бесплатный API-ключ

@@ -229,10 +229,48 @@ def check_repo_hygiene(errors: list[str]) -> None:
             errors.append(f"Local absolute path leak in {rel}: {m.group(0)!r}")
 
 
+def check_backlinks_and_platform_docs(version: str, errors: list[str]) -> None:
+    """Verify every public README and package manifest has a backlink to https://rulemma.ru/
+    and stays synchronized with current version and dictionary counts."""
+    manifest = json.loads((ROOT / "data/manifest.json").read_text(encoding="utf-8"))
+    counts = manifest.get("counts", {})
+    required_backlink_files = (
+        "README.md",
+        "pyproject.toml",
+        "js/README.md",
+        "js/package.json",
+        "packaging/conda-forge/recipe.yaml",
+        "examples/README.md",
+        "examples/notebooks/README.md",
+    )
+    for rel in required_backlink_files:
+        p = ROOT / rel
+        if not p.is_file():
+            continue
+        text = p.read_text(encoding="utf-8")
+        if "https://rulemma.ru/" not in text:
+            errors.append(f"{rel} missing required backlink to 'https://rulemma.ru/'")
+
+    js_readme_path = ROOT / "js/README.md"
+    if js_readme_path.is_file():
+        js_readme = js_readme_path.read_text(encoding="utf-8")
+        if version and f"v{version}" not in js_readme:
+            errors.append(f"js/README.md missing current version badge 'v{version}'")
+        dict_ver = manifest.get("dict_version", "")
+        if dict_ver and dict_ver not in js_readme:
+            errors.append(f"js/README.md missing current dict_version {dict_ver!r}")
+        for key in ("lemmas", "adj_forms", "morph", "paradigms"):
+            if key in counts:
+                formatted = fmt_int(counts[key])
+                if formatted not in js_readme:
+                    errors.append(f"js/README.md missing manifest count {key}={formatted}")
+
+
 def main() -> int:
     errors: list[str] = []
     version, abi, schema = check_versions(errors)
     check_manifest_and_readme_counts(errors)
+    check_backlinks_and_platform_docs(version, errors)
     check_benchmarks_sync(version, errors)
     check_changelog(version, errors)
     check_repo_hygiene(errors)

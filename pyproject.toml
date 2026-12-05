@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "rulemma"
-version = "0.6.5"
-description = "Быстрый лемматизатор русского языка и e-commerce запросов на Go с нативными Python-биндингами (CGO), дедупликацией ключей, морфоанализом и склонением"
+version = "0.6.6"
+description = "Быстрый словарный лемматизатор русского языка и коммерческих запросов на Go с нативными Python-биндингами (CGO), дедупликацией ключей, морфоанализом и склонением — https://rulemma.ru/"
 readme = {file = "README.md", content-type = "text/markdown"}
 license = "MIT"
 license-files = ["LICENSE", "THIRD_PARTY_LICENSES"]
@@ -35,6 +35,8 @@ classifiers = [
 
 [project.urls]
 Homepage = "https://rulemma.ru/"
+Documentation = "https://rulemma.ru/api/"
+"Online Demo" = "https://rulemma.ru/tools/"
 Repository = "https://github.com/DimaKorshikov/rulemma"
 Changelog = "https://github.com/DimaKorshikov/rulemma/blob/main/CHANGELOG.md"
 Issues = "https://github.com/DimaKorshikov/rulemma/issues"

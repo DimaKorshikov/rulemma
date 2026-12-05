@@ -745,3 +745,47 @@ test("v0.6.5 adj_noun audit fixes and general-language declension", async () => 
     lem.close();
   }
 });
+
+test("v0.6.6 hyphenated alphanumeric code guard and feedback lexicon", async () => {
+  const lem = await createRuLemma({ tables: "full" });
+  try {
+    for (const code of ["ел-11м-15", "ту-154", "те-100", "та-20", "ем-5", "100-ту"]) {
+      assert.equal(lem.word(code), code, code);
+    }
+    assert.equal(lem.lemmatize("реле контроля фаз ЕЛ-11М-15"), "реле контроль фаза ел-11м-15");
+    assert.equal(lem.word("3-комнатной"), "3-комнатный");
+    assert.equal(lem.word("5-литровые"), "5-литровый");
+    assert.equal(lem.word("штабелеры"), "штабелер");
+    assert.equal(lem.word("штабелера"), "штабелер");
+    assert.equal(lem.word("ортониксии"), "ортониксия");
+    assert.equal(lem.word("никах"), "никах");
+    assert.equal(lem.word("никаха"), "никах");
+    assert.equal(lem.analyze("никах").is_homonym, true);
+    assert.equal(lem.agreeNumber(5, "штабелер"), "5 штабелеров");
+    assert.equal(lem.word("пейнтбольная"), "пейнтбольный");
+    assert.equal(lem.word("пейнтбольного"), "пейнтбольный");
+    assert.equal(lem.word("уходовая"), "уходовый");
+    assert.equal(lem.word("йогуртовая"), "йогуртовый");
+    assert.equal(lem.word("нюдовое"), "нюдовый");
+    assert.equal(lem.word("легкосплавная"), "легкосплавный");
+    assert.equal(lem.word("термоклеевая"), "термоклеевой");
+    assert.deepEqual(lem.agreeAdjective("пейнтбольный", "маска"), { result: "пейнтбольная", changed: true });
+    for (const inf of ["намотать", "перемотать", "переснимать", "отсоединить", "полистать", "недостать", "присесть", "подсесть", "пересесть", "переклеить", "прикрутить", "прогреть", "сплести", "довезти", "сберечь"]) {
+      const a = lem.analyze(inf);
+      assert.equal(a.known, true, inf);
+      assert.equal(Boolean(a.inferred), false, inf);
+      assert.equal(a.pos, "INFN", inf);
+      assert.equal(Boolean(a.has_noun), false, inf);
+      assert.equal(lem.prepGoverns("о", inf), false, inf);
+    }
+    for (const nonInf of ["срасти", "разрасти", "провозвести", "предвести", "сгусти", "пажить", "сыромять", "хохлать", "скопыть", "исполать", "заметь", "подстать"]) {
+      assert.notEqual(lem.analyze(nonInf).pos, "INFN", nonInf);
+    }
+    assert.equal(lem.analyze("стеклонить").pos, "NOUN");
+    assert.equal(lem.analyze("автокровать").pos, "NOUN");
+    assert.deepEqual(lem.inflect("электропечь", "loct", "sing"), { result: "электропечи", changed: true });
+    assert.equal(lem.prepGoverns("о", "электропечи"), true);
+  } finally {
+    lem.close();
+  }
+});

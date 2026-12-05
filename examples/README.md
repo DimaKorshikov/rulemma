@@ -1,5 +1,7 @@
 # Примеры использования `rulemma`
 
+[Официальный сайт rulemma.ru](https://rulemma.ru/) · [Попробовать в браузере (WASM)](https://rulemma.ru/tools/) · [Документация HTTP API](https://rulemma.ru/api/) · [Главный README](../README.md)
+
 В папке собраны два формата примеров:
 
 1. **Jupyter-тетрадки с облачным HTTP API `rulemma.ru`** ([`notebooks/`](notebooks/README.md)) — запускаются в Google Colab или локальном Jupyter без установки Go и без сборки `librulemma.so`. Бесплатный API-ключ выпускается в личном кабинете [rulemma.ru/account/](https://rulemma.ru/account/) (базовые примеры работают и без ключа через песочницу `/v1/sandbox/test`).
@@ -32,8 +34,8 @@
 | [`02_lemmatization_vs_stemming`](02_lemmatization_vs_stemming/) | Python | Разница между словарными леммами `rulemma` и усечёнными основами стеммера |
 | [`03_batch_million_tsv`](03_batch_million_tsv/) | Python + CLI | Пакетная обработка `100 000` запросов в горутинах Go без GIL + потоковый CLI `tsv` |
 | [`04_pymorphy3_migration`](04_pymorphy3_migration/) | Python | Миграция с `pymorphy2/3`: разбор 18+ проблемных слов (бренды, омонимы, единицы, причастия) |
-| [`05_go_and_cli_pipeline`](05_go_and_cli_pipeline/) | Go + Bash | Параллельный Go-конвейер (`rulemma/embedded`) и stdin/stdout пайплайн CLI |
-| [`06_text_preprocessing`](06_text_preprocessing/) | Python | Чистый препроцессинг русского текста (`normalize_phrase`, `keep_yo`, токены, леммы) |
+| [`05_go_and_cli_pipeline`](05_go_and_cli_pipeline/) | Go + Bash | Параллельный Go-конвейер (`rulemma/embedded`) и потоковая обработка через CLI (`stdin`/`stdout`) |
+| [`06_text_preprocessing`](06_text_preprocessing/) | Python | Чистая предварительная обработка русского текста (`normalize_phrase`, `keep_yo`, токены, леммы) |
 | [`07_custom_stopwords`](07_custom_stopwords/) | Python + Go | Пользовательские стоп-слова в `lemma_key`, `semantic_key` и батчах |
 | [`08_frequency_and_ngrams`](08_frequency_and_ngrams/) | Python | Частотный словарь лемм, водность/тошнота и биграммы/триграммы текста |
 | [`09_query_dedup_clustering`](09_query_dedup_clustering/) | Python | Дедупликация поисковых запросов (`lemma_key`, `semantic_key`) и сопоставление с тегами |
@@ -41,5 +43,5 @@
 | [`11_seo_title_builder`](11_seo_title_builder/) | Python + Go | Согласование прилагательных/причастий и сборка SEO-названий (`BuildSEOName`) |
 | [`12_tfidf_with_rulemma`](12_tfidf_with_rulemma/) | Python | Подготовка корпуса через `lemmatize_batch` и расчёт TF-IDF (с рецептом для `scikit-learn`) |
 | [`13_technical_morph_inflect`](13_technical_morph_inflect/) | Python | Профиль технических токенов (`v0.3`), связки предлогов, морфоанализ (`analyze`/`prep_governs`) и склонение (`inflect_phrase`/`agree_number`) |
-| [`14_contrastive_key_modes`](14_contrastive_key_modes/) | Python | Сравнение 6 режимов ключей на 50 контрастных парах (recall vs ложные склейки, выбор режима для поиска и авто-склейки) |
+| [`14_contrastive_key_modes`](14_contrastive_key_modes/) | Python | Сравнение 6 режимов ключей на 50 контрастных парах (полнота склеек против ложных совпадений, выбор режима для поиска и автоматической склейки) |
 | [`15_modern_russian_2026`](15_modern_russian_2026/) | Python | Живой современный русский 2018–2026 (`v0.4.3`): сленг, видео/стриминг, ИИ/IT и повседневная речь в лемматизации, морфоанализе, склонении и согласовании с числами |

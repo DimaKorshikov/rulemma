@@ -2,7 +2,7 @@ package rulemma
 
 const (
 	// Version is the semantic version of the rulemma library.
-	Version = "0.6.5"
+	Version = "0.6.6"
 
 	// ABIVersion is the C-ABI contract version exported by capi/librulemma.
 	// It is only incremented on breaking C-ABI changes.

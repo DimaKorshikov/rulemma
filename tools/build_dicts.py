@@ -998,6 +998,7 @@ MODERN_PRESERVE_OC_ALT_LEMMAS: frozenset[str] = frozenset({
     "гальваника",
     "кракелюр",
     "муром",
+    "никах",
 })
 
 # Forms where an explicit secondary candidate (lemma, POS, gender, case_mask6) must be exposed
@@ -1634,6 +1635,51 @@ def supplement_yo_ambig_adj_forms(
                     if alt_gender_entry:
                         alt_gender_map[form] = alt_gender_entry
                 added += 1
+    return added
+
+
+def supplement_unambig_oc_infinitives(
+    morph_map: dict[str, int],
+    clean_lemmas: dict[str, str],
+    morph: pymorphy3.MorphAnalyzer,
+) -> int:
+    """Materialize strictly unambiguous pure-OpenCorpora INFN forms (not covered by reflexive
+    -ться/-тись/-чься or productive -овать/-евать/-ировать runtime rules) directly in morph_map.
+    Guarantees 100% dictionary-verified INFN recognition for Russian infinitives like 'намотать',
+    'перемотать', 'сплести', 'присесть', 'полистать', 'недостать', 'переснимать', 'отсоединить'
+    with zero false positives on imperatives ('срасти', 'провозвести', 'хохлать') or nouns ('пажить').
+    """
+    added = 0
+    seen: set[str] = set()
+    bad_tags = ("Arch", "Infr", "Slng", "Dist", "Erro")
+    d = morph.dictionary
+    for raw_word, (pid, idx) in d.words.iteritems():
+        if "-" in raw_word or len(raw_word) < 4:
+            continue
+        if not (raw_word.endswith("ть") or raw_word.endswith("ти") or raw_word.endswith("чь")):
+            continue
+        if raw_word.endswith(("ться", "тись", "чься", "овать", "евать", "ировать")):
+            continue
+        w = norm_yo(raw_word.lower())
+        if w in seen or w in morph_map or not CYR_WORD_RE.fullmatch(w):
+            continue
+        if clean_lemmas.get(w, w) != w:
+            continue
+        tag0 = str(d.build_tag_info(pid, idx))
+        if not tag0.startswith("INFN") or any(b in tag0 for b in bad_tags):
+            continue
+        seen.add(w)
+        # Verify via full morph.parse(w) (covers both е and ё dictionary spellings) that EVERY
+        # pure OpenCorpora dictionary parse of w is INFN with at least one standard parse.
+        known = [p for p in morph.parse(w) if has_pure_dict_parse(p)]
+        if not known or not all(p.tag.POS == "INFN" for p in known):
+            continue
+        has_standard = any(not any(b in p.tag for b in bad_tags) for p in known)
+        if not has_standard:
+            continue
+        yf = _compute_yo_flags(known, has_standard)
+        morph_map[w] = POS_CODES["INFN"] | FLAG_HAS_VERB | yf
+        added += 1
     return added
 
 
@@ -2408,6 +2454,50 @@ def main() -> None:
                 break
     stats["fix_adj_vs_surname"] = adj_surn_fixed
 
+    # (g3) v0.6.6: Repair OOV adjectives hijacked to stressed -ой by pymorphy3 UnknownPrefixAnalyzer:
+    #      1) *-овое / *-евое parsed as NOUN loct of "вой" (нюдовое->нюдовой, денимовое->денимовой,
+    #         купровое->купровой, шипровое->шипровой, удовое->удовой, тафтовое->тафтовой);
+    #      2) oblique/feminine/plural forms mapped to an unattested -ой lemma (пейнтбольная->пейнтбольной,
+    #         орбибольная->орбибольной, легкосплавная->легкосплавной, бэушные->бэушной, спотовые->спотовой)
+    #         when the matching -ый lemma is directly attested as a self-lemma in clean_lemmas.
+    #      Real -ой compounds (термоклеевая->термоклеевой, светошумовая->светошумовой, укрывное->укрывной,
+    #      тяжелобольных->тяжелобольной) remain intact.
+    oov_unknown_prefix_oy_fixed = 0
+    replaced_oy_lemmas: dict[str, str] = {}
+    prefer_oy_vals = set(PREFER_OY_ADJS.values())
+    oy_adj_endings = ("ая", "ое", "ые", "ого", "ую", "ых", "ым", "ыми", "ому", "ом")
+    for w in sorted(clean_lemmas):
+        if w in hard_protected or "-" in w or oc_known(w):
+            continue
+        lm = clean_lemmas[w]
+        if lm == w or not lm.endswith("ой") or len(lm) < 6 or lm in prefer_oy_vals:
+            continue
+        if not w.endswith(oy_adj_endings):
+            continue
+        ps = morph.parse(w)
+        if not ps or is_in_opencorpora(ps[0]):
+            continue
+        if not any(u[0].__class__.__name__ == "UnknownPrefixAnalyzer" for u in ps[0].methods_stack):
+            continue
+        cand_yy = lm[:-2] + "ый"
+        if (
+            ps[0].tag.POS == "NOUN"
+            and "loct" in ps[0].tag
+            and lm == w[:-1] + "й"
+            and w.endswith(("овое", "евое"))
+            and w != "кожевое"
+            and len(w) >= 7
+        ):
+            clean_lemmas[w] = cand_yy
+            clean_lemmas.setdefault(cand_yy, cand_yy)
+            replaced_oy_lemmas[lm] = cand_yy
+            oov_unknown_prefix_oy_fixed += 1
+        elif clean_lemmas.get(cand_yy) == cand_yy and lm not in clean_lemmas and not oc_known(lm):
+            clean_lemmas[w] = cand_yy
+            replaced_oy_lemmas[lm] = cand_yy
+            oov_unknown_prefix_oy_fixed += 1
+    stats["fix_oov_unknown_prefix_oy"] = oov_unknown_prefix_oy_fixed
+
     # (h) v0.4.3: Merge curated modern Russian lexicon (2018-2026) across lemmas & adj_forms.
     #     Priority inside modern layer: invariables -> nouns -> adjectives -> verbs.
     #     Never overwrites real OpenCorpora entries except explicit MODERN_OC_FORCE_FORMS.
@@ -2448,11 +2538,32 @@ def main() -> None:
         clean_adj[f"{lm}|femn|sing"] = a_forms[6]
         clean_adj[f"{lm}|neut|sing"] = a_forms[12]
         clean_adj[f"{lm}||plur"] = a_forms[18]
+        if lm.endswith("ый"):
+            replaced_oy_lemmas[lm[:-2] + "ой"] = lm
     for vspec in modern_lex.MODERN_VERBS:
         for f in sorted(modern_lex.conjugate_modern_verb(vspec)):
             register_modern(f, vspec.lemma)
     stats["modern_ru_added"] = modern_added
     stats["modern_ru_updated"] = modern_updated
+
+    # Prune ghost -ой entries from clean_adj when all their forms were migrated to -ый in (g3)/(h).
+    if replaced_oy_lemmas:
+        live_lemmas = set(clean_lemmas.values())
+        pruned_oy_adj = 0
+        for old_oy, new_yy in replaced_oy_lemmas.items():
+            if old_oy in live_lemmas or oc_known(old_oy):
+                continue
+            for suffix in ("masc|sing", "femn|sing", "neut|sing", "|plur"):
+                old_k = f"{old_oy}|{suffix}"
+                form_val = clean_adj.pop(old_k, None)
+                if form_val is not None:
+                    pruned_oy_adj += 1
+                    new_k = f"{new_yy}|{suffix}"
+                    if suffix == "masc|sing":
+                        clean_adj.setdefault(new_k, new_yy)
+                    else:
+                        clean_adj.setdefault(new_k, form_val)
+        stats["prune_ghost_oy_adj_forms"] = pruned_oy_adj
 
     # (d) Ensure every known canonical target lemma (e.g. выдача from выдачи->выдача) is self-present in clean_lemmas
     #     so dictionary-verified suffix fallback & paradigm inference can match its unseen oblique forms (выдачей->выдача).
@@ -2611,6 +2722,10 @@ def main() -> None:
 
     yo_suppl = supplement_yo_ambig_adj_forms(morph_map, alt_map, alt_gender_map, paradigms_list, paradigm_words, morph)
     print(f"[build] Supplemented {yo_suppl:,} inflected е/ё homograph forms into morph.tsv.gz (morph={len(morph_map):,}, alt_lemmas={len(alt_map):,})", flush=True)
+
+    infn_suppl = supplement_unambig_oc_infinitives(morph_map, clean_lemmas, morph)
+    stats["supplement_unambig_oc_infn"] = infn_suppl
+    print(f"[build] Supplemented {infn_suppl:,} unambiguous OpenCorpora INFN forms into morph.tsv.gz (morph={len(morph_map):,})", flush=True)
 
     # Save compact .tsv.gz files
     DATA_DIR.mkdir(parents=True, exist_ok=True)

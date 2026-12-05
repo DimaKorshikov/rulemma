@@ -1,8 +1,32 @@
-# rulemma (JavaScript / TypeScript + WebAssembly)
+<div align="center">
 
-Быстрый словарный движок морфологии русского языка на базе Go WebAssembly для **Node.js 18+**, браузеров и Web Workers — без внешних зависимостей, без `node-gyp` и без вызова сторонних консольных утилит.
+<h1>rulemma</h1>
 
-Поведение, словари (`226 326` словоформ, `74 451` форма прилагательных, `140 320` морфологических записей, `46 194` записи парадигм склонения) и контрольный отпечаток `fingerprint()` полностью совпадают с Go-ядром и Python-пакетом `rulemma`.
+<p>Словарный лемматизатор, компактный морфоанализатор и движок склонения русского языка<br />
+JavaScript / TypeScript + Go WebAssembly (Node.js 18+, браузеры и Web Workers)</p>
+
+<p>
+  <a href="https://rulemma.ru/"><img src="https://img.shields.io/badge/website-rulemma.ru-C46542?style=flat-square" alt="Website rulemma.ru" /></a>
+  <a href="https://www.npmjs.com/package/rulemma"><img src="https://img.shields.io/badge/npm-v0.6.6-4E7B99?style=flat-square" alt="npm v0.6.6" /></a>
+  <a href="https://nodejs.org/"><img src="https://img.shields.io/badge/Node.js-18%2B-4F7D63?style=flat-square" alt="Node.js 18+" /></a>
+  <a href="https://github.com/DimaKorshikov/rulemma/blob/main/LICENSE"><img src="https://img.shields.io/badge/License-MIT-2E3538?style=flat-square" alt="License MIT" /></a>
+</p>
+
+<p>
+  <a href="https://rulemma.ru/">Официальный сайт rulemma.ru</a> ·
+  <a href="https://rulemma.ru/tools/">Попробовать в браузере (WASM)</a> ·
+  <a href="https://rulemma.ru/api/">HTTP API</a> ·
+  <a href="https://github.com/DimaKorshikov/rulemma">GitHub</a> ·
+  <a href="https://github.com/DimaKorshikov/rulemma/blob/main/CHANGELOG.md">Changelog</a>
+</p>
+
+</div>
+
+---
+
+Быстрый словарный движок морфологии русского языка на базе Go WebAssembly для **Node.js 18+**, браузеров и Web Workers — без внешних зависимостей, без `node-gyp` и без вызова сторонних консольных программ.
+
+Поведение, открытые словари (`dict_version: 2026.12.8`: `238 253` словоформы, `74 396` форм прилагательных, `167 116` морфологических записей, `46 232` записи парадигм склонения) и контрольный отпечаток `fingerprint()` полностью совпадают с Go-ядром и Python-пакетом [rulemma](https://rulemma.ru/).
 
 ## Установка
 
@@ -10,7 +34,7 @@
 npm install rulemma
 ```
 
-В состав пакета уже входят скомпилированный `wasm/rulemma-thin.wasm`, соответствующий ему `wasm/wasm_exec.js` и открытые словари `data/*.tsv.gz` — в Node.js библиотека работает офлайн сразу после установки.
+В состав пакета уже входят скомпилированный `wasm/rulemma-thin.wasm`, соответствующий ему `wasm/wasm_exec.js` и открытые словари `data/*.tsv.gz` — в Node.js библиотека готова к работе без подключения к интернету сразу после установки.
 
 ## Быстрый старт (Node.js ESM и CommonJS)
 
@@ -50,7 +74,7 @@ try {
 }
 ```
 
-Поддерживается также подключение через `require("rulemma")` (CommonJS) и автоматическое освобождение через `using lem = await createRuLemma()` (Node.js 22+).
+Поддерживается также подключение через `require("rulemma")` (CommonJS) и автоматическое освобождение ресурсов через `using lem = await createRuLemma()` (Node.js 22+).
 
 ## Несколько независимых экземпляров и свои правки (`withOverrides`)
 
@@ -91,6 +115,8 @@ await lem.loadTableFromUrl("paradigms.tsv.gz", "/assets/data/paradigms.tsv.gz");
 - **Склонение и согласование:** `inflect`, `inflectAdj`, `inflectPhrase`, `allForms`, `agreeNumber`, `agreeAdjective`, `preposition`, `buildSeoName`.
 - **Управление и воспроизводимость:** `withOverrides`, `loadTable`, `loadTableFromUrl`, `stats`, `versionInfo`, `manifest`, `fingerprint`, `close`.
 
-## Лицензия
+## Ссылки и лицензия
+
+Официальный сайт проекта: [rulemma.ru](https://rulemma.ru/) · Онлайн-инструменты в браузере: [rulemma.ru/tools/](https://rulemma.ru/tools/) · Документация HTTP API: [rulemma.ru/api/](https://rulemma.ru/api/) · Исходный код: [GitHub](https://github.com/DimaKorshikov/rulemma).
 
 Исходный код распространяется под лицензией MIT (`LICENSE`). Сведения о лицензиях словарей и сторонних компонентов приведены в `THIRD_PARTY_LICENSES`.

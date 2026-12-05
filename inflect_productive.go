@@ -301,6 +301,11 @@ func (l *Lemmatizer) splitInterfixCompoundNoun(low string, ps *paradigmStore) (p
 		}
 	}
 	known := l.IsKnown(low)
+	if !known {
+		if _, isVerb := inferUnambigVerb(low); isVerb {
+			return "", "", paradigmRef{}, false
+		}
+	}
 	lm := ""
 	if known {
 		lm = l.Word(low)
@@ -324,7 +329,10 @@ func (l *Lemmatizer) splitInterfixCompoundNoun(low string, ps *paradigmStore) (p
 			continue
 		}
 		if tBits, hasT := l.lookupMorphBits(tailPart); hasT {
-			if (tBits&morphPOSMask) != 1 && (tBits&morphFlagHasNoun) == 0 {
+			tPos := tBits & morphPOSMask
+			// Reject tails whose primary POS is VERB/INFN (e.g. "стать" in "нед"+"о"+"стать")
+			// even if they carry a secondary HasNoun homonym bit.
+			if tPos == 5 || tPos == 6 || (tPos != 1 && (tBits&morphFlagHasNoun) == 0) {
 				continue
 			}
 		}
@@ -341,6 +349,14 @@ func (l *Lemmatizer) splitInterfixCompoundNoun(low string, ps *paradigmStore) (p
 		// genitive tail ("рила" -> "рил"), while allowing true compound nouns with a canonical
 		// feminine -ла head ("электропила", "бензопила", "биокапсула").
 		if looksLikePastFemVerb(low) && (tailPart != tLm || ((tRef.flags&pfGenderMask)>>pfGenderShift) != 2) {
+			continue
+		}
+		// Reject OOV infinitives accidentally matching archaic/short 4-rune -ть tails via -о-/-е-
+		// (e.g. "намотать" = "нам"+"о"+"тать", "перемотать" = "перем"+"о"+"тать", "переметать"),
+		// while preserving true compound nouns with productive -ть heads ("стеклонить", "электросеть",
+		// "фотопечать", "видеопамять", "автокровать").
+		if strings.HasSuffix(tailPart, "ть") && len([]rune(tailPart)) <= 4 &&
+			tailPart != "нить" && tailPart != "сеть" && tailPart != "путь" {
 			continue
 		}
 		// Avoid inheriting Sgtm from abstract action nouns onto countable appliance compounds
@@ -458,6 +474,11 @@ func (l *Lemmatizer) inferProductiveNoun(orig, low string) (productiveNounMeta, 
 		}
 	}
 
+	if !hasDictNoun {
+		if _, isVerb := inferUnambigVerb(low); isVerb {
+			return productiveNounMeta{}, false
+		}
+	}
 	runes := []rune(lm)
 	n := len(runes)
 	if n < 4 {

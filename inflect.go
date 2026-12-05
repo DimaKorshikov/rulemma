@@ -536,6 +536,11 @@ func (l *Lemmatizer) splitCompoundPrefixNoun(low string, ps *paradigmStore) (pre
 		}
 	}
 	known := l.IsKnown(low)
+	if !known {
+		if _, isVerb := inferUnambigVerb(low); isVerb {
+			return "", "", paradigmRef{}, false
+		}
+	}
 	lm := ""
 	if known {
 		lm = l.Word(low)
@@ -563,7 +568,10 @@ func (l *Lemmatizer) splitCompoundPrefixNoun(low string, ps *paradigmStore) (pre
 				continue
 			}
 			if tBits, hasT := l.lookupMorphBits(tailPart); hasT {
-				if (tBits&morphPOSMask) != 1 && (tBits&morphFlagHasNoun) == 0 {
+				tPos := tBits & morphPOSMask
+				// Reject tails whose primary POS is VERB/INFN (e.g. "стать" in "поли"+"стать")
+				// even if they carry a secondary HasNoun homonym bit.
+				if tPos == 5 || tPos == 6 || (tPos != 1 && (tBits&morphFlagHasNoun) == 0) {
 					continue
 				}
 			}

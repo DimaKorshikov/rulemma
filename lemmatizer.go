@@ -1020,10 +1020,25 @@ func (l *Lemmatizer) LookupWord(word string) (string, string) {
 				return wn, SourceOOV
 			}
 		}
+		hasDigitPart := false
+		for _, p := range parts {
+			if hasASCIIDigit(p) {
+				hasDigitPart = true
+				break
+			}
+		}
 		changed := false
 		lastIdx := len(parts) - 1
 		for i, p := range parts {
 			if p == "" {
+				continue
+			}
+			// Protect alphanumeric model/series codes with short 1..3-char prefixes/suffixes
+			// ("ел-11м-15", "ту-154", "те-100", "та-20", "ем-5", "100-ту", "виз-15") from
+			// lemmatizing code tokens into Russian words ("есть-11м-15", "тот-154"), while still
+			// lemmatizing full inflected words attached to numbers ("3-комнатной" -> "3-комнатный",
+			// "5-литровые" -> "5-литровый", "дома-2" -> "дом-2").
+			if hasDigitPart && (hasASCIIDigit(p) || utf8.RuneCountInString(p) <= 3) {
 				continue
 			}
 			lp, _ := l.LookupWord(p)
@@ -1049,6 +1064,15 @@ func (l *Lemmatizer) LookupWord(word string) (string, string) {
 		}
 	}
 	return wn, SourceOOV
+}
+
+func hasASCIIDigit(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= '0' && s[i] <= '9' {
+			return true
+		}
+	}
+	return false
 }
 
 // Word returns the normalized lemma (ё -> е) for a single token.

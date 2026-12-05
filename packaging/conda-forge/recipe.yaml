@@ -5,7 +5,7 @@ schema_version: 1
 
 context:
   name: rulemma
-  version: "0.6.5"
+  version: "0.6.6"
 
 package:
   name: ${{ name|lower }}
@@ -62,6 +62,7 @@ tests:
 
 about:
   homepage: https://rulemma.ru/
+  documentation: https://rulemma.ru/api/
   repository: https://github.com/DimaKorshikov/rulemma
   summary: Fast Russian lemmatizer, query key normalizer, morphology analyzer, and inflector (Go CGO + Python)
   description: |
@@ -69,6 +70,7 @@ about:
     with zero-dependency native Python bindings (ctypes -> librulemma shared library).
     Provides lemmatization, lemma_key/semantic_key query deduplication, technical query normalization,
     morphological analysis, and phrase/number inflection.
+    Official website: https://rulemma.ru/ (browser WASM demo: https://rulemma.ru/tools/).
   license: MIT
   license_file:
     - LICENSE

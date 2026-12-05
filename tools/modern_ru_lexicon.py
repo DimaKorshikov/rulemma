@@ -134,6 +134,9 @@ MODERN_OC_FORCE_FORMS: frozenset[str] = frozenset({
     "муром", "мурома", "мурому", "муромом", "муроме",
     "лыжероллер", "лыжероллера", "лыжероллеру", "лыжероллером", "лыжероллере", "лыжероллеры", "лыжероллеров", "лыжероллерам", "лыжероллерами", "лыжероллерах",
     "эспадрилья", "эспадрильи", "эспадрилье", "эспадрилью", "эспадрильей", "эспадрилий", "эспадрильям", "эспадрильями", "эспадрильях",
+    # v0.6.6: warehouse/medical/cultural general-language declension fixes (штабелер, никах)
+    "штабелер", "штабелера", "штабелеру", "штабелером", "штабелере", "штабелеры", "штабелеров", "штабелерам", "штабелерами", "штабелерах",
+    "никах", "никаха", "никаху", "никахом", "никахе", "никахи", "никахов", "никахам", "никахами", "никахах",
 })
 
 
@@ -745,6 +748,10 @@ MODERN_NOUNS: tuple[ModernNounSpec, ...] = (
     ModernNounSpec("термовентилятор", "masc", force=True),
     ModernNounSpec("велосидение", "neut", gen_pl="велосидений", force=True),
     ModernNounSpec("велосиденье", "neut", gen_pl="велосидений", force=True),
+    # v0.6.6: general-language warehouse/medical/cultural nouns from live feedback
+    ModernNounSpec("штабелер", "masc", force=True),
+    ModernNounSpec("ортониксия", "femn", kind="sgtm", force=True),
+    ModernNounSpec("никах", "masc", force=True),
 )
 
 # --- 2. Modern Adjectives (full 26-slot declension + adj_forms agreement) ---
@@ -847,6 +854,17 @@ MODERN_ADJS: tuple[ModernAdjSpec, ...] = (
     ModernAdjSpec("антипробуксовочный", force=True),
     ModernAdjSpec("противобуксовочный", force=True),
     ModernAdjSpec("мусоросжигательный", force=True),
+    # v0.6.6: everyday & sports adjectives hijacked to -ой by pymorphy3 UnknownPrefixAnalyzer
+    ModernAdjSpec("пейнтбольный", force=True),
+    ModernAdjSpec("страйкбольный", force=True),
+    ModernAdjSpec("орбибольный", force=True),
+    ModernAdjSpec("уходовый", force=True),
+    ModernAdjSpec("йогуртовый", force=True),
+    ModernAdjSpec("придверный", force=True),
+    ModernAdjSpec("трехцветный", force=True),
+    ModernAdjSpec("эластановый", force=True),
+    ModernAdjSpec("легкосплавный", force=True),
+    ModernAdjSpec("бэушный", force=True),
 )
 
 # --- 3. Modern Verbs (regular Russian conjugation generator -> lemmas & morph) ---

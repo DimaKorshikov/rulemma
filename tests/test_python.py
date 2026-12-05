@@ -36,7 +36,7 @@ class TestRuLemmaPython(unittest.TestCase):
 
     def test_backend_version_and_abi(self) -> None:
         self.assertEqual(self.lem.backend, "native")
-        self.assertEqual(__version__, "0.6.5")
+        self.assertEqual(__version__, "0.6.6")
         self.assertEqual(self.lem.abi_version, 1)
         self.assertEqual(self.lem.library_version, __version__)
         st = self.lem.stats()
@@ -1015,8 +1015,8 @@ class TestRuLemmaPython(unittest.TestCase):
             require_manifest=True,
         ) as strict_lem:
             vi = strict_lem.version_info()
-            self.assertEqual(vi["package_version"], "0.6.5")
-            self.assertEqual(vi["library_version"], "0.6.5")
+            self.assertEqual(vi["package_version"], "0.6.6")
+            self.assertEqual(vi["library_version"], "0.6.6")
             self.assertEqual(vi["abi_version"], 1)
             self.assertEqual(len(vi["dict_sha256"]), 64)
             self.assertEqual(len(vi["overrides_sha256"]), 64)
@@ -1139,7 +1139,7 @@ class TestRuLemmaPython(unittest.TestCase):
         # P1-4: CLI fallback parity for version validation and arbitrary-option fingerprint()
         with RuLemma(prefer_native=False, min_version="0.5.0", strict_version=True, min_dict_version="2026.12.1") as cli_lem:
             self.assertEqual(cli_lem.backend, "cli")
-            self.assertEqual(cli_lem.library_version, "0.6.5")
+            self.assertEqual(cli_lem.library_version, "0.6.6")
             self.assertEqual(cli_lem.version_info()["dict_sha256"], self.lem.version_info()["dict_sha256"])
             self.assertEqual(cli_lem.version_info()["overrides_sha256"], self.lem.version_info()["overrides_sha256"])
             self.assertEqual(cli_lem.fingerprint(), self.lem.fingerprint())
@@ -1759,6 +1759,83 @@ class TestRuLemmaPython(unittest.TestCase):
             self.lem.inflect("гальванику", "nomn", "sing", lemma="гальваник", gender="masc"),
             ("гальваник", True),
         )
+
+    def test_v066_hyphenated_codes_and_feedback_lexicon(self) -> None:
+        for code in ("ел-11м-15", "ту-154", "те-100", "та-20", "ем-5", "100-ту", "виз-15"):
+            self.assertEqual(self.lem.word(code), code, code)
+        self.assertEqual(self.lem.lemmatize("реле контроля фаз ЕЛ-11М-15"), "реле контроль фаза ел-11м-15")
+        self.assertEqual(self.lem.word("3-комнатной"), "3-комнатный")
+        self.assertEqual(self.lem.word("5-литровые"), "5-литровый")
+        self.assertEqual(self.lem.word("дома-2"), "дом-2")
+        for form, want in (
+            ("штабелера", "штабелер"),
+            ("штабелеры", "штабелер"),
+            ("штабелере", "штабелер"),
+            ("ортониксии", "ортониксия"),
+            ("ортониксией", "ортониксия"),
+            ("никах", "никах"),
+            ("никаха", "никах"),
+            ("никахе", "никах"),
+            ("ник", "ник"),
+            ("пейнтбольная", "пейнтбольный"),
+            ("пейнтбольного", "пейнтбольный"),
+            ("страйкбольного", "страйкбольный"),
+            ("орбибольная", "орбибольный"),
+            ("уходовая", "уходовый"),
+            ("уходовые", "уходовый"),
+            ("йогуртовая", "йогуртовый"),
+            ("эластановая", "эластановый"),
+            ("легкосплавная", "легкосплавный"),
+            ("бэушные", "бэушный"),
+            ("придверная", "придверный"),
+            ("трехцветная", "трехцветный"),
+            ("нюдовое", "нюдовый"),
+            ("денимовое", "денимовый"),
+            ("термоклеевая", "термоклеевой"),
+            ("тяжелобольных", "тяжелобольной"),
+        ):
+            self.assertEqual(self.lem.word(form), want, form)
+        self.assertEqual(self.lem.agree_number(5, "штабелер"), "5 штабелеров")
+        self.assertEqual(self.lem.agree_number(5, "никах"), "5 никахов")
+        self.assertEqual(
+            self.lem.inflect("никах", "nomn", "sing", lemma="ник", gender="masc"),
+            ("ник", True),
+        )
+        self.assertEqual(self.lem.agree_adjective("пейнтбольный", "маска"), ("пейнтбольная", True))
+        self.assertEqual(self.lem.lookup_word("денимовый"), ("денимовый", "dict"))
+        for inf in (
+            "намотать", "перемотать", "отмотать", "переснимать", "отсоединить",
+            "полистать", "недостать", "присесть", "подсесть", "пересесть",
+            "переклеить", "прикрутить", "зачистить", "прогреть",
+            "сплести", "заплести", "довезти", "разжечь", "сберечь",
+        ):
+            info = self.lem.analyze(inf)
+            self.assertTrue(info["known"], inf)
+            self.assertFalse(info.get("inferred", False), inf)
+            self.assertEqual(info["pos"], "INFN", inf)
+            self.assertEqual(info.get("cases", []), [], inf)
+            self.assertFalse(info.get("has_noun", False), inf)
+            self.assertEqual(self.lem.inflect(inf, "gent", "sing"), (inf, False), inf)
+            self.assertFalse(self.lem.prep_governs("о", inf), inf)
+        for non_inf in (
+            "срасти", "разрасти", "провозвести", "предвести", "предвозвести", "сгусти", "загусти",
+            "пажить", "сыромять", "хохлать", "скопыть", "исполать", "заметь", "пометь", "ничуть", "подстать", "совести",
+        ):
+            self.assertNotEqual(self.lem.analyze(non_inf).get("pos"), "INFN", non_inf)
+        for noun, loct in (
+            ("стеклонить", "стеклонити"),
+            ("электросеть", "электросети"),
+            ("фотопечать", "фотопечати"),
+            ("видеопамять", "видеопамяти"),
+            ("автокровать", "автокровати"),
+            ("электропечь", "электропечи"),
+            ("износостойкость", "износостойкости"),
+        ):
+            info = self.lem.analyze(noun)
+            self.assertEqual(info["pos"], "NOUN", noun)
+            self.assertEqual(info["gender"], "femn", noun)
+            self.assertEqual(self.lem.inflect(noun, "loct", "sing"), (loct, True), noun)
+            self.assertTrue(self.lem.prep_governs("о", loct), loct)
 
     def test_batch_and_latency(self) -> None:
         batch = ["зимние кроссовки найк", "кроссовки на зиму найк", "спрей от комаров детский", "кофемашина хуавей"] * 2500
