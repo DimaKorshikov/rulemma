@@ -394,13 +394,72 @@ export class RuLemma {
     );
   }
 
+  #prepareStrictStringBatch(words, fnName) {
+    if (words == null || typeof words === "string" || typeof words[Symbol.iterator] !== "function") {
+      throw new TypeError(`${fnName}: words must be an iterable of strings`);
+    }
+    const arr = [];
+    let idx = 0;
+    for (const w of words) {
+      if (typeof w !== "string") {
+        throw new TypeError(`${fnName}: element ${idx} must be a string`);
+      }
+      if (w.indexOf("\0") !== -1) {
+        throw new RangeError(`${fnName}: element ${idx} must not contain NUL byte`);
+      }
+      if (typeof w.isWellFormed === "function") {
+        if (!w.isWellFormed()) {
+          throw new RangeError(`${fnName}: element ${idx} contains lone UTF-16 surrogate`);
+        }
+      } else {
+        for (let i = 0; i < w.length; i++) {
+          const code = w.charCodeAt(i);
+          if (code >= 0xd800 && code <= 0xdbff) {
+            const next = i + 1 < w.length ? w.charCodeAt(i + 1) : 0;
+            if (next >= 0xdc00 && next <= 0xdfff) {
+              i++;
+              continue;
+            }
+            throw new RangeError(`${fnName}: element ${idx} contains lone UTF-16 surrogate`);
+          }
+          if (code >= 0xdc00 && code <= 0xdfff) {
+            throw new RangeError(`${fnName}: element ${idx} contains lone UTF-16 surrogate`);
+          }
+        }
+      }
+      arr.push(w);
+      idx++;
+    }
+    return arr;
+  }
+
   analyze(word) {
     return this.#bridge.call(this.#ensureOpen(), "analyze", String(word));
+  }
+
+  analyzeBatch(words) {
+    const arr = this.#prepareStrictStringBatch(words, "analyzeBatch");
+    return this.#bridge.call(this.#ensureOpen(), "analyze_batch", JSON.stringify(arr));
   }
 
   wordCandidates(word) {
     const res = this.#bridge.call(this.#ensureOpen(), "word_candidates", String(word));
     return Array.isArray(res) ? res : [];
+  }
+
+  wordCandidatesBatch(words) {
+    const arr = this.#prepareStrictStringBatch(words, "wordCandidatesBatch");
+    const res = this.#bridge.call(this.#ensureOpen(), "word_candidates_batch", JSON.stringify(arr));
+    return Array.isArray(res) ? res.map((c) => (Array.isArray(c) ? c : [])) : [];
+  }
+
+  adjToNoun(word) {
+    return this.#bridge.call(this.#ensureOpen(), "adj_to_noun", String(word));
+  }
+
+  adjToNounBatch(words) {
+    const arr = this.#prepareStrictStringBatch(words, "adjToNounBatch");
+    return this.#bridge.call(this.#ensureOpen(), "adj_to_noun_batch", JSON.stringify(arr));
   }
 
   prepGoverns(prep, nextWord) {

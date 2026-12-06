@@ -331,6 +331,9 @@ func (l *Lemmatizer) Analyze(word string) WordInfo {
 	if w == "" {
 		return WordInfo{Source: SourceOOV}
 	}
+	if l == nil {
+		return WordInfo{Word: w, Lemma: w, Source: SourceOOV}
+	}
 	lemma, src := l.LookupWord(w)
 	info := WordInfo{
 		Word:    w,
@@ -385,7 +388,7 @@ func (l *Lemmatizer) Analyze(word string) WordInfo {
 
 	var rawAlt string
 	var rawGenders string
-	if l.shared != nil {
+	if l != nil && l.shared != nil {
 		if ms := l.shared.morphStore.Load(); ms != nil && ms.altLemmas != nil && ms.altLemmas.Len() > 0 {
 			if s, found := ms.altLemmas.Get(w); found {
 				rawAlt = s
@@ -423,6 +426,29 @@ func (l *Lemmatizer) Analyze(word string) WordInfo {
 // both "пить" (VERB) and "пила" (NOUN, gent).
 func (l *Lemmatizer) WordCandidates(word string) []Candidate {
 	return l.Analyze(word).Candidates
+}
+
+// AnalyzeBatch returns compact morphological analyses for words in exact 1-to-1 order.
+func (l *Lemmatizer) AnalyzeBatch(words []string) []WordInfo {
+	out := make([]WordInfo, len(words))
+	for i, w := range words {
+		out[i] = l.Analyze(w)
+	}
+	return out
+}
+
+// WordCandidatesBatch returns morphological candidates for each word in exact 1-to-1 order.
+// Words without known/inferred candidates yield an empty non-nil slice.
+func (l *Lemmatizer) WordCandidatesBatch(words []string) [][]Candidate {
+	out := make([][]Candidate, len(words))
+	for i, w := range words {
+		cands := l.WordCandidates(w)
+		if cands == nil {
+			cands = []Candidate{}
+		}
+		out[i] = cands
+	}
+	return out
 }
 
 // PrepGoverns reports whether Russian preposition prep grammatically governs nextWord

@@ -20,6 +20,7 @@ type prepHomonymRule struct {
 	modKind         prepModKind // allowed intervening agreeing adjective endings (0..2 tokens)
 	lemma           string      // disambiguated lemma (ё -> е)
 	takesInfinitive bool        // true only for Russian phase verbs ("стали", "начал") that open a predicate + imperfective infinitive
+	allowGenPlurGov bool        // true for inanimate genitive-plural nouns disambiguated after container/quantifier nouns ("комплект сопел")
 }
 
 // prepHomonymRules lists high-confidence Russian phrase-level homonyms whose dictionary primary lemma
@@ -38,11 +39,11 @@ var prepHomonymRules = map[string]prepHomonymRule{
 	"проводки": {prepMask: caseBitGent, modKind: prepModFemnObl, lemma: "проводка"},
 
 	// Plural genitive NOUN vs VERB / ADJS
-	"пил":    {prepMask: caseBitGent, modKind: prepModPlurGen, lemma: "пила"},
-	"жил":    {prepMask: caseBitGent, modKind: prepModPlurGen, lemma: "жила"},
-	"седел":  {prepMask: caseBitGent, modKind: prepModPlurGen, lemma: "седло"},
-	"сопел":  {prepMask: caseBitGent, modKind: prepModPlurGen, lemma: "сопло"},
-	"весел":  {prepMask: caseBitGent, modKind: prepModPlurGen, lemma: "весло"},
+	"пил":    {prepMask: caseBitGent, modKind: prepModPlurGen, lemma: "пила", allowGenPlurGov: true},
+	"жил":    {prepMask: caseBitGent, modKind: prepModPlurGen, lemma: "жила", allowGenPlurGov: true},
+	"седел":  {prepMask: caseBitGent, modKind: prepModPlurGen, lemma: "седло", allowGenPlurGov: true},
+	"сопел":  {prepMask: caseBitGent, modKind: prepModPlurGen, lemma: "сопло", allowGenPlurGov: true},
+	"весел":  {prepMask: caseBitGent, modKind: prepModPlurGen, lemma: "весло", allowGenPlurGov: true},
 	"сел":    {prepMask: caseBitGent, modKind: prepModPlurGen, lemma: "село"},
 	"начал":  {prepMask: caseBitGent, modKind: prepModPlurGen, lemma: "начало", takesInfinitive: true},
 	"дам":    {prepMask: caseBitGent, modKind: prepModPlurGen, lemma: "дама"},
@@ -112,23 +113,86 @@ var determinerStopMod = map[string]struct{}{
 	"безработных": {}, "учащихся": {}, "отдыхающих": {}, "окружающих": {}, "присутствующих": {},
 }
 
-// steelMaterialAdj lists metallurgical/grade adjectives that unambiguously identify "стали"
-// after "из" as the metal noun "сталь" even when followed by an infinitive ("из нержавеющей стали делать ножи").
-var steelMaterialAdj = map[string]struct{}{
-	"нержавеющей": {}, "легированной": {}, "углеродистой": {}, "высокоуглеродистой": {},
-	"высоколегированной": {}, "инструментальной": {}, "дамасской": {}, "хирургической": {},
-	"медицинской": {}, "пищевой": {}, "оцинкованной": {}, "листовой": {}, "тонколистовой": {},
-	"толстолистовой": {}, "рулонной": {}, "прокатной": {}, "кованой": {}, "каленой": {},
-	"закаленной": {}, "пружинной": {}, "рессорной": {}, "быстрорежущей": {},
-	"конструкционной": {}, "жаропрочной": {}, "жаростойкой": {}, "термостойкой": {},
+// genPlurGovForms maps an exact normalized (lowercase, ё->е) left governor surface form to a map
+// of eligible genitive-plural homonyms and their optional required immediate left preposition
+// ("" = any non-forbidden left token, "для" = immediate "для" required before the governor form).
+//
+// Using exact surface forms instead of collapsed lemmas preserves grammatical case distinctions
+// (e.g. nominative femn "пара пил по дереву" -> "пила", while oblique "без пары жил", "с парой жил",
+// "на пару жил", "он пару пил" stay verbs; arbitrary modifier chains like
+// "он после каждой такой длительной повторной промывки пил воду" stay verbs because
+// ("промывки", "пил") is never enabled).
+//
+// Documented scope boundary (context-free O(1) engine without syntactic parsing or morphStore):
+// technical maintenance forms ("промывки", "чистки", "прочистки", "продувки", "замены", "калибровки")
+// before "сопел" intentionally prefer the noun reading "сопло" ("после промывки сопел двигатель заработал").
+var genPlurGovForms = map[string]map[string]string{
+	"сопел": {
+		"комплект": "", "комплекта": "", "комплектом": "", "комплекте": "", "комплекты": "", "комплектов": "",
+		"набор": "", "набора": "", "набором": "", "наборе": "",
+		"чистка": "", "чистки": "", "прочистка": "", "прочистки": "",
+		"промывка": "", "промывки": "", "продувка": "", "продувки": "",
+		"замена": "", "замены": "", "калибровка": "", "калибровки": "",
+		"диаметр": "", "диаметра": "", "диаметром": "", "диаметру": "",
+		"размер": "", "количество": "", "число": "", "пара": "",
+	},
+	"пил": {
+		"пара": "", "комплект": "", "набор": "", "заточка": "",
+		"заточки": "для",
+	},
+	"жил": {
+		"пара": "", "количество": "", "число": "", "сечение": "", "диаметр": "",
+	},
+	"седел": {
+		"замена": "", "комплект": "", "набор": "",
+		"замены": "для",
+	},
+	"весел": {
+		"пара": "", "пару": "", "комплект": "", "набор": "",
+	},
+}
+
+// bareSteelMaterialAdj lists metallurgical/grade feminine oblique adjectives that identify
+// a following "стали" as the noun "сталь" even without a governing preposition
+// ("нержавеющей стали", "лист оцинкованной стали", "прокат черной стали"),
+// provided "стали" is not followed by an imperfective phase-verb complement infinitive.
+// Broad general adjectives ("российской", "китайской", "качественной", "мягкой", etc.)
+// are intentionally kept only in steelMaterialAdj (after "из").
+var bareSteelMaterialAdj = map[string]struct{}{
+	"нержавеющей": {}, "легированной": {}, "углеродистой": {},
+	"низкоуглеродистой": {}, "среднеуглеродистой": {}, "высокоуглеродистой": {},
+	"низколегированной": {}, "среднелегированной": {}, "высоколегированной": {},
+	"инструментальной": {}, "дамасской": {}, "булатной": {},
+	"хирургической": {}, "медицинской": {}, "пищевой": {},
+	"оцинкованной": {}, "листовой": {}, "тонколистовой": {}, "толстолистовой": {},
+	"рулонной": {}, "прокатной": {}, "кованой": {}, "каленой": {}, "закаленной": {},
+	"пружинной": {}, "рессорной": {}, "быстрорежущей": {}, "конструкционной": {},
+	"электротехнической": {}, "криогенной": {}, "подшипниковой": {}, "штамповой": {},
+	"клапанной": {}, "арматурной": {}, "кремнистой": {}, "марганцовистой": {},
+	"никелевой": {}, "вольфрамовой": {}, "молибденовой": {}, "кобальтовой": {}, "ванадиевой": {},
+	"жаропрочной": {}, "жаростойкой": {}, "термостойкой": {},
 	"кислотостойкой": {}, "коррозионностойкой": {}, "износостойкой": {}, "хромистой": {},
 	"высокопрочной": {}, "ударопрочной": {}, "хромованадиевой": {}, "хромомолибденовой": {},
 	"холоднокатаной": {}, "горячекатаной": {}, "вороненой": {}, "полированной": {},
 	"матовой": {}, "шлифованной": {}, "травленой": {}, "черной": {},
 	"аустенитной": {}, "ферритной": {}, "мартенситной": {}, "титановой": {},
+}
+
+// steelMaterialAdj lists broader adjectives that, together with bareSteelMaterialAdj,
+// unambiguously identify "стали" after "из" as the metal noun "сталь" even when followed
+// by an infinitive ("из нержавеющей стали делать ножи").
+var steelMaterialAdj = map[string]struct{}{
 	"прочной": {}, "толстой": {}, "тонкой": {}, "мягкой": {}, "твердой": {},
 	"японской": {}, "немецкой": {}, "шведской": {}, "швейцарской": {},
 	"российской": {}, "китайской": {}, "качественной": {}, "высококачественной": {},
+}
+
+func isSteelMaterialMod(w string) bool {
+	if _, ok := bareSteelMaterialAdj[w]; ok {
+		return true
+	}
+	_, ok := steelMaterialAdj[w]
+	return ok
 }
 
 // nonPhaseInfinitives lists perfective & commercial search-query tail infinitives that are
@@ -252,11 +316,12 @@ func (l *Lemmatizer) disambiguatePrepToken(raw string, idx int, prevAt func(int)
 	if rule.modKind == prepModNone {
 		maxBridge = 0
 	}
-	lastMod := ""
+	hasSteelMat := false
+	hasBareSteelMat := false
 	for back := 1; back <= maxBridge+1 && idx-back >= 0; back++ {
 		prevTok, okTok := prevAt(idx - back)
 		if !okTok || prevTok == "" {
-			return "", false
+			break
 		}
 		pLow := normYo(strings.ToLower(prevTok))
 		if pMask, isPrep := prepGovernedCases[pLow]; isPrep {
@@ -267,8 +332,7 @@ func (l *Lemmatizer) disambiguatePrepToken(raw string, idx int, prevAt func(int)
 				// while preserving explicit material phrases ("из нержавеющей стали делать ножи")
 				// and commercial query tails ("печь из жаростойкой стали купить", "чехол для цепных пил купить").
 				if rule.takesInfinitive && back > 1 && nextTok != "" && l.isPhaseComplementInfinitive(nextTok, nextIsLast) {
-					_, isSteelMat := steelMaterialAdj[lastMod]
-					if !(wn == "стали" && pLow == "из" && isSteelMat) {
+					if !(wn == "стали" && pLow == "из" && hasSteelMat) {
 						return "", false
 					}
 				}
@@ -276,13 +340,45 @@ func (l *Lemmatizer) disambiguatePrepToken(raw string, idx int, prevAt func(int)
 			}
 			return "", false
 		}
+		if rule.allowGenPlurGov {
+			if forms, hasForms := genPlurGovForms[wn]; hasForms {
+				if reqPrep, isGov := forms[pLow]; isGov {
+					if reqPrep != "" {
+						if idx-back-1 < 0 {
+							return "", false
+						}
+						before, okBefore := prevAt(idx - back - 1)
+						if !okBefore || normYo(strings.ToLower(before)) != reqPrep {
+							return "", false
+						}
+					} else if pLow == "пару" && idx-back-1 >= 0 {
+						// Protect adverbial "на пару" ("он на пару весел").
+						if before, okBefore := prevAt(idx - back - 1); okBefore && normYo(strings.ToLower(before)) == "на" {
+							return "", false
+						}
+					}
+					return rule.lemma, true
+				}
+			}
+		}
 		if back <= maxBridge && l.isAgreeingPrepModifier(prevTok, rule.modKind) {
-			if back == 1 {
-				lastMod = pLow
+			if wn == "стали" {
+				if isSteelMaterialMod(pLow) {
+					hasSteelMat = true
+				}
+				if _, isBare := bareSteelMaterialAdj[pLow]; isBare {
+					hasBareSteelMat = true
+				}
 			}
 			continue
 		}
-		return "", false
+		break
+	}
+	if wn == "стали" && hasBareSteelMat {
+		if nextTok != "" && l.isPhaseComplementInfinitive(nextTok, nextIsLast) {
+			return "", false
+		}
+		return rule.lemma, true
 	}
 	return "", false
 }

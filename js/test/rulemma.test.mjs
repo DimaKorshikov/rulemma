@@ -789,3 +789,115 @@ test("v0.6.6 hyphenated alphanumeric code guard and feedback lexicon", async () 
     lem.close();
   }
 });
+
+test("v0.7.0 batch morphology/adjToNoun methods and dictionary/compactCodes fixes", async () => {
+  const lem = await createRuLemma({ tables: "full" });
+  try {
+    const words = ["", "пил", "зимние", "стали", "гастроемкости", "выпасти", "zzz_unknown", "малярный"];
+    assert.deepEqual(lem.analyzeBatch([]), []);
+    assert.deepEqual(lem.wordCandidatesBatch([]), []);
+    assert.deepEqual(lem.adjToNounBatch([]), []);
+
+    const ab = lem.analyzeBatch(words);
+    const cb = lem.wordCandidatesBatch(words);
+    const nb = lem.adjToNounBatch(words);
+    assert.equal(ab.length, words.length);
+    assert.equal(cb.length, words.length);
+    assert.equal(nb.length, words.length);
+    for (let i = 0; i < words.length; i++) {
+      assert.deepEqual(ab[i], lem.analyze(words[i]), words[i]);
+      assert.deepEqual(cb[i], lem.wordCandidates(words[i]), words[i]);
+      assert.deepEqual(nb[i], lem.adjToNoun(words[i]), words[i]);
+    }
+
+    assert.equal(lem.prepGoverns("о", "гастроемкости"), true);
+    assert.equal(lem.prepGoverns("с", "алкотестером"), true);
+    assert.equal(lem.prepGoverns("в", "алькантаре"), true);
+    assert.equal(lem.analyze("антикражные").pos, "ADJF");
+
+    for (const inf of ["выпасти", "запасти", "упасти", "попасти", "нейти"]) {
+      assert.deepEqual(lem.lookupWord(inf), { lemma: inf, source: "dict" }, inf);
+      assert.equal(lem.analyze(inf).pos, "INFN", inf);
+    }
+    assert.equal(lem.analyze("вничью").pos, "ADVB");
+    assert.equal(lem.word("двухсот"), "двести");
+    assert.equal(lem.word("произошедшего"), "произошедший");
+    assert.equal(lem.analyze("цум").gender, "masc");
+    assert.equal(lem.analyze("крс").fixd, true);
+    assert.equal(lem.analyze("мма").fixd, true);
+
+    assert.deepEqual(lem.adjToNoun("малярный"), { noun: "малярный", matched: false });
+    assert.equal(lem.key("реле ел 12 м 15", { semantic: true, profile: "technical", compactCodes: true }), "ел12 м15 реле");
+    assert.equal(lem.key("кабель пв 12 м 220 в", { semantic: true, profile: "technical", compactCodes: true }), "12 220 в кабель м пв");
+
+    assert.deepEqual(lem.inflectPhrase("блютуз колонка", "nomn", "plur"), { result: "блютуз колонки", changed: true });
+    assert.deepEqual(lem.inflectPhrase("степ платформа", "nomn", "plur"), { result: "степ платформы", changed: true });
+    assert.deepEqual(lem.inflectPhrase("офис компании", "nomn", "plur"), { result: "офисы компании", changed: true });
+    assert.equal(lem.lemmatize("нержавеющей стали"), "нержавеющий сталь");
+    assert.equal(lem.lemmatize("продувочный пистолет с комплектом сопел"), "продувочный пистолет с комплект сопло");
+    assert.equal(lem.lemmatize("он тихо сопел во сне"), "он тихо сопеть в сон");
+    assert.equal(lem.lemmatize("после промывки пил воду"), "после промывка пить вода");
+    assert.equal(lem.lemmatize("он после каждой такой промывки пил воду"), "он после каждый такой промывка пить вода");
+    assert.equal(lem.lemmatize("после промывки сопел двигатель заработал"), "после промывка сопло двигатель заработать");
+    assert.equal(lem.lemmatize("пара пил по дереву"), "пара пила по дерево");
+    assert.equal(lem.lemmatize("он без пары жил много лет"), "он без пара жить много год");
+    assert.equal(lem.key("qrevo 5 л 2 фильтра", { semantic: true, profile: "technical", compactCodes: true }), "2 5 qrevo л фильтр");
+    assert.equal(lem.key("кабель пв 12 м 2 жилы", { semantic: true, profile: "technical", compactCodes: true }), "12 2 жила кабель м пв");
+    assert.equal(lem.agreeNumber(5, "штрих картины"), "5 штрихов картины");
+    assert.equal(lem.agreeNumber(5, "селфи девушки"), "5 селфи девушки");
+
+    // Strict input validation in JS wrapper
+    for (const fn of [
+      (x) => lem.analyzeBatch(x),
+      (x) => lem.wordCandidatesBatch(x),
+      (x) => lem.adjToNounBatch(x),
+    ]) {
+      assert.throws(() => fn([null]), TypeError);
+      assert.throws(() => fn([123]), TypeError);
+      assert.throws(() => fn("слово"), TypeError);
+      assert.throws(() => fn(null), TypeError);
+      assert.throws(() => fn(["a\0b"]), RangeError);
+      assert.throws(() => fn(["\uD800"]), RangeError);
+    }
+
+    // Strict input validation in direct WASM bridge rulemmaCallH (using a real LIVE handle)
+    const rawFilesV07 = {};
+    for (const name of [...CORE_TABLES, "morph.tsv.gz"]) {
+      rawFilesV07[name] = new Uint8Array(fs.readFileSync(path.join(JS_DIR, "data", name)));
+    }
+    const createdV07 = JSON.parse(globalThis.rulemmaCreate(rawFilesV07));
+    assert.equal(createdV07.ok, true);
+    const liveH = createdV07.data.handle;
+    try {
+      const okEmpty = JSON.parse(globalThis.rulemmaCallH(liveH, "analyze_batch", "[]"));
+      assert.equal(okEmpty.ok, true);
+      assert.deepEqual(okEmpty.data, []);
+
+      const badPayloads = [
+        null,
+        undefined,
+        123,
+        "",
+        "null",
+        "[null]",
+        "[123]",
+        '["\\uD800"]',
+        '["\uD800"]',
+        '["a\\u0000b"]',
+        "\v[]",
+        "[][]",
+      ];
+      for (const method of ["analyze_batch", "word_candidates_batch", "adj_to_noun_batch"]) {
+        for (const bad of badPayloads) {
+          const resp = JSON.parse(globalThis.rulemmaCallH(liveH, method, bad));
+          assert.equal(resp.ok, false, `${method} must reject ${JSON.stringify(bad)}`);
+          assert.ok(!String(resp.error).includes("invalid handle"), `${method} hit invalid handle`);
+        }
+      }
+    } finally {
+      globalThis.rulemmaFree(liveH);
+    }
+  } finally {
+    lem.close();
+  }
+});

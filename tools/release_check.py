@@ -282,14 +282,29 @@ def check_svg_charts_sync(version: str, errors: list[str]) -> None:
     except Exception as exc:
         errors.append(f"Failed to verify SVG charts via benchmarks/render_charts.py: {exc}")
 
-    # 2. Explicit version & stale-version guards on SVG contents
+    # 2. Explicit version, stale-version & independent source-metric guards on SVG contents
     vtag = f"v{version}"
+    raw_results = json.loads((ROOT / "benchmarks/results.json").read_text(encoding="utf-8"))
+    raw_ru = next((m for m in raw_results.get("models", []) if m.get("key") == "rulemma"), {})
+    raw_scale = raw_results.get("rulemma_scale") or []
+    ind_peak_qps = max(
+        [int(raw_ru.get("batch_qps", 0)), int(raw_ru.get("semkey_qps", 0))]
+        + [int(r.get("lemmatize_qps", 0)) for r in raw_scale]
+        + [int(r.get("semkey_qps", 0)) for r in raw_scale]
+    )
+    ind_peak_label = f"до {int(round(ind_peak_qps / 1000.0))}k запр/с"
+    extra_path = ROOT / "benchmarks/results_extra.json"
+    raw_extra = json.loads(extra_path.read_text(encoding="utf-8")) if extra_path.is_file() else {}
+    raw_js_path = ROOT / "benchmarks/results_js.json"
+    raw_js = json.loads(raw_js_path.read_text(encoding="utf-8")) if raw_js_path.is_file() else {}
     for theme in ("light", "dark"):
         bench_svg_path = assets_dir / f"benchmark-{theme}.svg"
         if bench_svg_path.is_file():
             txt = bench_svg_path.read_text(encoding="utf-8")
             if f"rulemma {version}" not in txt:
                 errors.append(f"assets/benchmark-{theme}.svg missing current version 'rulemma {version}'")
+            if raw_ru and f"{fmt_int(int(raw_ru['batch_qps']))} /с" not in txt:
+                errors.append(f"assets/benchmark-{theme}.svg missing batch_qps {fmt_int(int(raw_ru['batch_qps']))}")
             for m in re.finditer(r"rulemma\s+v?(\d+\.\d+\.\d+)", txt):
                 if m.group(1) != version:
                     errors.append(
@@ -301,6 +316,23 @@ def check_svg_charts_sync(version: str, errors: list[str]) -> None:
             txt = pipe_svg_path.read_text(encoding="utf-8")
             if f"rulemma {vtag}" not in txt:
                 errors.append(f"assets/pipeline-{theme}.svg missing current version 'rulemma {vtag}'")
+            if ind_peak_qps and ind_peak_label not in txt:
+                errors.append(f"assets/pipeline-{theme}.svg missing independent peak metric {ind_peak_label!r}")
+            go_std = raw_extra.get("go_stdlib") or {}
+            if go_std:
+                go_snip = f"{float(go_std['load_ms']):.0f} мс старт · {float(go_std['load_rss_mb']):.1f} МБ RSS · {float(go_std['lemma_key_us']):.1f} мкс/запр"
+                if go_snip not in txt:
+                    errors.append(f"assets/pipeline-{theme}.svg missing Go metric {go_snip!r} from results_extra.json")
+            cli_tsv = raw_extra.get("cli_tsv") or {}
+            if cli_tsv:
+                cq = int(cli_tsv["qps"])
+                cl = f"{cq / 1_000_000:.2f}M/с" if cq >= 1_000_000 else f"{int(round(cq / 1000.0))}k/с"
+                if f"TSV {cl}" not in txt:
+                    errors.append(f"assets/pipeline-{theme}.svg missing CLI metric 'TSV {cl}' from results_extra.json")
+            if raw_js.get("wasm_thin_gzip_mb") is not None:
+                ws = f"WASM {float(raw_js['wasm_thin_gzip_mb']):.2f} МБ gzip"
+                if ws not in txt:
+                    errors.append(f"assets/pipeline-{theme}.svg missing {ws!r} from results_js.json")
             for m in re.finditer(r"rulemma\s+v?(\d+\.\d+\.\d+)", txt):
                 if m.group(1) != version:
                     errors.append(
@@ -314,6 +346,35 @@ def check_svg_charts_sync(version: str, errors: list[str]) -> None:
                 errors.append(
                     f"assets/version-evolution-{theme}.svg does not reach current version 'v0.2.0 → {vtag}'"
                 )
+            if ind_peak_qps and ind_peak_label not in txt:
+                errors.append(f"assets/version-evolution-{theme}.svg missing independent peak metric {ind_peak_label!r}")
+
+
+def check_extra_benchmark_sync(version: str, errors: list[str]) -> None:
+    """Verify benchmarks/results_extra.json exists, matches version, and its speedups match README.md."""
+    p = ROOT / "benchmarks/results_extra.json"
+    if not p.is_file():
+        errors.append("Missing benchmarks/results_extra.json (run 'python3 benchmarks/bench_extra.py')")
+        return
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+    except Exception as exc:
+        errors.append(f"Invalid benchmarks/results_extra.json: {exc}")
+        return
+    if data.get("rulemma_version") != version:
+        errors.append(
+            f"benchmarks/results_extra.json has rulemma_version={data.get('rulemma_version')!r}, expected {version!r}"
+        )
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    py_batch = data.get("python_cgo_batch") or {}
+    for method in ("analyze_batch", "word_candidates_batch", "adj_to_noun_batch"):
+        row = py_batch.get(method)
+        if not isinstance(row, dict) or "speedup" not in row:
+            errors.append(f"benchmarks/results_extra.json missing python_cgo_batch.{method}")
+            continue
+        sp = f"{float(row['speedup']):.1f}×"
+        if sp not in readme:
+            errors.append(f"README.md missing measured {method} speedup {sp!r} from benchmarks/results_extra.json")
 
 
 def check_stale_version_mentions(version: str, errors: list[str]) -> None:
@@ -330,6 +391,13 @@ def check_stale_version_mentions(version: str, errors: list[str]) -> None:
         errors.append(f"README.md release badge missing 'release-v{version}-'")
     if f"Динамика версий (v0.2.0 → v{version})" not in readme:
         errors.append(f"README.md evolution heading missing 'Динамика версий (v0.2.0 → v{version})'")
+    # Release-pinned asset URLs so historical PyPI pages keep exact version infographics
+    for m in re.finditer(r"https://raw\.githubusercontent\.com/DimaKorshikov/rulemma/([^/]+)/assets/([A-Za-z0-9_.-]+\.svg)", readme):
+        ref, fname = m.group(1), m.group(2)
+        if ref != f"v{version}":
+            errors.append(
+                f"README.md pins assets/{fname} to ref {ref!r} instead of release tag 'v{version}'"
+            )
 
     js_readme_path = ROOT / "js/README.md"
     if js_readme_path.is_file():
@@ -430,6 +498,7 @@ def main() -> int:
     check_backlinks_and_platform_docs(version, errors)
     check_benchmarks_sync(version, errors)
     check_js_benchmark_sync(version, errors)
+    check_extra_benchmark_sync(version, errors)
     check_svg_charts_sync(version, errors)
     check_stale_version_mentions(version, errors)
     check_changelog(version, errors)

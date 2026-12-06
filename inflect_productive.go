@@ -22,7 +22,46 @@ var invariableAnalyticalModifiers = map[string]struct{}{
 	"арт": {}, "спа": {}, "барбекю": {}, "биде": {}, "онлайн": {}, "офлайн": {}, "оффлайн": {},
 	"бизнес": {}, "бьюти": {}, "фэшн": {}, "кибер": {}, "робо": {}, "стрим": {}, "гейм": {},
 	"экстра": {}, "тренд": {}, "лайт": {}, "фаст": {}, "кросс": {}, "стрит": {}, "сплит": {},
-	"тв": {}, "двд": {}, "сд": {}, "дрип": {},
+	"тв": {}, "двд": {}, "сд": {}, "дрип": {}, "селфи": {}, "блютус": {},
+}
+
+// possessiveFixdModifiers lists Fixd entries from invariableAnalyticalModifiers that also
+// frequently stand as autonomous possessed nouns governing a genitive singular tail
+// ("селфи девушки" -> "5 селфи девушки", "фото девушки" -> "5 фото девушки",
+// "видео компании", "авто семьи"). When followed by a form ambiguous between genitive singular
+// and nominative plural, the Fixd noun stays head; strictly nominative heads still shift right
+// ("селфи палка" -> "селфи палки", "селфи штативы" -> "селфи штативов", "авто палатка" -> "авто палаток").
+var possessiveFixdModifiers = map[string]struct{}{
+	"селфи": {}, "фото": {}, "видео": {}, "аудио": {}, "авто": {},
+	"кино": {}, "радио": {}, "барбекю": {}, "биде": {}, "спа": {},
+	"тв": {}, "двд": {}, "сд": {},
+}
+
+// preposedNounModifiers lists declinable (non-Fixd) analytical noun modifiers that remain
+// uninflected in their citation (nominative singular) form before a nominative head noun
+// (e.g. "блютуз колонка" -> "блютуз колонки", "степ платформа" -> "степ платформы",
+// "фитнес браслет" -> "фитнес браслеты", "бизнес план" -> "бизнес планы"),
+// while still declining normally when used standalone ("блютуз" -> "блютуза", "степ" -> "степом").
+//
+// The boolean value controls handling of right nouns ambiguous between genitive singular and
+// nominative plural (e.g. "колонки", "платформы", "компании", "директора", "картины"):
+//   - true:  purely attributive in Russian noun phrases ("блютуз колонки" -> "блютуз колонок",
+//            "степ платформы" -> "степ платформ", "сплит системы" -> "сплит систем");
+//   - false: may govern a possessive genitive ("офис компании", "бизнес директора",
+//            "интернет компании", "дизель трактора", "спорт страны", "штрих картины"),
+//            so the right noun must be strictly nominative without genitive overlap
+//            (citation form, productive plural, or nomn without gent such as "бизнес планы" -> "бизнес планов").
+var preposedNounModifiers = map[string]bool{
+	"блютуз": true, "блютус": true, "степ": true, "вайфай": true,
+	"фитнес": true, "онлайн": true, "офлайн": true, "оффлайн": true,
+	"сплит": true, "экспресс": true, "премиум": true, "эконом": true, "элит": true,
+	"смарт": true, "флеш": true, "веб": true,
+	"кибер": true, "робо": true, "бьюти": true, "фэшн": true,
+	"лайт": true, "фаст": true, "стрит": true, "дрип": true,
+	"штрих": false, "интернет": false, "бизнес": false, "спорт": false, "офис": false,
+	"дизель": false, "гриль": false, "лазер": false, "вакуум": false,
+	"винтаж": false, "люкс": false, "кросс": false, "тренд": false,
+	"стрим": false, "гейм": false,
 }
 
 // productiveMascNounSuffixes lists high-precision Russian and international noun-forming suffixes

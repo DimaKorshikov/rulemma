@@ -233,6 +233,8 @@ BLOCKED_PAIRS: set[tuple[str, str]] = {
     ("юсуповский", "юсуп"),
     ("семенной", "семя"),           # семенной картофель (клубни) != семена картофеля
     ("разливной", "разлив"),        # разливное пиво (товар) != разлив пива (процесс)
+    # v0.7.0: semantic drift (painting tape/tools != painter person)
+    ("малярный", "маляр"),          # малярный скотч != скотч для маляра
 }
 
 # Qualitative abstract noun suffixes: reject adj->noun when noun ends in -ость/-есть/-ота/-ета/-изм

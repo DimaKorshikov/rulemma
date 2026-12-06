@@ -7,7 +7,7 @@ JavaScript / TypeScript + Go WebAssembly (Node.js 18+, браузеры и Web W
 
 <p>
   <a href="https://rulemma.ru/"><img src="https://img.shields.io/badge/website-rulemma.ru-C46542?style=flat-square" alt="Website rulemma.ru" /></a>
-  <a href="https://www.npmjs.com/package/rulemma"><img src="https://img.shields.io/badge/npm-v0.6.6-4E7B99?style=flat-square" alt="npm v0.6.6" /></a>
+  <a href="https://www.npmjs.com/package/rulemma"><img src="https://img.shields.io/badge/npm-v0.7.0-4E7B99?style=flat-square" alt="npm v0.7.0" /></a>
   <a href="https://nodejs.org/"><img src="https://img.shields.io/badge/Node.js-18%2B-4F7D63?style=flat-square" alt="Node.js 18+" /></a>
   <a href="https://github.com/DimaKorshikov/rulemma/blob/main/LICENSE"><img src="https://img.shields.io/badge/License-MIT-2E3538?style=flat-square" alt="License MIT" /></a>
 </p>
@@ -17,7 +17,7 @@ JavaScript / TypeScript + Go WebAssembly (Node.js 18+, браузеры и Web W
   <a href="https://rulemma.ru/tools/">Попробовать в браузере (WASM)</a> ·
   <a href="https://rulemma.ru/api/">HTTP API</a> ·
   <a href="https://github.com/DimaKorshikov/rulemma">GitHub</a> ·
-  <a href="https://github.com/DimaKorshikov/rulemma/blob/main/CHANGELOG.md">Changelog</a>
+  <a href="https://github.com/DimaKorshikov/rulemma/blob/main/CHANGELOG.md">История изменений</a>
 </p>
 
 </div>
@@ -26,7 +26,7 @@ JavaScript / TypeScript + Go WebAssembly (Node.js 18+, браузеры и Web W
 
 Быстрый словарный движок морфологии русского языка на базе Go WebAssembly для **Node.js 18+**, браузеров и Web Workers — без внешних зависимостей, без `node-gyp` и без вызова сторонних консольных программ.
 
-Поведение, открытые словари (`dict_version: 2026.12.8`: `238 253` словоформы, `74 396` форм прилагательных, `167 116` морфологических записей, `46 232` записи парадигм склонения) и контрольный отпечаток `fingerprint()` полностью совпадают с Go-ядром и Python-пакетом [rulemma](https://rulemma.ru/).
+Поведение, открытые словари (`dict_version: 2026.12.9`: `238 282` словоформы, `74 400` форм прилагательных, `167 143` морфологические записи, `46 234` записи парадигм склонения) и контрольный отпечаток `fingerprint()` полностью совпадают с Go-ядром и Python-пакетом [rulemma](https://rulemma.ru/).
 
 ## Установка
 
@@ -110,8 +110,8 @@ await lem.loadTableFromUrl("paradigms.tsv.gz", "/assets/data/paradigms.tsv.gz");
 
 ## Основные методы
 
-- **Лемматизация и ключи:** `word`, `lookupWord`, `isKnown`, `isKnownBatch`, `lemmatize`, `lemmatizeBatch`, `lemmaKey`, `semanticKey`, `key`, `keysBatch`, `lemmatizeAll`, `tokenizeTechnical`, `normalizeHomoglyphs`, `normalizeHomoglyphsBatch`.
-- **Морфология:** `analyze`, `wordCandidates`, `prepGoverns`, `typeGram`.
+- **Лемматизация и ключи:** `word`, `lookupWord`, `isKnown`, `isKnownBatch`, `lemmatize`, `lemmatizeBatch`, `lemmaKey`, `semanticKey`, `key`, `keysBatch`, `lemmatizeAll`, `adjToNoun`, `adjToNounBatch`, `tokenizeTechnical`, `normalizeHomoglyphs`, `normalizeHomoglyphsBatch`.
+- **Морфология:** `analyze`, `analyzeBatch`, `wordCandidates`, `wordCandidatesBatch`, `prepGoverns`, `typeGram`.
 - **Склонение и согласование:** `inflect`, `inflectAdj`, `inflectPhrase`, `allForms`, `agreeNumber`, `agreeAdjective`, `preposition`, `buildSeoName`.
 - **Управление и воспроизводимость:** `withOverrides`, `loadTable`, `loadTableFromUrl`, `stats`, `versionInfo`, `manifest`, `fingerprint`, `close`.
 

@@ -36,7 +36,7 @@ class TestRuLemmaPython(unittest.TestCase):
 
     def test_backend_version_and_abi(self) -> None:
         self.assertEqual(self.lem.backend, "native")
-        self.assertEqual(__version__, "0.6.6")
+        self.assertEqual(__version__, "0.7.0")
         self.assertEqual(self.lem.abi_version, 1)
         self.assertEqual(self.lem.library_version, __version__)
         st = self.lem.stats()
@@ -1015,8 +1015,8 @@ class TestRuLemmaPython(unittest.TestCase):
             require_manifest=True,
         ) as strict_lem:
             vi = strict_lem.version_info()
-            self.assertEqual(vi["package_version"], "0.6.6")
-            self.assertEqual(vi["library_version"], "0.6.6")
+            self.assertEqual(vi["package_version"], "0.7.0")
+            self.assertEqual(vi["library_version"], "0.7.0")
             self.assertEqual(vi["abi_version"], 1)
             self.assertEqual(len(vi["dict_sha256"]), 64)
             self.assertEqual(len(vi["overrides_sha256"]), 64)
@@ -1139,7 +1139,7 @@ class TestRuLemmaPython(unittest.TestCase):
         # P1-4: CLI fallback parity for version validation and arbitrary-option fingerprint()
         with RuLemma(prefer_native=False, min_version="0.5.0", strict_version=True, min_dict_version="2026.12.1") as cli_lem:
             self.assertEqual(cli_lem.backend, "cli")
-            self.assertEqual(cli_lem.library_version, "0.6.6")
+            self.assertEqual(cli_lem.library_version, "0.7.0")
             self.assertEqual(cli_lem.version_info()["dict_sha256"], self.lem.version_info()["dict_sha256"])
             self.assertEqual(cli_lem.version_info()["overrides_sha256"], self.lem.version_info()["overrides_sha256"])
             self.assertEqual(cli_lem.fingerprint(), self.lem.fingerprint())
@@ -1836,6 +1836,143 @@ class TestRuLemmaPython(unittest.TestCase):
             self.assertEqual(info["gender"], "femn", noun)
             self.assertEqual(self.lem.inflect(noun, "loct", "sing"), (loct, True), noun)
             self.assertTrue(self.lem.prep_governs("о", loct), loct)
+
+    def test_v070_batch_methods_and_dict_fixes(self) -> None:
+        # 1. Single-CGO batch methods: exact 1-to-1 parity with single-word methods
+        words = ["", "пил", "зимние", "стали", "гастроемкости", "выпасти", "zzz_unknown_token", "малярный", "пар", "пил"]
+        self.assertEqual(self.lem.analyze_batch([]), [])
+        self.assertEqual(self.lem.word_candidates_batch([]), [])
+        self.assertEqual(self.lem.adj_to_noun_batch([]), [])
+
+        # Accept arbitrary iterables (generator)
+        ab = self.lem.analyze_batch(w for w in words)
+        cb = self.lem.word_candidates_batch(w for w in words)
+        nb = self.lem.adj_to_noun_batch(w for w in words)
+        self.assertEqual(len(ab), len(words))
+        self.assertEqual(len(cb), len(words))
+        self.assertEqual(len(nb), len(words))
+        for i, w in enumerate(words):
+            self.assertEqual(ab[i], self.lem.analyze(w), f"analyze_batch[{i}]({w!r})")
+            self.assertEqual(cb[i], self.lem.word_candidates(w), f"word_candidates_batch[{i}]({w!r})")
+            self.assertEqual(nb[i], self.lem.adj_to_noun(w), f"adj_to_noun_batch[{i}]({w!r})")
+
+        # NUL rejection & direct C-ABI invalid payload rejection
+        for fn in (self.lem.analyze_batch, self.lem.word_candidates_batch, self.lem.adj_to_noun_batch):
+            with self.assertRaises(ValueError):
+                fn(["ок", "bad\x00word"])
+
+        import ctypes
+        native_lib = self.lem._native._lib
+        out_len = ctypes.c_int(0)
+        for c_fn in (
+            native_lib.rulemma_analyze_batch,
+            native_lib.rulemma_word_candidates_batch,
+            native_lib.rulemma_adj_to_noun_batch,
+        ):
+            # Invalid/closed handle
+            self.assertIsNone(c_fn(0, b'["a"]', 5, ctypes.byref(out_len)))
+            self.assertEqual(out_len.value, 0)
+            for bad in (b"null", b"{}", b"[1]", b"[null]", b'["\\ud800"]', b'["\xff"]', b'["a"][]', b'["a\\u0000b"]'):
+                self.assertIsNone(c_fn(self.lem._handle, bad, len(bad), ctypes.byref(out_len)), f"must reject {bad!r}")
+
+        # 2. Types fallback indirect case masks (no longer forced to nomn sing)
+        self.assertTrue(self.lem.prep_governs("о", "гастроемкости"))
+        self.assertTrue(self.lem.prep_governs("для", "гастроемкости"))
+        self.assertTrue(self.lem.prep_governs("с", "алкотестером"))
+        self.assertFalse(self.lem.analyze("алкотестером").get("has_nomn_noun", False))
+        self.assertTrue(self.lem.prep_governs("в", "алькантаре"))
+        self.assertTrue(self.lem.prep_governs("с", "берушами"))
+        self.assertTrue(self.lem.prep_governs("для", "беговела"))
+        self.assertTrue(self.lem.prep_governs("для", "подсачка"))
+        self.assertTrue(self.lem.prep_governs("для", "подступенка"))
+        self.assertEqual(self.lem.analyze("антикражные")["pos"], "ADJF")
+        self.assertTrue(self.lem.prep_governs("для", "сверел"))
+        self.assertEqual(self.lem.analyze("втирки")["gender"], "femn")
+
+        # 3. Unambiguous OpenCorpora -и infinitives guarded from fallbackSuffix
+        for inf in ("выпасти", "запасти", "упасти", "попасти", "нейти"):
+            self.assertEqual(self.lem.lookup_word(inf), (inf, "dict"), inf)
+            self.assertEqual(self.lem.analyze(inf)["pos"], "INFN", inf)
+
+        # 4. General-language forms & abbreviations
+        self.assertEqual(self.lem.analyze("вничью")["pos"], "ADVB")
+        self.assertEqual(self.lem.word("двухсот"), "двести")
+        self.assertEqual(self.lem.analyze("двухсот")["pos"], "NUMR")
+        self.assertEqual(self.lem.word("произошедшего"), "произошедший")
+        self.assertEqual(self.lem.analyze("произошедшего")["pos"], "PRTF")
+        self.assertEqual(self.lem.analyze("цум")["pos"], "NOUN")
+        self.assertEqual(self.lem.analyze("цум")["gender"], "masc")
+        self.assertEqual(self.lem.word("цуме"), "цум")
+        self.assertTrue(self.lem.analyze("крс")["fixd"])
+        self.assertTrue(self.lem.analyze("мма")["fixd"])
+
+        # 5. adj_noun semantic drift & multi-segment compact_codes
+        self.assertEqual(self.lem.adj_to_noun("малярный"), ("малярный", False))
+        self.assertNotEqual(self.lem.semantic_key("малярный скотч"), self.lem.semantic_key("скотч для маляра"))
+        self.assertEqual(self.lem.key("реле ел 12 м 15", profile="technical", compact_codes=True), "ел12 м15 реле")
+        self.assertEqual(self.lem.key("кабель пв 12 м 220 в", profile="technical", compact_codes=True), "12 220 в кабель м пв")
+
+        # 6. Preposed noun modifiers in inflect_phrase + bare steel & gen-plur governor disambiguation
+        self.assertEqual(self.lem.inflect_phrase("блютуз колонка", case="nomn", number="plur"), ("блютуз колонки", True))
+        self.assertEqual(self.lem.inflect_phrase("степ платформа", case="nomn", number="plur"), ("степ платформы", True))
+        self.assertEqual(self.lem.inflect_phrase("блютуз-колонка", case="nomn", number="plur"), ("блютуз-колонки", True))
+        self.assertEqual(self.lem.inflect_phrase("офис компании", case="nomn", number="plur"), ("офисы компании", True))
+        self.assertEqual(self.lem.lemmatize("нержавеющей стали"), "нержавеющий сталь")
+        self.assertEqual(self.lem.lemmatize("стали"), "стать")
+        self.assertEqual(self.lem.lemmatize("продувочный пистолет с комплектом сопел"), "продувочный пистолет с комплект сопло")
+        self.assertEqual(self.lem.lemmatize("он тихо сопел во сне"), "он тихо сопеть в сон")
+        self.assertEqual(self.lem.lemmatize("после промывки пил воду"), "после промывка пить вода")
+        self.assertEqual(self.lem.lemmatize("он после каждой такой промывки пил воду"), "он после каждый такой промывка пить вода")
+        self.assertEqual(self.lem.lemmatize("после промывки сопел двигатель заработал"), "после промывка сопло двигатель заработать")
+        self.assertEqual(self.lem.lemmatize("пара пил по дереву"), "пара пила по дерево")
+        self.assertEqual(self.lem.lemmatize("он пару пил"), "он пара пить")
+        self.assertEqual(self.lem.lemmatize("он без пары жил много лет"), "он без пара жить много год")
+        self.assertEqual(self.lem.key("qrevo 5 л 2 фильтра", profile="technical", compact_codes=True), "2 5 qrevo л фильтр")
+        self.assertEqual(self.lem.key("кабель пв 12 м 2 жилы", profile="technical", compact_codes=True), "12 2 жила кабель м пв")
+        self.assertEqual(self.lem.agree_number(5, "штрих картины"), "5 штрихов картины")
+        self.assertEqual(self.lem.agree_number(5, "селфи девушки"), "5 селфи девушки")
+
+        # 7. Strict batch validation parity (native + fallback + C-ABI non-JSON whitespace)
+        native = self.lem._native
+        assert native is not None
+        for use_v07 in (True, False):
+            prev_flag = native._has_v07_batch
+            native._has_v07_batch = use_v07
+            try:
+                for fn in (self.lem.analyze_batch, self.lem.word_candidates_batch, self.lem.adj_to_noun_batch):
+                    self.assertEqual(fn(w for w in []), [])
+                    with self.assertRaises(TypeError):
+                        fn([None])  # type: ignore[list-item]
+                    with self.assertRaises(TypeError):
+                        fn([123])  # type: ignore[list-item]
+                    with self.assertRaises(TypeError):
+                        fn("слово")
+                    with self.assertRaises(TypeError):
+                        fn(None)  # type: ignore[arg-type]
+                    with self.assertRaises(ValueError):
+                        fn(["a\x00b"])
+                    with self.assertRaises(UnicodeEncodeError):
+                        fn(["\ud800"])
+            finally:
+                native._has_v07_batch = prev_flag
+
+        # Direct C-ABI: reject empty 0-byte payload (matches WASM) and vertical tab '\x0b', accept '[]'
+        import ctypes as _ct
+        out_len = _ct.c_int(99)
+        for sym in (
+            native._lib.rulemma_analyze_batch,
+            native._lib.rulemma_word_candidates_batch,
+            native._lib.rulemma_adj_to_noun_batch,
+        ):
+            for bad_raw in (b"", b"\x0b[]"):
+                out_len.value = 99
+                ptr = sym(self.lem._handle, bad_raw, len(bad_raw), _ct.byref(out_len))
+                self.assertFalse(ptr)
+                self.assertEqual(out_len.value, 0)
+            out_len.value = 0
+            ok_ptr = sym(self.lem._handle, b"[]", 2, _ct.byref(out_len))
+            self.assertTrue(ok_ptr)
+            self.assertEqual(native._take_bytes_n(ok_ptr, int(out_len.value)), "[]")
 
     def test_batch_and_latency(self) -> None:
         batch = ["зимние кроссовки найк", "кроссовки на зиму найк", "спрей от комаров детский", "кофемашина хуавей"] * 2500

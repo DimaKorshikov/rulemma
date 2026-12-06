@@ -404,6 +404,7 @@ var invariableHyphenPrefixes = map[string]struct{}{
 	"комфорт": {}, "эконом": {}, "элит": {}, "беби": {}, "бэби": {}, "бонус": {}, "экстра": {},
 	"тренд": {}, "тв": {}, "сд": {}, "двд": {},
 	"жар": {}, "чудо": {}, "горе": {}, "дизель": {}, "вакуум": {}, "штрих": {},
+	"блютуз": {}, "блютус": {}, "степ": {}, "вайфай": {}, "селфи": {},
 }
 
 // invariableHyphenPairs lists lexicalized compound nouns where an otherwise declinable
@@ -1370,29 +1371,46 @@ func (l *Lemmatizer) analyzePhraseSpan(fields []string, ps *paradigmStore) (meta
 			prev := metas[headIdx]
 			prevGen := prev.ref.flags & pfGenderMask
 			curGen := m.ref.flags & pfGenderMask
-			// Case 0: indeclinable analytical prefix-word ("авто палатка", "аудио кабель",
-			// "видео карта", "эко кожа", "барбекю комплекс") before a nominative head noun.
+			// Case 0: indeclinable (Fixd) or preposed analytical noun modifier ("авто палатка",
+			// "аудио кабель", "селфи палка", "блютуз колонка", "степ платформа", "фитнес браслет",
+			// "бизнес план") before a nominative head noun.
+			isPreposedMod := false
+			allowAmbigGenNomn := false
 			if prev.ref.flags&pfFixd != 0 {
 				if _, isMod := invariableAnalyticalModifiers[prev.low]; isMod {
-					if m.ref.flags&pfFixd != 0 {
-						if _, isMod2 := invariableAnalyticalModifiers[m.low]; isMod2 {
-							metas[headIdx].isN = false
-							headIdx = i
-							continue
-						}
-					} else {
-						isNomn := m.low == m.lemma || m.prodIsPl
-						if !isNomn {
-							if mBits, ok := l.morphBits(m.low); ok {
-								mCases := uint8((mBits & morphCasesMask) >> morphCasesShift)
+					isPreposedMod = true
+					_, isPossFixd := possessiveFixdModifiers[prev.low]
+					allowAmbigGenNomn = !isPossFixd
+				}
+			} else if prev.low == prev.lemma && !(prev.low == "степ" && strings.ContainsAny(prev.orig, "ёЁ")) {
+				if ambigOK, isMod := preposedNounModifiers[prev.low]; isMod {
+					isPreposedMod = true
+					allowAmbigGenNomn = ambigOK
+				}
+			}
+			if isPreposedMod && !m.revAmbig {
+				if m.ref.flags&pfFixd != 0 {
+					if _, isMod2 := invariableAnalyticalModifiers[m.low]; isMod2 {
+						metas[headIdx].isN = false
+						headIdx = i
+						continue
+					}
+				} else {
+					isNomn := m.low == m.lemma || m.prodIsPl
+					if !isNomn {
+						if mBits, ok := l.morphBits(m.low); ok {
+							mCases := uint8((mBits & morphCasesMask) >> morphCasesShift)
+							if allowAmbigGenNomn {
 								isNomn = mCases&caseBitNomn != 0
+							} else {
+								isNomn = mCases&caseBitNomn != 0 && mCases&caseBitGent == 0
 							}
 						}
-						if isNomn {
-							metas[headIdx].isN = false
-							headIdx = i
-							continue
-						}
+					}
+					if isNomn {
+						metas[headIdx].isN = false
+						headIdx = i
+						continue
 					}
 				}
 			}

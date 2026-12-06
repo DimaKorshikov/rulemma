@@ -29,6 +29,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"runtime"
 	"strings"
 	"sync"
@@ -1281,6 +1282,155 @@ func rulemma_agree_number_ex(h C.int64_t, n C.double, phrase *C.char, optsJSON *
 		return nil
 	}
 	return C.CString(lem.AgreeNumberWithOptions(float64(n), C.GoString(phrase), opts))
+}
+
+func decodeStringArrayJSONC(payload *C.char, payloadLen C.int, fnName string) ([]string, error) {
+	if payloadLen < 0 {
+		return nil, fmt.Errorf("%s: negative payload length", fnName)
+	}
+	if payload == nil || payloadLen == 0 {
+		return nil, fmt.Errorf("%s: payload must be a JSON array of strings", fnName)
+	}
+	raw := C.GoBytes(unsafe.Pointer(payload), payloadLen)
+	if !utf8.Valid(raw) {
+		return nil, fmt.Errorf("%s: invalid UTF-8", fnName)
+	}
+	rawStr := string(raw)
+	if hasLoneJSONSurrogate(rawStr) {
+		return nil, fmt.Errorf("%s: lone UTF-16 surrogate in JSON", fnName)
+	}
+	// Do NOT call bytes.TrimSpace here: it strips non-JSON ASCII whitespace such as '\v' (0x0b).
+	// json.NewDecoder accepts strictly RFC 8259 whitespace (' ', '\t', '\r', '\n').
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	tok, err := dec.Token()
+	if err != nil {
+		return nil, fmt.Errorf("%s json: %w", fnName, err)
+	}
+	if d, ok := tok.(json.Delim); !ok || d != '[' {
+		return nil, fmt.Errorf("%s: payload must be a JSON array of strings", fnName)
+	}
+	out := make([]string, 0, 16)
+	for dec.More() {
+		vTok, err := dec.Token()
+		if err != nil {
+			return nil, fmt.Errorf("%s json: %w", fnName, err)
+		}
+		s, ok := vTok.(string)
+		if !ok {
+			return nil, fmt.Errorf("%s: element %d must be a JSON string", fnName, len(out))
+		}
+		if !utf8.ValidString(s) || strings.IndexByte(s, 0) >= 0 {
+			return nil, fmt.Errorf("%s: element %d contains invalid UTF-8 or NUL byte", fnName, len(out))
+		}
+		out = append(out, s)
+	}
+	endTok, err := dec.Token()
+	if err != nil {
+		return nil, fmt.Errorf("%s json: %w", fnName, err)
+	}
+	if d, ok := endTok.(json.Delim); !ok || d != ']' {
+		return nil, fmt.Errorf("%s: expected closing bracket", fnName)
+	}
+	var trailing any
+	if err := dec.Decode(&trailing); err != io.EOF {
+		return nil, fmt.Errorf("%s: unexpected trailing data in JSON", fnName)
+	}
+	return out, nil
+}
+
+func returnJSONBytesC(b []byte, outLen *C.int, fnName string) *C.char {
+	if len(b) > math.MaxInt32 {
+		if outLen != nil {
+			*outLen = 0
+		}
+		setErr(fmt.Errorf("%s: serialized response size %d exceeds C.int limit", fnName, len(b)))
+		return nil
+	}
+	if outLen != nil {
+		*outLen = C.int(len(b))
+	}
+	return C.CString(string(b))
+}
+
+// rulemma_analyze_batch takes a UTF-8 JSON array of words and returns a UTF-8 JSON array of WordInfo
+// objects in exact 1-to-1 order in a single CGO call.
+//
+//export rulemma_analyze_batch
+func rulemma_analyze_batch(h C.int64_t, payload *C.char, payloadLen C.int, outLen *C.int) *C.char {
+	if outLen != nil {
+		*outLen = 0
+	}
+	lem := getLem(int64(h))
+	if lem == nil {
+		setErr(fmt.Errorf("invalid or closed rulemma handle"))
+		return nil
+	}
+	words, err := decodeStringArrayJSONC(payload, payloadLen, "analyze_batch")
+	if err != nil {
+		setErr(err)
+		return nil
+	}
+	res := lem.AnalyzeBatch(words)
+	b, err := json.Marshal(res)
+	if err != nil {
+		setErr(err)
+		return nil
+	}
+	return returnJSONBytesC(b, outLen, "analyze_batch")
+}
+
+// rulemma_word_candidates_batch takes a UTF-8 JSON array of words and returns a UTF-8 JSON array
+// of candidate arrays in exact 1-to-1 order (empty [] for words with no candidates) in a single CGO call.
+//
+//export rulemma_word_candidates_batch
+func rulemma_word_candidates_batch(h C.int64_t, payload *C.char, payloadLen C.int, outLen *C.int) *C.char {
+	if outLen != nil {
+		*outLen = 0
+	}
+	lem := getLem(int64(h))
+	if lem == nil {
+		setErr(fmt.Errorf("invalid or closed rulemma handle"))
+		return nil
+	}
+	words, err := decodeStringArrayJSONC(payload, payloadLen, "word_candidates_batch")
+	if err != nil {
+		setErr(err)
+		return nil
+	}
+	res := lem.WordCandidatesBatch(words)
+	b, err := json.Marshal(res)
+	if err != nil {
+		setErr(err)
+		return nil
+	}
+	return returnJSONBytesC(b, outLen, "word_candidates_batch")
+}
+
+// rulemma_adj_to_noun_batch takes a UTF-8 JSON array of words and returns a UTF-8 JSON array
+// of {"noun":"...","matched":bool} entries in exact 1-to-1 order in a single CGO call.
+//
+//export rulemma_adj_to_noun_batch
+func rulemma_adj_to_noun_batch(h C.int64_t, payload *C.char, payloadLen C.int, outLen *C.int) *C.char {
+	if outLen != nil {
+		*outLen = 0
+	}
+	lem := getLem(int64(h))
+	if lem == nil {
+		setErr(fmt.Errorf("invalid or closed rulemma handle"))
+		return nil
+	}
+	words, err := decodeStringArrayJSONC(payload, payloadLen, "adj_to_noun_batch")
+	if err != nil {
+		setErr(err)
+		return nil
+	}
+	res := lem.AdjToNounBatch(words)
+	b, err := json.Marshal(res)
+	if err != nil {
+		setErr(err)
+		return nil
+	}
+	return returnJSONBytesC(b, outLen, "adj_to_noun_batch")
 }
 
 func main() {}

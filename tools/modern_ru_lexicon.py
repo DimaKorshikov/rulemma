@@ -752,6 +752,8 @@ MODERN_NOUNS: tuple[ModernNounSpec, ...] = (
     ModernNounSpec("штабелер", "masc", force=True),
     ModernNounSpec("ортониксия", "femn", kind="sgtm", force=True),
     ModernNounSpec("никах", "masc", force=True),
+    # v0.7.0: high-frequency declinable abbreviation absent from OpenCorpora base form (цума is in dict)
+    ModernNounSpec("цум", "masc", force=True),
 )
 
 # --- 2. Modern Adjectives (full 26-slot declension + adj_forms agreement) ---
@@ -1231,6 +1233,9 @@ MODERN_INVARIABLES: tuple[tuple[str, ...], ...] = (
     ("скс", "NOUN", "femn", "both"),   # структурированная кабельная система
     ("кср", "NOUN", "masc", "both"),   # классификатор строительных ресурсов
     ("усб", "NOUN", "", "both"),       # УСБ (USB м.р. / УСБ ср.р. / опечатка ОСБ ж.р.)
+    # v0.7.0: general-language technical/agricultural abbreviations from OOV feedback
+    ("крс", "NOUN", "masc", "sing"),   # крупный рогатый скот
+    ("мма", "NOUN", "", "both"),       # MMA (ручная дуговая сварка ж.р. / единоборства мн.ч.)
 )
 
 

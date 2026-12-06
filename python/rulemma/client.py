@@ -1096,6 +1096,12 @@ class RuLemma:
             return self._native.adj_to_noun(self._handle, word)
         raise RuntimeError("adj_to_noun() requires native backend (librulemma.so)")
 
+    def adj_to_noun_batch(self, words: Iterable[str]) -> list[tuple[str, bool]]:
+        """Map a batch of words through adj_to_noun() in exact 1-to-1 order in a single CGO call."""
+        if self._native is not None:
+            return self._native.adj_to_noun_batch(self._handle, words)
+        raise RuntimeError("adj_to_noun_batch() requires native backend (librulemma)")
+
     def agree_adjective(self, adj: str, product_type: str) -> tuple[str, bool]:
         """Inflect a Russian adjective to agree in gender/number with product_type."""
         if self._native is not None:
@@ -1118,9 +1124,21 @@ class RuLemma:
             return self._native.analyze(self._handle, word)
         raise RuntimeError("analyze() requires native backend (librulemma.so)")
 
+    def analyze_batch(self, words: Iterable[str]) -> list[dict[str, Any]]:
+        """Return compact morphological analyses for a batch of words in exact 1-to-1 order in a single CGO call."""
+        if self._native is not None:
+            return self._native.analyze_batch(self._handle, words)
+        raise RuntimeError("analyze_batch() requires native backend (librulemma)")
+
     def word_candidates(self, word: str) -> list[dict[str, Any]]:
         """Return all valid dictionary (lemma, pos, cases) candidates for a word (e.g. 'пил' -> пить/пила)."""
         return list(self.analyze(word).get("candidates") or [])
+
+    def word_candidates_batch(self, words: Iterable[str]) -> list[list[dict[str, Any]]]:
+        """Return morphological candidates for a batch of words in exact 1-to-1 order in a single CGO call."""
+        if self._native is not None:
+            return self._native.word_candidates_batch(self._handle, words)
+        raise RuntimeError("word_candidates_batch() requires native backend (librulemma)")
 
     def prep_governs(self, prep: str, next_word: str) -> bool:
         """Report whether Russian preposition governs next_word (e.g. ('с', 'цинком') -> True, ('с', '1000') -> False)."""

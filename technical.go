@@ -997,13 +997,56 @@ func TokenizeTechnical(text string, opts TokenizerOptions) []TechToken {
 	}
 
 	// Second pass: optional CompactCodes for space-separated model codes ("p 6000" -> "p6000", "мб 23" -> "мб23", "ecam 220" -> "ecam220").
-	// Never merge when the number is followed by a unit ("qrevo 5 л" keeps "5 л" as a volume, not a model code "qrevo5").
+	// Never merge when the number is followed by a unit ("qrevo 5 л" keeps "5 л" as a volume, not a model code "qrevo5"),
+	// EXCEPT when a single-letter unit token after a short (1..3 rune) series prefix itself immediately starts the next
+	// model-code segment (e.g. "реле ел 12 м 15" -> "ел12 м15", "реле ел 12 м 15 400в" -> "ел12 м15 400 в"), whereas:
+	//   - "кабель пв 12 м 220 в" keeps "12 м" and "220 в" (unit after second number);
+	//   - "qrevo 5 л 2 фильтра" keeps "5 л" and "2 фильтра" (counted noun after second number);
+	//   - "кабель пв 12 м 2 жилы" keeps "12 м" and "2 жилы" (counted noun after second number).
+	// Also, once a unit token remains attached to an unmerged preceding tech_num ("5 л", "12 м"),
+	// it MUST NOT merge rightward with a following number ("л 2" -> "л2", "м 2" -> "м2").
+	var startsNextModelCode func(pos int) bool
+	startsNextModelCode = func(pos int) bool {
+		if pos+1 >= len(raw) {
+			return false
+		}
+		if raw[pos].afterClauseSep || raw[pos+1].afterClauseSep {
+			return false
+		}
+		if raw[pos].kind != "word" || utf8.RuneCountInString(raw[pos].norm) != 1 || !isModelCodePrefix(raw[pos].norm) {
+			return false
+		}
+		if raw[pos+1].isDecimal || !(raw[pos+1].kind == "tech_num" || (raw[pos+1].kind == "word" && startsWithDigit(raw[pos+1].norm))) {
+			return false
+		}
+		if pos+2 < len(raw) {
+			nxt := raw[pos+2]
+			if !nxt.afterClauseSep {
+				if isUnitToken(nxt.norm) {
+					return false
+				}
+				// If the second number is immediately followed by a regular word ("2 фильтра", "2 жилы",
+				// "2 белых жилы"), treat it as a counted noun phrase rather than a series modifier,
+				// unless that word itself opens another chained model-code segment ("ел 12 м 15 к 3").
+				if nxt.kind == "word" && !startsWithDigit(nxt.norm) && !startsNextModelCode(pos+2) {
+					return false
+				}
+			}
+		}
+		return true
+	}
 	if opts.CompactCodes && len(raw) >= 2 {
 		merged := make([]rawTechItem, 0, len(raw))
 		for k := 0; k < len(raw); k++ {
-			if k+1 < len(raw) && raw[k].kind == "word" && isModelCodePrefix(raw[k].norm) &&
+			// A unit token already serving an unmerged numeric quantity on the left ("5 л", "12 м")
+			// cannot be hijacked as a model-code prefix for a following number ("2 фильтра", "2 жилы").
+			attachedUnit := len(merged) > 0 && merged[len(merged)-1].kind == "tech_num" &&
+				!raw[k].afterClauseSep && isUnitToken(raw[k].norm)
+			if !attachedUnit && k+1 < len(raw) && raw[k].kind == "word" && isModelCodePrefix(raw[k].norm) &&
 				(raw[k+1].kind == "tech_num" || (raw[k+1].kind == "word" && startsWithDigit(raw[k+1].norm))) &&
-				!raw[k+1].isDecimal && !(k+2 < len(raw) && isUnitToken(raw[k+2].norm)) {
+				!raw[k+1].isDecimal &&
+				!(k+2 < len(raw) && isUnitToken(raw[k+2].norm) &&
+					!(utf8.RuneCountInString(raw[k].norm) <= 3 && startsNextModelCode(k+2))) {
 				merged = append(merged, rawTechItem{
 					norm: raw[k].norm + raw[k+1].norm,
 					orig: raw[k].orig + " " + raw[k+1].orig,

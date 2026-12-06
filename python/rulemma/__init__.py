@@ -23,5 +23,5 @@ __all__ = [
     "preposition",
     "__version__",
 ]
-__version__ = "0.6.6"
+__version__ = "0.7.0"
 __authors__ = ("Коршиков Дмитрий", "Gemini")

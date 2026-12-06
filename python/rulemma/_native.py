@@ -196,6 +196,26 @@ class NativeLib:
             ]
             lib.rulemma_is_known_batch.restype = ctypes.c_void_p
 
+        self._has_v07_batch = (
+            hasattr(lib, "rulemma_analyze_batch")
+            and hasattr(lib, "rulemma_word_candidates_batch")
+            and hasattr(lib, "rulemma_adj_to_noun_batch")
+        )
+        if self._has_v07_batch:
+            for fn_name in (
+                "rulemma_analyze_batch",
+                "rulemma_word_candidates_batch",
+                "rulemma_adj_to_noun_batch",
+            ):
+                fn = getattr(lib, fn_name)
+                fn.argtypes = [
+                    ctypes.c_int64,
+                    ctypes.c_char_p,
+                    ctypes.c_int,
+                    ctypes.POINTER(ctypes.c_int),
+                ]
+                fn.restype = ctypes.c_void_p
+
         lib.rulemma_free.argtypes = [ctypes.c_int64]
         lib.rulemma_free.restype = None
 
@@ -909,3 +929,77 @@ class NativeLib:
             raise RuntimeError(self._last_error() or "rulemma_is_known_batch failed")
         flags = self._take_bytes_n(ptr, int(out_len.value))
         return [ch == "1" for ch in flags]
+
+    @staticmethod
+    def _prepare_strict_str_batch(words: Any, fn_name: str) -> list[str]:
+        if isinstance(words, (str, bytes, bytearray)):
+            raise TypeError(f"{fn_name}: words must be an iterable of str, not {type(words).__name__}")
+        try:
+            iterator = iter(words)
+        except TypeError as exc:
+            raise TypeError(f"{fn_name}: words must be an iterable of str, not {type(words).__name__}") from exc
+        strs: list[str] = []
+        for idx, item in enumerate(iterator):
+            if not isinstance(item, str):
+                raise TypeError(f"{fn_name}: element {idx} must be str, got {type(item).__name__}")
+            if "\x00" in item:
+                raise ValueError(f"{fn_name}: element {idx} must not contain NUL byte")
+            strs.append(item)
+        return strs
+
+    @staticmethod
+    def _encode_strict_json_batch(strs: list[str], fn_name: str) -> bytes:
+        # Reject lone UTF-16 surrogates identically to single-word UTF-8 encoding.
+        payload = json.dumps(strs, ensure_ascii=False).encode("utf-8")
+        if len(payload) > 0x7FFFFFFF:
+            raise OverflowError(f"{fn_name}: JSON payload size {len(payload)} exceeds C int limit")
+        return payload
+
+    def analyze_batch(self, handle: int, words: Any) -> list[dict[str, Any]]:
+        check_fork_safety()
+        strs = self._prepare_strict_str_batch(words, "analyze_batch")
+        if not strs:
+            return []
+        if not self._has_v07_batch:
+            return [self.analyze(handle, w) for w in strs]
+        payload = self._encode_strict_json_batch(strs, "analyze_batch")
+        out_len = ctypes.c_int(0)
+        ptr = self._lib.rulemma_analyze_batch(handle, payload, len(payload), ctypes.byref(out_len))
+        if not ptr:
+            raise RuntimeError(self._last_error() or "rulemma_analyze_batch failed")
+        raw = self._take_bytes_n(ptr, int(out_len.value))
+        return json.loads(raw) if raw else []
+
+    def word_candidates_batch(self, handle: int, words: Any) -> list[list[dict[str, Any]]]:
+        check_fork_safety()
+        strs = self._prepare_strict_str_batch(words, "word_candidates_batch")
+        if not strs:
+            return []
+        if not self._has_v07_batch:
+            return [list(self.analyze(handle, w).get("candidates") or []) for w in strs]
+        payload = self._encode_strict_json_batch(strs, "word_candidates_batch")
+        out_len = ctypes.c_int(0)
+        ptr = self._lib.rulemma_word_candidates_batch(handle, payload, len(payload), ctypes.byref(out_len))
+        if not ptr:
+            raise RuntimeError(self._last_error() or "rulemma_word_candidates_batch failed")
+        raw = self._take_bytes_n(ptr, int(out_len.value))
+        if not raw:
+            return [[] for _ in strs]
+        return [list(c) if c else [] for c in json.loads(raw)]
+
+    def adj_to_noun_batch(self, handle: int, words: Any) -> list[tuple[str, bool]]:
+        check_fork_safety()
+        strs = self._prepare_strict_str_batch(words, "adj_to_noun_batch")
+        if not strs:
+            return []
+        if not self._has_v07_batch:
+            return [self.adj_to_noun(handle, w) for w in strs]
+        payload = self._encode_strict_json_batch(strs, "adj_to_noun_batch")
+        out_len = ctypes.c_int(0)
+        ptr = self._lib.rulemma_adj_to_noun_batch(handle, payload, len(payload), ctypes.byref(out_len))
+        if not ptr:
+            raise RuntimeError(self._last_error() or "rulemma_adj_to_noun_batch failed")
+        raw = self._take_bytes_n(ptr, int(out_len.value))
+        if not raw:
+            return []
+        return [(str(item["noun"]), bool(item["matched"])) for item in json.loads(raw)]

@@ -4,10 +4,10 @@
 
 ## Как подать PR в `conda-forge/staged-recipes`
 
-1. После выхода релиза `vX.Y.Z` на PyPI получите SHA-256 архива `rulemma-X.Y.Z.tar.gz`:
+1. После выхода релиза `vX.Y.Z` на PyPI получите SHA-256 архива `rulemma-X.Y.Z.tar.gz` (официальный сайт: [rulemma.ru](https://rulemma.ru/)):
 
 ```bash
-curl -sL "https://pypi.org/pypi/rulemma/0.6.0/json" \
+curl -sL "https://pypi.org/pypi/rulemma/0.7.0/json" \
   | python3 -c "import json,sys; d=json.load(sys.stdin); print([u['digests']['sha256'] for u in d['urls'] if u['packagetype']=='sdist'][0])"
 ```
 

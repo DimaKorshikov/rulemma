@@ -16,14 +16,161 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"strings"
 	"sync"
 	"syscall/js"
+	"unicode/utf8"
 
 	"github.com/DimaKorshikov/rulemma"
 )
+
+func isStrictStringArrayBatchMethod(method string) bool {
+	return method == "analyze_batch" || method == "word_candidates_batch" || method == "adj_to_noun_batch"
+}
+
+func jsStringHasLoneSurrogate(v js.Value) bool {
+	strProto := js.Global().Get("String").Get("prototype")
+	if fn := strProto.Get("isWellFormed"); fn.Type() == js.TypeFunction {
+		return !fn.Call("call", v).Bool()
+	}
+	charCodeAt := strProto.Get("charCodeAt")
+	n := js.Global().Get("Object").Invoke(v).Length()
+	for i := 0; i < n; i++ {
+		c := charCodeAt.Call("call", v, i).Int()
+		if c >= 0xD800 && c <= 0xDBFF {
+			if i+1 < n {
+				nxt := charCodeAt.Call("call", v, i+1).Int()
+				if nxt >= 0xDC00 && nxt <= 0xDFFF {
+					i++
+					continue
+				}
+			}
+			return true
+		}
+		if c >= 0xDC00 && c <= 0xDFFF {
+			return true
+		}
+	}
+	return false
+}
+
+func parseHex4(s string) (uint16, bool) {
+	if len(s) != 4 {
+		return 0, false
+	}
+	var v uint16
+	for i := 0; i < 4; i++ {
+		c := s[i]
+		var d uint16
+		switch {
+		case c >= '0' && c <= '9':
+			d = uint16(c - '0')
+		case c >= 'a' && c <= 'f':
+			d = uint16(c-'a') + 10
+		case c >= 'A' && c <= 'F':
+			d = uint16(c-'A') + 10
+		default:
+			return 0, false
+		}
+		v = (v << 4) | d
+	}
+	return v, true
+}
+
+func hasLoneJSONSurrogate(s string) bool {
+	inStr := false
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !inStr {
+			if c == '"' {
+				inStr = true
+			}
+			continue
+		}
+		if c == '"' {
+			inStr = false
+			continue
+		}
+		if c == '\\' {
+			if i+1 >= len(s) {
+				return false
+			}
+			if s[i+1] == 'u' && i+6 <= len(s) {
+				code, ok := parseHex4(s[i+2 : i+6])
+				if ok {
+					if code >= 0xD800 && code <= 0xDBFF {
+						if i+12 <= len(s) && s[i+6] == '\\' && s[i+7] == 'u' {
+							low, ok2 := parseHex4(s[i+8 : i+12])
+							if ok2 && low >= 0xDC00 && low <= 0xDFFF {
+								i += 11
+								continue
+							}
+						}
+						return true
+					}
+					if code >= 0xDC00 && code <= 0xDFFF {
+						return true
+					}
+					i += 5
+					continue
+				}
+			}
+			i++
+		}
+	}
+	return false
+}
+
+// decodeStrictStringArrayJSON mirrors C-ABI decodeStringArrayJSONC: requires strictly valid UTF-8,
+// rejects lone UTF-16 surrogates, non-JSON whitespace (e.g. '\v'), non-array / null payloads,
+// non-string elements, embedded NUL bytes, and trailing tokens.
+func decodeStrictStringArrayJSON(payload, fnName string) ([]string, error) {
+	if !utf8.ValidString(payload) {
+		return nil, fmt.Errorf("%s: invalid UTF-8", fnName)
+	}
+	if hasLoneJSONSurrogate(payload) {
+		return nil, fmt.Errorf("%s: lone UTF-16 surrogate in JSON", fnName)
+	}
+	dec := json.NewDecoder(bytes.NewReader([]byte(payload)))
+	tok, err := dec.Token()
+	if err != nil {
+		return nil, fmt.Errorf("%s json: %w", fnName, err)
+	}
+	if d, ok := tok.(json.Delim); !ok || d != '[' {
+		return nil, fmt.Errorf("%s: payload must be a JSON array of strings", fnName)
+	}
+	out := make([]string, 0, 16)
+	for dec.More() {
+		vTok, err := dec.Token()
+		if err != nil {
+			return nil, fmt.Errorf("%s json: %w", fnName, err)
+		}
+		s, ok := vTok.(string)
+		if !ok {
+			return nil, fmt.Errorf("%s: element %d must be a JSON string", fnName, len(out))
+		}
+		if !utf8.ValidString(s) || strings.IndexByte(s, 0) >= 0 {
+			return nil, fmt.Errorf("%s: element %d contains invalid UTF-8 or NUL byte", fnName, len(out))
+		}
+		out = append(out, s)
+	}
+	endTok, err := dec.Token()
+	if err != nil {
+		return nil, fmt.Errorf("%s json: %w", fnName, err)
+	}
+	if d, ok := endTok.(json.Delim); !ok || d != ']' {
+		return nil, fmt.Errorf("%s: expected closing bracket", fnName)
+	}
+	var trailing any
+	if err := dec.Decode(&trailing); err != io.EOF {
+		return nil, fmt.Errorf("%s: unexpected trailing data in JSON", fnName)
+	}
+	return out, nil
+}
 
 var (
 	mu         sync.Mutex
@@ -334,12 +481,33 @@ func dispatchCall(l *rulemma.Lemmatizer, method, payload string) string {
 		return jsonResp(true, out, "")
 	case "analyze":
 		return jsonResp(true, l.Analyze(payload), "")
+	case "analyze_batch":
+		words, err := decodeStrictStringArrayJSON(payload, "analyze_batch")
+		if err != nil {
+			return jsonResp(false, nil, err.Error())
+		}
+		return jsonResp(true, l.AnalyzeBatch(words), "")
 	case "word_candidates":
 		cands := l.WordCandidates(payload)
 		if cands == nil {
 			cands = []rulemma.Candidate{}
 		}
 		return jsonResp(true, cands, "")
+	case "word_candidates_batch":
+		words, err := decodeStrictStringArrayJSON(payload, "word_candidates_batch")
+		if err != nil {
+			return jsonResp(false, nil, err.Error())
+		}
+		return jsonResp(true, l.WordCandidatesBatch(words), "")
+	case "adj_to_noun":
+		noun, matched := l.AdjToNoun(payload)
+		return jsonResp(true, rulemma.AdjToNounResult{Noun: noun, Matched: matched}, "")
+	case "adj_to_noun_batch":
+		words, err := decodeStrictStringArrayJSON(payload, "adj_to_noun_batch")
+		if err != nil {
+			return jsonResp(false, nil, err.Error())
+		}
+		return jsonResp(true, l.AdjToNounBatch(words), "")
 	case "prep_governs":
 		var req struct {
 			Prep     string `json:"prep"`
@@ -637,6 +805,15 @@ func main() {
 			return jsonResp(false, nil, "invalid handle")
 		}
 		method := args[1].String()
+		if isStrictStringArrayBatchMethod(method) {
+			if len(args) < 3 || args[2].Type() != js.TypeString {
+				return jsonResp(false, nil, method+": payload must be a JSON array string")
+			}
+			if jsStringHasLoneSurrogate(args[2]) {
+				return jsonResp(false, nil, method+": lone UTF-16 surrogate in JSON")
+			}
+			return dispatchCall(l, method, args[2].String())
+		}
 		payload := ""
 		if len(args) >= 3 && !args[2].IsUndefined() && !args[2].IsNull() {
 			payload = args[2].String()
@@ -694,7 +871,16 @@ func main() {
 		if len(args) < 2 {
 			return jsonResp(false, nil, "expected (method, payloadJSON)")
 		}
-		return dispatchCall(l, args[0].String(), args[1].String())
+		method := args[0].String()
+		if isStrictStringArrayBatchMethod(method) {
+			if args[1].Type() != js.TypeString {
+				return jsonResp(false, nil, method+": payload must be a JSON array string")
+			}
+			if jsStringHasLoneSurrogate(args[1]) {
+				return jsonResp(false, nil, method+": lone UTF-16 surrogate in JSON")
+			}
+		}
+		return dispatchCall(l, method, args[1].String())
 	}))
 
 	select {}

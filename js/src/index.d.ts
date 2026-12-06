@@ -164,6 +164,11 @@ export declare const CORE_TABLES: readonly CoreTableName[];
 export declare const LAZY_TABLES: readonly LazyTableName[];
 export declare const ALL_TABLES: readonly TableName[];
 
+export interface AdjToNounResult {
+  noun: string;
+  matched: boolean;
+}
+
 export declare class RuLemma {
   readonly closed: boolean;
   version(): string;
@@ -189,7 +194,11 @@ export declare class RuLemma {
   lemmatizeAll(texts: Iterable<string>, options?: KeyOptions): Array<[string, string, string]>;
   tokenizeTechnical(text: string, options?: TokenizerOptions): TechToken[];
   analyze(word: string): WordInfo;
+  analyzeBatch(words: Iterable<string>): WordInfo[];
   wordCandidates(word: string): Candidate[];
+  wordCandidatesBatch(words: Iterable<string>): Candidate[][];
+  adjToNoun(word: string): AdjToNounResult;
+  adjToNounBatch(words: Iterable<string>): AdjToNounResult[];
   prepGoverns(prep: string, nextWord: string): boolean;
   inflect(
     word: string,

@@ -3,6 +3,9 @@
 //
 // Dictionaries are read-only after Load, making every method safe for concurrent use
 // across goroutines with zero lock contention.
+//
+// Official website: https://rulemma.ru/ (browser WASM demo: https://rulemma.ru/tools/,
+// documentation: https://rulemma.ru/api/).
 package rulemma
 
 import (
@@ -1468,6 +1471,22 @@ func (l *Lemmatizer) AdjToNoun(word string) (string, bool) {
 		return noun, true
 	}
 	return lm, false
+}
+
+// AdjToNounResult holds a single relational adjective -> noun mapping outcome for AdjToNounBatch.
+type AdjToNounResult struct {
+	Noun    string `json:"noun"`
+	Matched bool   `json:"matched"`
+}
+
+// AdjToNounBatch maps each word through AdjToNoun in exact 1-to-1 order.
+func (l *Lemmatizer) AdjToNounBatch(words []string) []AdjToNounResult {
+	out := make([]AdjToNounResult, len(words))
+	for i, w := range words {
+		noun, matched := l.AdjToNoun(w)
+		out[i] = AdjToNounResult{Noun: noun, Matched: matched}
+	}
+	return out
 }
 
 // NounToAdjs returns the sorted list of canonical relational adjectives mapped to noun in adj_noun.tsv.gz

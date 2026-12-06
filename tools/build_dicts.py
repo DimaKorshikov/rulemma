@@ -169,6 +169,12 @@ CORE_EXTRA_WORDS: tuple[str, ...] = (
     "праздновать", "рвануть", "скакнуть", "покупаю", "достаю", "жарю",
     # v0.6.5: preserve nominative profession noun alongside гальваника
     "гальваник",
+    # v0.7.0: frequent general-language participle/adverb/numeral forms from live feedback
+    "произошедший", "произошедшего", "произошедшему", "произошедшим", "произошедшем",
+    "произошедшая", "произошедшей", "произошедшую", "произошедшее",
+    "произошедшие", "произошедших", "произошедшими",
+    "вничью",
+    "двести", "двухсот", "двумстам", "двумястами", "двухстах",
 )
 
 # Common Russian product types missing or lacking gender/number in raw types.json.
@@ -198,6 +204,7 @@ REQUIRED_TYPES: dict[str, tuple[str, str]] = {
     "лосины": ("", "plur"),
     "тайтсы": ("", "plur"),
     "дин-рейка": ("femn", "sing"),
+    "втирка": ("femn", "sing"),
     "худи": ("neut", "sing"),
 }
 
@@ -1424,6 +1431,206 @@ def _encode_oc_morph_entry(
     return bits, alt_entry, alt_gender_entry
 
 
+def _decline_type_case_mask(w: str, lm: str, gender: str, number: str) -> tuple[int, str] | None:
+    """Compute exact (6-bit case mask, 'sing'|'plur'|'both') for an inflected noun form w of lemma lm
+    using modern_ru_lexicon.decline_modern_noun (including fleeting -ок/-ек/-ец stems and pluralia tantum)."""
+    wn = norm_yo(w)
+    if not lm:
+        return None
+    specs: list[modern_lex.ModernNounSpec] = []
+    if number == "plur" and (not gender or lm.endswith(("ы", "и"))):
+        specs.append(modern_lex.ModernNounSpec(lemma=lm, gender="masc", kind="pltm"))
+    elif gender in ("masc", "femn", "neut"):
+        if gender == "femn" and not lm.endswith(("а", "я", "ь")):
+            return None
+        if gender == "neut" and not lm.endswith(("о", "е")):
+            return None
+        if gender == "masc" and lm[-1] in "оеиуюэы":
+            return None
+        specs.append(modern_lex.ModernNounSpec(lemma=lm, gender=gender, kind="regular"))
+        if gender == "masc" and len(lm) >= 5 and lm.endswith(("ок", "ек", "ец")):
+            specs.append(
+                modern_lex.ModernNounSpec(lemma=lm, gender="masc", kind="regular", fleeting=lm[:-2] + lm[-1])
+            )
+    else:
+        return None
+
+    case_order = ("nomn", "gent", "datv", "accs", "ablt", "loct")
+    for spec in specs:
+        try:
+            forms = modern_lex.decline_modern_noun(spec)
+        except Exception:
+            continue
+        mask = 0
+        has_sg = False
+        has_pl = False
+        for idx, form in enumerate(forms):
+            if form and norm_yo(form) == wn:
+                mask |= CASE_TO_6BIT[case_order[idx % 6]]
+                if idx < 6:
+                    has_sg = True
+                else:
+                    has_pl = True
+        if mask == 0:
+            if spec.kind == "pltm" and lm.endswith(("ы", "и")):
+                st = lm[:-1]
+                if wn in (st, st + "ов", st + "ев", st + "ей"):
+                    mask = CASE_TO_6BIT["gent"]
+                    has_pl = True
+            elif spec.gender == "femn" and lm.endswith("ья") and wn == lm[:-2] + "ий":
+                mask = CASE_TO_6BIT["gent"]
+                has_pl = True
+            elif spec.gender == "femn" and lm.endswith("а") and wn == lm[:-1]:
+                mask = CASE_TO_6BIT["gent"]
+                has_pl = True
+            elif spec.gender == "neut" and len(lm) >= 4 and lm.endswith("о") and wn in (
+                lm[:-2] + "е" + lm[-2],
+                lm[:-2] + "о" + lm[-2],
+            ):
+                mask = CASE_TO_6BIT["gent"]
+                has_pl = True
+        if mask:
+            num = "both" if (has_sg and has_pl) else ("sing" if has_sg else "plur")
+            return mask, num
+    return None
+
+
+def _encode_type_fallback_morph(
+    w: str,
+    lm: str,
+    tinfo: tuple[str, str],
+    parses: list,
+    morph: pymorphy3.MorphAnalyzer,
+) -> int | None:
+    """Encode morph bitmask for non-OpenCorpora wordforms backed by curated types.tsv.gz.
+
+    Fixes indirect forms (w != lm, e.g. 'гастроемкости', 'алкотестером', 'алькантаре') instead
+    of blindly tagging every inflected form of a product type as nominative singular.
+    """
+    tg, tn = tinfo
+    if not tn:
+        return None
+    wn = norm_yo(w)
+
+    # 1. Substantivized / regular adjectives listed under types (e.g. 'антикражные' -> 'антикражный')
+    if wn != lm and lm.endswith(("ый", "ий", "ой")):
+        adj_p = [p for p in parses if p.tag.POS == "ADJF" and norm_yo(p.normal_form) == lm]
+        if adj_p:
+            c6 = 0
+            has_sg = False
+            has_pl = False
+            g_set: set[str] = set()
+            for p in adj_p:
+                if p.tag.case:
+                    c6 |= CASE_TO_6BIT.get(str(p.tag.case), 0)
+                if str(p.tag.number or "") == "sing":
+                    has_sg = True
+                elif str(p.tag.number or "") == "plur":
+                    has_pl = True
+                if p.tag.gender:
+                    g_set.add(str(p.tag.gender))
+            if c6:
+                g_code = GENDER_CODES.get(next(iter(g_set)), 0) if len(g_set) == 1 and not has_pl else 0
+                n_str = "both" if (has_sg and has_pl) else ("plur" if has_pl else "sing")
+                return (
+                    POS_CODES["ADJF"]
+                    | (g_code << 5)
+                    | (NUMBER_CODES.get(n_str, 0) << 7)
+                    | (c6 << CASE_BIT_OFFSET)
+                    | FLAG_HAS_ADJ
+                    | FLAG_HAS_GOVERNED
+                )
+
+    g_code = GENDER_CODES.get(tg, 0)
+
+    # 2. Base / lemma form (including е/ё spelling variants like 'свёрло' -> 'сверло')
+    if wn == lm:
+        n_code = NUMBER_CODES.get(tn, 0)
+        c6 = CASE_TO_6BIT["nomn"]
+        # For inanimate Russian nouns, accusative == nominative for masc consonant/-й/-ь, neut, femn -ь, and plural.
+        if (
+            tn == "plur"
+            or (tg == "masc" and not lm.endswith(("а", "я")))
+            or tg == "neut"
+            or (tg == "femn" and lm.endswith("ь"))
+        ):
+            c6 |= CASE_TO_6BIT["accs"]
+        is_fixd = any(
+            p.tag.POS == "NOUN" and "Fixd" in p.tag and norm_yo(p.normal_form) == lm
+            for p in parses
+        )
+        flags = FLAG_INAN | FLAG_HAS_NOUN | FLAG_HAS_GOVERNED | FLAG_HAS_NOMN_NOUN
+        if is_fixd:
+            c6 = CASE_MASK_ALL
+            flags |= FLAG_FIXD
+        if lm in STRICT_PLTM_LEMMAS:
+            flags |= FLAG_PLTM
+            n_code = NUMBER_CODES["plur"]
+        return POS_CODES["NOUN"] | (g_code << 5) | (n_code << 7) | (c6 << CASE_BIT_OFFSET) | flags
+
+    # 3. Inflected indirect form (wn != lm): deterministic noun declension first
+    dec = _decline_type_case_mask(wn, lm, tg, tn)
+    if dec is None and "-" in wn and "-" in lm:
+        wl, wr = wn.rsplit("-", 1)
+        ll, lr = lm.rsplit("-", 1)
+        if wl == ll or (len(wl) >= 3 and len(ll) >= 3 and wl[:3] == ll[:3]):
+            dec = _decline_type_case_mask(wr, lr, tg, tn)
+            if dec is None:
+                rp = [p for p in morph.parse(wr) if p.tag.POS == "NOUN" and norm_yo(p.normal_form) == lr]
+                if rp:
+                    rc6 = 0
+                    hsg = hpl = False
+                    for p in rp:
+                        if "Fixd" in p.tag:
+                            rc6 = CASE_MASK_ALL
+                        elif p.tag.case:
+                            rc6 |= CASE_TO_6BIT.get(str(p.tag.case), 0)
+                        if str(p.tag.number or "") == "sing":
+                            hsg = True
+                        elif str(p.tag.number or "") == "plur":
+                            hpl = True
+                    if rc6:
+                        dec = (rc6, "both" if (hsg and hpl) else ("plur" if hpl else "sing"))
+
+    # 4. Fallback to pymorphy3 predicted NOUN parse matching exact lemma & compatible gender
+    if dec is None:
+        good = [
+            p for p in parses
+            if p.tag.POS == "NOUN"
+            and norm_yo(p.normal_form) == lm
+            and (not tg or not p.tag.gender or str(p.tag.gender) == tg)
+        ]
+        if good:
+            c6 = 0
+            hsg = hpl = False
+            for p in good:
+                if "Fixd" in p.tag:
+                    c6 = CASE_MASK_ALL
+                elif p.tag.case:
+                    c6 |= CASE_TO_6BIT.get(str(p.tag.case), 0)
+                if str(p.tag.number or "") == "sing":
+                    hsg = True
+                elif str(p.tag.number or "") == "plur":
+                    hpl = True
+            if c6:
+                dec = (c6, "both" if (hsg and hpl) else ("plur" if hpl else "sing"))
+
+    if dec is None:
+        # Unknown/typo indirect form: do not emit a bogus nominative tag; let runtime inference handle it.
+        return None
+
+    c6, n_str = dec
+    if tn == "plur" or lm in STRICT_PLTM_LEMMAS:
+        n_str = "plur"
+    n_code = NUMBER_CODES.get(n_str, 0)
+    flags = FLAG_INAN | FLAG_HAS_NOUN | FLAG_HAS_GOVERNED
+    if c6 & CASE_TO_6BIT["nomn"]:
+        flags |= FLAG_HAS_NOMN_NOUN
+    if lm in STRICT_PLTM_LEMMAS:
+        flags |= FLAG_PLTM
+    return POS_CODES["NOUN"] | (g_code << 5) | (n_code << 7) | (c6 << CASE_BIT_OFFSET) | flags
+
+
 def build_morph_and_alt_lemmas(
     clean_lemmas: dict[str, str],
     clean_types: dict[str, tuple[str, str]],
@@ -1473,24 +1680,12 @@ def build_morph_and_alt_lemmas(
                         alt_gender_map[w] = "|".join(genders[:5])
                 morph_map[w] = bits
                 continue
-            # Fallback to curated types.tsv.gz if available (e.g. кофемашина, мфу)
+            # Fallback to curated types.tsv.gz if available (e.g. кофемашина, мфу, гастроемкости)
             tinfo = clean_types.get(w) or clean_types.get(lm)
             if tinfo is not None and tinfo[1]:
-                g_code = GENDER_CODES.get(tinfo[0], 0)
-                n_code = NUMBER_CODES.get(tinfo[1], 0)
-                bits = (
-                    POS_CODES["NOUN"]
-                    | (g_code << 5)
-                    | (n_code << 7)
-                    | (CASE_TO_6BIT["nomn"] << CASE_BIT_OFFSET)
-                    | FLAG_INAN
-                    | FLAG_HAS_NOUN
-                    | FLAG_HAS_GOVERNED
-                    | FLAG_HAS_NOMN_NOUN
-                )
-                if lm in STRICT_PLTM_LEMMAS:
-                    bits |= FLAG_PLTM
-                morph_map[w] = bits
+                bits = _encode_type_fallback_morph(w, lm, tinfo, parses, morph)
+                if bits is not None:
+                    morph_map[w] = bits
             continue
 
         has_standard = any(
@@ -1679,6 +1874,13 @@ def supplement_unambig_oc_infinitives(
             continue
         yf = _compute_yo_flags(known, has_standard)
         morph_map[w] = POS_CODES["INFN"] | FLAG_HAS_VERB | yf
+        # Guard unambiguous -и infinitives against runtime fallbackSuffix stripping -и -> -ь/-а/-я/""
+        # (e.g. выпасти != выпасть, запасти != запасть, упасти != упасть, попасти != попасть, нейти != нейт).
+        if w not in clean_lemmas and len(w) >= 5 and w.endswith("и"):
+            stem = w[:-1]
+            if stem[-1] not in "аеёиоуыэюя":
+                if any(clean_lemmas.get(c) == c for c in (stem + "а", stem + "я", stem + "ь", stem)):
+                    clean_lemmas[w] = w
         added += 1
     return added
 

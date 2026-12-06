@@ -91,6 +91,8 @@ def load_context() -> dict:
     manifest = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
     results = json.loads(RESULTS_PATH.read_text(encoding="utf-8"))
     results_js = json.loads(RESULTS_JS_PATH.read_text(encoding="utf-8")) if RESULTS_JS_PATH.is_file() else {}
+    results_extra_path = ROOT / "benchmarks" / "results_extra.json"
+    results_extra = json.loads(results_extra_path.read_text(encoding="utf-8")) if results_extra_path.is_file() else {}
 
     data_dir = ROOT / "data"
     total_data_bytes = sum((data_dir / fname).stat().st_size for fname in manifest["files"].values())
@@ -111,7 +113,7 @@ def load_context() -> dict:
     models = {m["key"]: m for m in results["models"]}
     ru = models["rulemma"]
     peak_qps = max(
-        [int(ru["batch_qps"])]
+        [int(ru["batch_qps"]), int(ru.get("semkey_qps", 0))]
         + [int(r.get("lemmatize_qps", 0)) for r in scale_rows]
         + [int(r.get("semkey_qps", r.get("sem_qps", 0))) for r in scale_rows]
     )
@@ -121,6 +123,7 @@ def load_context() -> dict:
         "manifest": manifest,
         "results": results,
         "results_js": results_js,
+        "results_extra": results_extra,
         "models": models,
         "ru": ru,
         "scale_rows": scale_rows,
@@ -532,12 +535,22 @@ def render_pipeline(theme_name: str, t: dict[str, str], ctx: dict) -> str:
             out.append(f'<line x1="{ax1}" y1="{ay:.1f}" x2="{ax2-4}" y2="{ay:.1f}" stroke="{t["ref_line"]}" stroke-width="1.6"/>')
             out.append(f'<polygon points="{ax2},{ay:.1f} {ax2-7},{ay-4.5:.1f} {ax2-7},{ay+4.5:.1f}" fill="{t["ref_line"]}"/>')
 
-    # Bottom strip: 3 runtime targets (all numbers synchronized with current release)
+    # Bottom strip: 3 runtime targets (all numbers loaded dynamically from current release JSON benchmarks)
+    extra = ctx.get("results_extra") or {}
+    go_std = extra.get("go_stdlib") or {}
+    cli_tsv = extra.get("cli_tsv") or {}
+    if not go_std or not cli_tsv:
+        raise RuntimeError("benchmarks/results_extra.json missing go_stdlib/cli_tsv (run benchmarks/bench_extra.py)")
+    go_load_ms = float(go_std["load_ms"])
+    go_rss_mb = float(go_std["load_rss_mb"])
+    go_lk_us = float(go_std["lemma_key_us"])
+    cli_qps = int(cli_tsv["qps"])
+    cli_label = f"{cli_qps / 1_000_000:.2f}M/с" if cli_qps >= 1_000_000 else f"{int(round(cli_qps / 1000.0))}k/с"
     by, bh = 250, 48
     targets = [
-        ("Go stdlib (нативно)", "59 мс старт · 15.6 МБ RSS · 3.6 мкс/запр", t["blue"]),
+        ("Go stdlib (нативно)", f"{go_load_ms:.0f} мс старт · {go_rss_mb:.1f} МБ RSS · {go_lk_us:.1f} мкс/запр", t["blue"]),
         ("Python ctypes / CGO", f"до {peak_k}k запр/с · {ru_base_rss:.1f} МБ RSS · без GIL", t["accent"]),
-        ("CLI & WebAssembly", f"TSV до 1.6M/с · WASM {wasm_gz:.2f} МБ gzip", t["green"]),
+        ("CLI & WebAssembly", f"TSV {cli_label} · WASM {wasm_gz:.2f} МБ gzip", t["green"]),
     ]
     tw = 294
     tgap = 15
