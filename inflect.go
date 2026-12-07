@@ -755,12 +755,18 @@ func normalizeInflectOptions(opts InflectOptions) (optLemma, optGender string, o
 	return optLemma, optGender, true
 }
 
-func inferFormNumberInParadigm(low, lm string, def paradigmDef) string {
-	if def.kind != 'N' {
-		return "sing"
+func (l *Lemmatizer) hasMorphLoaded() bool {
+	if l == nil || l.shared == nil {
+		return false
 	}
-	hasSing := false
-	hasPlur := false
+	ms := l.shared.morphStore.Load()
+	return ms != nil && ms.morph != nil && ms.morph.Len() > 0
+}
+
+func paradigmFormNumbers(low, lm string, def paradigmDef) (hasSing, hasPlur bool) {
+	if def.kind != 'N' {
+		return false, false
+	}
 	for slot := 0; slot < 6 && slot < len(def.endings); slot++ {
 		if f, ok := applyParadigmSlot(lm, def, slot); ok && f == low {
 			hasSing = true
@@ -773,6 +779,28 @@ func inferFormNumberInParadigm(low, lm string, def paradigmDef) string {
 			break
 		}
 	}
+	return hasSing, hasPlur
+}
+
+func paradigmContainsForm(low, lm string, ref paradigmRef, ps *paradigmStore) bool {
+	if lm == low {
+		return true
+	}
+	if ref.flags&pfFixd != 0 {
+		return false
+	}
+	if ps == nil || ref.pid == 0 || int(ref.pid) >= len(ps.defs) {
+		return false
+	}
+	hasSing, hasPlur := paradigmFormNumbers(low, lm, ps.defs[ref.pid])
+	return hasSing || hasPlur
+}
+
+func inferFormNumberInParadigm(low, lm string, def paradigmDef) string {
+	if def.kind != 'N' {
+		return "sing"
+	}
+	hasSing, hasPlur := paradigmFormNumbers(low, lm, def)
 	if hasPlur && !hasSing {
 		return "plur"
 	}
@@ -853,7 +881,25 @@ func (l *Lemmatizer) hasAttestedNounCandidates(low string, ps *paradigmStore) bo
 	return false
 }
 
+func (l *Lemmatizer) nounPairAllowed(low, lm string, mbits uint32, hasM, morphLoaded bool, ref paradigmRef, ps *paradigmStore) bool {
+	if (ref.flags & pfKindMask) != pfKindNoun {
+		return true
+	}
+	if hasM && l.nonNounLemmaMismatch(low, lm, mbits, ref) {
+		return false
+	}
+	if !morphLoaded && lm != low && !paradigmContainsForm(low, lm, ref, ps) {
+		return false
+	}
+	return true
+}
+
 func (l *Lemmatizer) resolveWordByOptions(low, optLemma, optGender string, ps *paradigmStore) (lm string, ref paradigmRef, found bool, ok bool) {
+	mbits, hasM := l.lookupMorphBits(low)
+	morphLoaded := l.hasMorphLoaded()
+	if hasM && isPureNonNounMorph(mbits) {
+		return "", paradigmRef{}, false, false
+	}
 	defLm := l.Word(low)
 	if optLemma != "" {
 		r, has := ps.getWord(optLemma)
@@ -861,6 +907,9 @@ func (l *Lemmatizer) resolveWordByOptions(low, optLemma, optGender string, ps *p
 			return "", paradigmRef{}, false, false
 		}
 		if has {
+			if !l.nounPairAllowed(low, optLemma, mbits, hasM, morphLoaded, r, ps) {
+				return "", paradigmRef{}, false, false
+			}
 			if optGender != "" && r.flags&pfKindMask == pfKindNoun && refGender(r) != optGender {
 				if flm, fref, fok := l.findFixedGenderCandidate(low, optLemma, optGender); fok {
 					return flm, fref, true, true
@@ -889,7 +938,8 @@ func (l *Lemmatizer) resolveWordByOptions(low, optLemma, optGender string, ps *p
 		if defRef.flags&pfKindMask == pfKindAdj {
 			return defLm, defRef, true, true
 		}
-		if isKnown && defRef.flags&pfKindMask == pfKindNoun && refGender(defRef) == optGender {
+		if isKnown && defRef.flags&pfKindMask == pfKindNoun && refGender(defRef) == optGender &&
+			l.nounPairAllowed(low, defLm, mbits, hasM, morphLoaded, defRef, ps) {
 			return defLm, defRef, true, true
 		}
 	}
@@ -966,6 +1016,37 @@ func (l *Lemmatizer) resolveUniqueReverseParadigm(low string, ps *paradigmStore)
 	return revLm, ref, true, false
 }
 
+func isNonNominalPOS(pos uint32) bool {
+	switch pos {
+	case 5, 6, 8, 9, 11, 13, 14, 15, 16, 17: // VERB, INFN, PRTS, GRND, ADVB, PRED, PREP, CONJ, PRCL, INTJ
+		return true
+	}
+	return false
+}
+
+// isPureNonNounMorph reports whether a dictionary-attested wordform is strictly a verb/participle/gerund
+// or invariable service/adverbial part of speech with zero NOUN parses (e.g. "стал", "воет",
+// "подано", "якобы"). Prevents Inflect/AgreeNumber from accidentally declining it through a
+// homonymous noun lemma in paradigms.tsv.gz (such as "стать", "выть", or "подать").
+func isPureNonNounMorph(bits uint32) bool {
+	return bits&morphFlagHasNoun == 0 && isNonNominalPOS(bits&morphPOSMask)
+}
+
+// nonNounLemmaMismatch reports whether a primarily non-nominal wordform low (e.g. gerund "став" -> "стать",
+// which also has an unrelated noun homonym "став" = pond) resolved to a noun paradigm for a different lemma lm
+// that is NOT attested as a NOUN candidate of low.
+func (l *Lemmatizer) nonNounLemmaMismatch(low, lm string, bits uint32, ref paradigmRef) bool {
+	if (ref.flags&pfKindMask) != pfKindNoun || lm == low || !isNonNominalPOS(bits&morphPOSMask) {
+		return false
+	}
+	for _, c := range l.WordCandidates(low) {
+		if c.POS == "NOUN" && c.Lemma == lm {
+			return false
+		}
+	}
+	return true
+}
+
 // InflectWithOptions inflects a single Russian noun or adjective/participle while applying optional
 // disambiguation constraints (explicit Lemma and/or Gender) for homonyms such as "пар" (пар vs пара)
 // or "грейс" (masc financial term vs femn proper name).
@@ -990,6 +1071,12 @@ func (l *Lemmatizer) InflectWithOptions(word, targetCase, targetNumber string, o
 	low := normYo(strings.ToLower(trimmed))
 	defLm := l.Word(low)
 
+	mbits, hasM := l.lookupMorphBits(low)
+	morphLoaded := l.hasMorphLoaded()
+	if hasM && isPureNonNounMorph(mbits) {
+		return trimmed, false
+	}
+
 	var (
 		lm    string
 		ref   paradigmRef
@@ -1001,9 +1088,15 @@ func (l *Lemmatizer) InflectWithOptions(word, targetCase, targetNumber string, o
 		if !resOK {
 			return trimmed, false
 		}
+		if found && !l.nounPairAllowed(low, lm, mbits, hasM, morphLoaded, ref, ps) {
+			return trimmed, false
+		}
 	} else {
 		lm = defLm
 		ref, found = ps.getWord(lm)
+		if found && !l.nounPairAllowed(low, lm, mbits, hasM, morphLoaded, ref, ps) {
+			return trimmed, false
+		}
 		if !found || !l.IsKnown(low) {
 			revLm, revRef, okR, ambigR := l.resolveUniqueReverseParadigm(low, ps)
 			if ambigR {
@@ -1270,6 +1363,10 @@ type phraseTokMeta struct {
 // analyzePhraseSpan identifies the active Russian noun-phrase span ([Adj/Part*] + HeadNoun + [post-Adj*])
 // stopping before prepositional tails, dependent second nouns, and trailing brands/SKU codes.
 func (l *Lemmatizer) analyzePhraseSpan(fields []string, ps *paradigmStore) (metas []phraseTokMeta, headIdx int, activeEnd int) {
+	return l.analyzePhraseSpanWithOptions(fields, ps, "", "")
+}
+
+func (l *Lemmatizer) analyzePhraseSpanWithOptions(fields []string, ps *paradigmStore, optLemma, optGender string) (metas []phraseTokMeta, headIdx int, activeEnd int) {
 	metas = make([]phraseTokMeta, len(fields))
 	headIdx = -1
 	activeEnd = len(fields)
@@ -1295,45 +1392,71 @@ func (l *Lemmatizer) analyzePhraseSpan(fields []string, ps *paradigmStore) (meta
 			continue
 		}
 		lm := l.Word(low)
-		ref, hasP := ps.getWord(lm)
-		revAmbig := false
-		if !hasP || !l.IsKnown(low) {
-			revLm, revRef, okR, ambigR := l.resolveUniqueReverseParadigm(low, ps)
-			if ambigR {
+		var (
+			ref          paradigmRef
+			hasP         bool
+			revAmbig     bool
+			compoundTail string
+			prodIsPl     bool
+		)
+		mbits, hasM := l.lookupMorphBits(low)
+		morphLoaded := l.hasMorphLoaded()
+		strictNonNoun := hasM && isPureNonNounMorph(mbits)
+		pureNonNoun := strictNonNoun
+		if !strictNonNoun {
+			ref, hasP = ps.getWord(lm)
+			if hasP && !l.nounPairAllowed(low, lm, mbits, hasM, morphLoaded, ref, ps) {
 				ref = paradigmRef{}
 				hasP = false
-				revAmbig = true
-			} else if !hasP && okR {
-				lm, ref, hasP = revLm, revRef, true
+				pureNonNoun = true
+			}
+			// When explicit head disambiguation options are passed (e.g. lemma="жила" / lemma="став"
+			// or gender="femn" on "медная жила"), try resolving a valid noun homonym before dropping the token.
+			if !hasP && (optLemma != "" || optGender != "") {
+				if rLm, rRef, rFound, rOK := l.resolveWordByOptions(low, optLemma, optGender, ps); rOK && rFound && (rRef.flags&pfKindMask) == pfKindNoun &&
+					l.nounPairAllowed(low, rLm, mbits, hasM, morphLoaded, rRef, ps) {
+					lm, ref, hasP = rLm, rRef, true
+					pureNonNoun = false
+				}
 			}
 		}
-		if !hasP && !revAmbig && strings.ContainsRune(low, '-') {
-			if href, ok := l.hyphenatedNounMeta(low, ps); ok {
-				ref = href
-				hasP = true
+		if !pureNonNoun {
+			if !hasP || !l.IsKnown(low) {
+				revLm, revRef, okR, ambigR := l.resolveUniqueReverseParadigm(low, ps)
+				if ambigR {
+					ref = paradigmRef{}
+					hasP = false
+					revAmbig = true
+				} else if !hasP && okR {
+					lm, ref, hasP = revLm, revRef, true
+				}
 			}
-		}
-		compoundTail := ""
-		prodIsPl := false
-		if !hasP && !revAmbig {
-			if _, tail, cref, ok := l.splitCompoundPrefixNoun(low, ps); ok {
-				ref = cref
-				hasP = true
-				compoundTail = tail
+			if !hasP && !revAmbig && strings.ContainsRune(low, '-') {
+				if href, ok := l.hyphenatedNounMeta(low, ps); ok {
+					ref = href
+					hasP = true
+				}
 			}
-		}
-		if !hasP && !revAmbig {
-			if _, tail, iref, ok := l.splitInterfixCompoundNoun(low, ps); ok {
-				ref = iref
-				hasP = true
-				compoundTail = tail
+			if !hasP && !revAmbig {
+				if _, tail, cref, ok := l.splitCompoundPrefixNoun(low, ps); ok {
+					ref = cref
+					hasP = true
+					compoundTail = tail
+				}
 			}
-		}
-		if !hasP && !revAmbig {
-			if pm, ok := l.inferProductiveNoun(f, low); ok {
-				ref = pm.ref
-				hasP = true
-				prodIsPl = pm.isPl
+			if !hasP && !revAmbig {
+				if _, tail, iref, ok := l.splitInterfixCompoundNoun(low, ps); ok {
+					ref = iref
+					hasP = true
+					compoundTail = tail
+				}
+			}
+			if !hasP && !revAmbig {
+				if pm, ok := l.inferProductiveNoun(f, low); ok {
+					ref = pm.ref
+					hasP = true
+					prodIsPl = pm.isPl
+				}
 			}
 		}
 		m := phraseTokMeta{
@@ -1541,7 +1664,7 @@ func (l *Lemmatizer) InflectPhraseWithOptions(phrase, targetCase, targetNumber s
 		return phrase, false
 	}
 
-	metas, headIdx, activeEnd := l.analyzePhraseSpan(fields, ps)
+	metas, headIdx, activeEnd := l.analyzePhraseSpanWithOptions(fields, ps, optLemma, optGender)
 
 	if headIdx < 0 {
 		// No head noun found: try inflecting pure Cyrillic adjectives/words before tail.
@@ -1607,7 +1730,7 @@ func (l *Lemmatizer) InflectPhraseWithOptions(phrase, targetCase, targetNumber s
 			return phrase, false
 		}
 		if rFound {
-			headOverridden = rLm != head.lemma || head.revAmbig
+			headOverridden = rLm != l.Word(head.low) || head.revAmbig
 			head.lemma = rLm
 			head.ref = rRef
 			head.hasP = true
@@ -1996,7 +2119,7 @@ func (l *Lemmatizer) AgreeNumberWithOptions(n float64, phrase string, opts Infle
 	}
 
 	fields := strings.Fields(trimmed)
-	metas, headIdx, activeEnd := l.analyzePhraseSpan(fields, ps)
+	metas, headIdx, activeEnd := l.analyzePhraseSpanWithOptions(fields, ps, optLemma, optGender)
 	if headIdx < 0 {
 		// Support hyphenated compound SI/technical units with an invariable first part
 		// (e.g. "киловатт-час" -> "5 киловатт-часов", "ньютон-метр" -> "2 ньютон-метра",

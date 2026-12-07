@@ -576,3 +576,9 @@
 пантов	панты	gen plur of панты (antlers, not short adj пантовый)
 сотов	соты	gen plur of соты (honeycomb, not short adj сотовый)
 чабань	чабань	tea tray noun чабань (not imperative verb чабанить)
+# --- v0.8.0 general-language disambiguation fixes ---
+добавок	добавка	gen plur of добавка (dominant vs rare masc noun добавок)
+подвесок	подвеска	gen plur of подвеска (dominant vs rare masc noun подвесок)
+присадок	присадка	gen plur of присадка (dominant vs rare masc noun присадок)
+присосок	присоска	gen plur of присоска (dominant vs rare masc noun присосок)
+держу	держать	1st-sg pres of держать (breaks OpenCorpora 0.5/0.5 tie with дерзить)

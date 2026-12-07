@@ -112,12 +112,13 @@ var prepGovernedCases = map[string]uint8{
 	"сквозь": caseBitAccs,
 }
 
-// Candidate represents one valid dictionary (lemma, POS, cases, optional gender) parse for a wordform.
+// Candidate represents one valid dictionary (lemma, POS, cases, optional gender and number) parse for a wordform.
 type Candidate struct {
 	Lemma  string   `json:"lemma"`
 	POS    string   `json:"pos"`
 	Cases  []string `json:"cases,omitempty"`
 	Gender string   `json:"gender,omitempty"`
+	Number string   `json:"number,omitempty"`
 }
 
 // WordInfo holds compact morphological analysis results for a Russian wordform (v0.3+).
@@ -161,6 +162,7 @@ type morphStore struct {
 	morph      *compactU32Map
 	altLemmas  *compactStrMap
 	altGenders *compactStrMap // optional "#G\t<word>\t<g0>|<g1>" sidecar lines inside alt_lemmas.tsv.gz (ignored by v0.3..v0.6.1 readers)
+	altNumbers *compactStrMap // optional "#N\t<word>\t<n0>|<n1>" sidecar lines inside alt_lemmas.tsv.gz (ignored by v0.3..v0.7.0 readers)
 }
 
 func loadMorphFS(fsys fs.FS) (*compactU32Map, string, string, error) {
@@ -203,19 +205,20 @@ func loadMorphFS(fsys fs.FS) (*compactU32Map, string, string, error) {
 	return out, name, sumHex, nil
 }
 
-func loadAltLemmasFS(fsys fs.FS) (*compactStrMap, *compactStrMap, string, string, error) {
+func loadAltLemmasFS(fsys fs.FS) (*compactStrMap, *compactStrMap, *compactStrMap, string, string, error) {
 	name := firstExistingFS(fsys, "alt_lemmas.tsv.gz", "alt_lemmas.tsv")
 	if name == "" {
-		return nil, nil, "", "", nil
+		return nil, nil, nil, "", "", nil
 	}
 	rc, finalize, err := openHashedMaybeGzipFS(fsys, name)
 	if err != nil {
-		return nil, nil, "", "", fmt.Errorf("open %s: %w", name, err)
+		return nil, nil, nil, "", "", fmt.Errorf("open %s: %w", name, err)
 	}
 	defer rc.Close()
 
 	out := newCompactStrMap(12800, 760*1024)
 	var altGenders *compactStrMap
+	var altNumbers *compactStrMap
 	sc := bufio.NewScanner(rc)
 	sc.Buffer(make([]byte, 64*1024), 1024*1024)
 	for sc.Scan() {
@@ -224,8 +227,9 @@ func loadAltLemmasFS(fsys fs.FS) (*compactStrMap, *compactStrMap, string, string
 			continue
 		}
 		if line[0] == '#' {
-			// Backward-compatible optional candidate-gender metadata: "#G\t<word>\t<g0>|<g1>".
-			// Pre-0.6.2 engines treat '#' lines as comments and still read full 3-field candidate masks.
+			// Backward-compatible optional candidate metadata sidecar lines:
+			// "#G\t<word>\t<g0>|<g1>" (v0.6.2+) and "#N\t<word>\t<n0>|<n1>" (v0.8.0+).
+			// Older engines treat '#' lines as comments and still read full 3-field candidate masks.
 			if bytes.HasPrefix(line, []byte("#G\t")) {
 				rest := line[3:]
 				if tab := bytes.IndexByte(rest, '\t'); tab > 0 && tab+1 < len(rest) {
@@ -233,6 +237,14 @@ func loadAltLemmasFS(fsys fs.FS) (*compactStrMap, *compactStrMap, string, string
 						altGenders = newCompactStrMap(10000, 180*1024)
 					}
 					altGenders.putBytes(rest[:tab], rest[tab+1:], false)
+				}
+			} else if bytes.HasPrefix(line, []byte("#N\t")) {
+				rest := line[3:]
+				if tab := bytes.IndexByte(rest, '\t'); tab > 0 && tab+1 < len(rest) {
+					if altNumbers == nil {
+						altNumbers = newCompactStrMap(12800, 220*1024)
+					}
+					altNumbers.putBytes(rest[:tab], rest[tab+1:], false)
 				}
 			}
 			continue
@@ -244,17 +256,20 @@ func loadAltLemmasFS(fsys fs.FS) (*compactStrMap, *compactStrMap, string, string
 		out.putBytes(line[:tab], line[tab+1:], false)
 	}
 	if err := sc.Err(); err != nil {
-		return nil, nil, "", "", fmt.Errorf("scan %s: %w", name, err)
+		return nil, nil, nil, "", "", fmt.Errorf("scan %s: %w", name, err)
 	}
 	sumHex, err := finalize()
 	if err != nil {
-		return nil, nil, "", "", fmt.Errorf("hash %s: %w", name, err)
+		return nil, nil, nil, "", "", fmt.Errorf("hash %s: %w", name, err)
 	}
 	out.freeze()
 	if altGenders != nil {
 		altGenders.freeze()
 	}
-	return out, altGenders, name, sumHex, nil
+	if altNumbers != nil {
+		altNumbers.freeze()
+	}
+	return out, altGenders, altNumbers, name, sumHex, nil
 }
 
 func applyAltGenders(cands []Candidate, rawGenders string) {
@@ -265,6 +280,18 @@ func applyAltGenders(cands []Candidate, rawGenders string) {
 	for i := 0; i < len(cands) && i < len(parts); i++ {
 		if cands[i].Gender == "" && parts[i] != "" {
 			cands[i].Gender = parts[i]
+		}
+	}
+}
+
+func applyAltNumbers(cands []Candidate, rawNumbers string) {
+	if rawNumbers == "" || len(cands) == 0 {
+		return
+	}
+	parts := strings.Split(rawNumbers, "|")
+	for i := 0; i < len(cands) && i < len(parts); i++ {
+		if cands[i].Number == "" && parts[i] != "" {
+			cands[i].Number = parts[i]
 		}
 	}
 }
@@ -388,6 +415,7 @@ func (l *Lemmatizer) Analyze(word string) WordInfo {
 
 	var rawAlt string
 	var rawGenders string
+	var rawNumbers string
 	if l != nil && l.shared != nil {
 		if ms := l.shared.morphStore.Load(); ms != nil && ms.altLemmas != nil && ms.altLemmas.Len() > 0 {
 			if s, found := ms.altLemmas.Get(w); found {
@@ -395,10 +423,16 @@ func (l *Lemmatizer) Analyze(word string) WordInfo {
 				if ms.altGenders != nil {
 					rawGenders, _ = ms.altGenders.Get(w)
 				}
+				if ms.altNumbers != nil {
+					rawNumbers, _ = ms.altNumbers.Get(w)
+				}
 			} else if wn := normYo(w); wn != w {
 				rawAlt, _ = ms.altLemmas.Get(wn)
 				if ms.altGenders != nil {
 					rawGenders, _ = ms.altGenders.Get(wn)
+				}
+				if ms.altNumbers != nil {
+					rawNumbers, _ = ms.altNumbers.Get(wn)
 				}
 			}
 		}
@@ -406,6 +440,7 @@ func (l *Lemmatizer) Analyze(word string) WordInfo {
 	if rawAlt != "" {
 		info.Candidates = parseAltCandidates(rawAlt)
 		applyAltGenders(info.Candidates, rawGenders)
+		applyAltNumbers(info.Candidates, rawNumbers)
 		info.IsHomonym = len(info.Candidates) >= 2
 	} else if len(revCands) > 0 {
 		info.Candidates = revCands
@@ -416,6 +451,7 @@ func (l *Lemmatizer) Analyze(word string) WordInfo {
 			POS:    info.POS,
 			Cases:  info.Cases,
 			Gender: info.Gender,
+			Number: info.Number,
 		}}
 	}
 	return info

@@ -113,6 +113,7 @@ export interface Candidate {
   pos: string;
   cases?: string[];
   gender?: string;
+  number?: string;
 }
 
 export interface WordInfo {

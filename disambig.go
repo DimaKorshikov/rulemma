@@ -291,25 +291,87 @@ func (l *Lemmatizer) isAgreeingPrepModifier(tok string, kind prepModKind) bool {
 	return strings.HasSuffix(lm, "ый") || strings.HasSuffix(lm, "ий") || strings.HasSuffix(lm, "ой")
 }
 
+var (
+	// Strictly predicates that grammatically govern perfective infinitive "повести"
+	// (excludes phase verbs "начать"/"стать" and analytical future "будет" which require imperfective "вести",
+	// and avoids false positives on noun phrases like "начало повести").
+	modalPovestiPrev = map[string]struct{}{
+		"мог": {}, "могу": {}, "можешь": {}, "может": {}, "можем": {}, "можете": {}, "могут": {},
+		"могло": {}, "могла": {}, "могли": {},
+		"должен": {}, "должна": {}, "должно": {}, "должны": {},
+		"способен": {}, "способна": {}, "способно": {}, "способны": {},
+		"нужно": {}, "надо": {}, "можно": {}, "нельзя": {}, "пора": {},
+		"хочет": {}, "хотят": {}, "хотел": {}, "хотела": {}, "хотели": {},
+		"решил": {}, "решила": {}, "решили": {},
+		"попробовал": {}, "попробовала": {}, "попробовали": {},
+		"готов": {}, "готова": {}, "готово": {}, "готовы": {},
+	}
+	modalPovestiParticles = map[string]struct{}{
+		"ли": {}, "же": {}, "бы": {}, "не": {}, "уже": {}, "даже": {}, "еще": {}, "ведь": {},
+	}
+	tomYamNextForms = map[string]struct{}{
+		"ям": {}, "яма": {}, "яму": {}, "ямом": {}, "яме": {}, "ямы": {},
+	}
+)
+
+func (l *Lemmatizer) hasExplicitOverride(wn string) bool {
+	if l.overlay != nil {
+		if _, hasOv := l.overlay[wn]; hasOv {
+			return true
+		}
+	}
+	if l.overrides != nil {
+		if _, hasOv := l.overrides[wn]; hasOv {
+			return true
+		}
+	}
+	return false
+}
+
 func (l *Lemmatizer) disambiguatePrepToken(raw string, idx int, prevAt func(int) (string, bool), nextTok string, nextIsLast bool) (string, bool) {
-	if idx <= 0 || l == nil {
+	if l == nil {
 		return "", false
 	}
 	wn := normYo(strings.ToLower(strings.Trim(raw, "-")))
+
+	// Fixed culinary bigram "том ям" (works even at idx == 0: "том ям рецепт").
+	if wn == "том" && nextTok != "" {
+		if _, isYam := tomYamNextForms[normYo(strings.ToLower(strings.Trim(nextTok, "-")))]; isYam {
+			if !l.hasExplicitOverride(wn) {
+				return "том", true
+			}
+		}
+	}
+
+	if idx <= 0 {
+		return "", false
+	}
+
+	// Modal predicate + optional particle + infinitive "повести"
+	// (e.g. "может ли повести блок цилиндров от перегрева" -> "повести", not noun "повесть").
+	if wn == "повести" && !l.hasExplicitOverride(wn) {
+		if p1, ok1 := prevAt(idx - 1); ok1 && p1 != "" {
+			p1Low := normYo(strings.ToLower(p1))
+			if _, isMod := modalPovestiPrev[p1Low]; isMod {
+				return "повести", true
+			}
+			if _, isPart := modalPovestiParticles[p1Low]; isPart && idx >= 2 {
+				if p2, ok2 := prevAt(idx - 2); ok2 && p2 != "" {
+					if _, isMod := modalPovestiPrev[normYo(strings.ToLower(p2))]; isMod {
+						return "повести", true
+					}
+				}
+			}
+		}
+	}
+
 	rule, ok := prepHomonymRules[wn]
 	if !ok {
 		return "", false
 	}
 	// Respect explicit user / Pro-dictionary overrides on this exact token.
-	if l.overlay != nil {
-		if _, hasOv := l.overlay[wn]; hasOv {
-			return "", false
-		}
-	}
-	if l.overrides != nil {
-		if _, hasOv := l.overrides[wn]; hasOv {
-			return "", false
-		}
+	if l.hasExplicitOverride(wn) {
+		return "", false
 	}
 
 	maxBridge := 2
@@ -383,14 +445,17 @@ func (l *Lemmatizer) disambiguatePrepToken(raw string, idx int, prevAt func(int)
 	return "", false
 }
 
-func (l *Lemmatizer) wordInStrings(toks []string, idx int) string {
+func (l *Lemmatizer) wordInStringsSep(toks []string, afterSep []bool, idx int) string {
 	nextTok := ""
 	nextIsLast := false
-	if idx+1 < len(toks) {
+	if idx+1 < len(toks) && (afterSep == nil || !afterSep[idx+1]) {
 		nextTok = toks[idx+1]
 		nextIsLast = idx+2 == len(toks)
 	}
 	if lm, ok := l.disambiguatePrepToken(toks[idx], idx, func(j int) (string, bool) {
+		if afterSep != nil && j+1 <= idx && afterSep[j+1] {
+			return "", false
+		}
 		return toks[j], true
 	}, nextTok, nextIsLast); ok {
 		return lm
@@ -401,12 +466,15 @@ func (l *Lemmatizer) wordInStrings(toks []string, idx int) string {
 func (l *Lemmatizer) wordInTechTokens(toks []TechToken, idx int) string {
 	nextTok := ""
 	nextIsLast := false
-	if idx+1 < len(toks) && !toks[idx+1].IsTech {
+	if idx+1 < len(toks) && !toks[idx+1].IsTech && !toks[idx+1].afterClauseSep {
 		nextTok = toks[idx+1].Text
 		nextIsLast = idx+2 == len(toks)
 	}
 	if lm, ok := l.disambiguatePrepToken(toks[idx].Text, idx, func(j int) (string, bool) {
 		if toks[j].IsTech {
+			return "", false
+		}
+		if j+1 <= idx && toks[j+1].afterClauseSep {
 			return "", false
 		}
 		return toks[j].Text, true

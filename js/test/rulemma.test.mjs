@@ -901,3 +901,68 @@ test("v0.7.0 batch morphology/adjToNoun methods and dictionary/compactCodes fixe
     lem.close();
   }
 });
+
+test("v0.8.0: Candidate.number, non-noun agree guards, technical units & disambig", async () => {
+  const lem = await createRuLemma();
+  try {
+    const info = lem.analyze("добавок");
+    assert.equal(info.lemma, "добавка");
+    assert.equal(info.known, true);
+    const hasFemnPl = info.candidates.some(
+      (c) => c.lemma === "добавка" && c.gender === "femn" && c.number === "plur",
+    );
+    const hasMascSg = info.candidates.some(
+      (c) => c.lemma === "добавок" && c.gender === "masc" && c.number === "sing",
+    );
+    assert.equal(hasFemnPl, true, JSON.stringify(info.candidates));
+    assert.equal(hasMascSg, true, JSON.stringify(info.candidates));
+
+    assert.equal(lem.agreeNumber(40, "добавок"), "40 добавок");
+    assert.equal(lem.agreeNumber(40, "рядом"), "40 рядом");
+    assert.equal(lem.agreeNumber(40, "стал"), "40 стал");
+    assert.equal(lem.inflectPhrase("компьютерный корпус", "nomn", "plur").result, "компьютерные корпуса");
+    assert.equal(lem.lemmaKey("интернет роутер"), "интернет роутер");
+    assert.equal(lem.key("H&M джинсы"), "h&m джинсы");
+    assert.equal(lem.key("айфон 15 б у"), "15 айфон б/у");
+    assert.equal(lem.key("iphone 15 256 gb"), lem.key("iphone 15 256 гб"));
+    assert.equal(lem.key("термос 1 литр"), lem.key("термос 1 л"));
+    assert.notEqual(
+      lem.key("золотая цепочка", { bindPurposePrep: true }),
+      lem.key("цепочка под золото", { bindPurposePrep: true }),
+    );
+    assert.equal(lem.lemmatize("паста том ям"), "паста том ям");
+    assert.equal(lem.lemmatize("может ли повести блок"), "мочь ли повести блок");
+    assert.equal(lem.lemmatize("начало повести было скучным"), "начало повесть быть скучный");
+    assert.equal(lem.key("H&amp;M джинсы"), "h&m джинсы");
+    assert.equal(lem.key("2 литра", { stopwords: ["литр"] }), "2");
+    assert.equal(lem.key("2 литра", { keepWords: ["литр"] }), "2 литр");
+    assert.equal(lem.key("фильтр под, золото", { bindPurposePrep: true }), "золото под фильтр");
+    assert.equal(lem.inflect("стал", "gent", "plur", { gender: "femn" }).changed, false);
+    assert.equal(lem.agreeNumber(2, "жила", { lemma: "жила" }), "2 жилы");
+    assert.equal(lem.agreeNumber(2, "став", { lemma: "став" }), "2 става");
+    assert.equal(lem.agreeNumber(2, "став", { lemma: "стать" }), "2 став");
+    assert.equal(lem.key("256gb", { stopwords: ["гб"] }), "256");
+    assert.equal(lem.key("256 GB", { stopwords: ["гб"] }), "256");
+    assert.equal(lem.key("фильтр под; 2х3", { bindPurposePrep: true }).includes("под_2x3"), false);
+    const ag = lem.wordCandidates("агнес");
+    assert.equal(ag.some((c) => c.lemma === "агнес" && c.number === "sing"), true, JSON.stringify(ag));
+    assert.equal(ag.some((c) => c.lemma === "агнеса" && c.number === "plur"), true, JSON.stringify(ag));
+  } finally {
+    lem.close();
+  }
+
+  // Core-only WASM parity: word("арбитражу") and core+paradigms inflect guard before/after loading morph table
+  const coreLem = await createRuLemma({ tables: "core" });
+  try {
+    assert.equal(coreLem.word("арбитражу"), "арбитраж");
+    assert.equal(coreLem.stats().Morph, 0);
+    coreLem.loadTable("paradigms.tsv.gz", fs.readFileSync(path.join(JS_DIR, "data", "paradigms.tsv.gz")));
+    assert.equal(coreLem.inflect("стал", "gent", "plur", { gender: "femn" }).changed, false);
+    assert.equal(coreLem.inflect("машина", "gent").result, "машины");
+    coreLem.loadTable("morph.tsv.gz", fs.readFileSync(path.join(JS_DIR, "data", "morph.tsv.gz")));
+    assert.equal(coreLem.word("арбитражу"), "арбитраж");
+    assert.equal(coreLem.inflect("стал", "gent", "plur", { gender: "femn" }).changed, false);
+  } finally {
+    coreLem.close();
+  }
+});

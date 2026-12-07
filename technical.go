@@ -48,8 +48,9 @@ type KeyOptions struct {
 	// PreservePrepBindings binds negation/range prepositions ("без", "не", "кроме", "против")
 	// to their following lemma before sorting ("без сахара с молоком" -> "без_сахар молоко" != "без_молоко сахар").
 	PreservePrepBindings bool
-	// BindPurposePrep additionally binds purpose preposition "для" to its following noun
-	// ("пластик для окон" -> "для_окно пластик" != "пластиковые окна" -> "окно пластик").
+	// BindPurposePrep additionally binds purpose/style prepositions ("для", "под") to their following noun
+	// ("пластик для окон" -> "для_окно пластик" != "пластиковые окна" -> "окно пластик";
+	//  "цепочка под золото" -> "под_золото цепочка" != "золотая цепочка" -> "золото цепочка").
 	BindPurposePrep bool
 	// KeepWords prevents adj->noun folding for listed canonical lemmas (protects head nouns such as "пластик").
 	KeepWords map[string]struct{}
@@ -59,10 +60,11 @@ type KeyOptions struct {
 
 // TechToken represents a single token produced by TokenizeTechnical.
 type TechToken struct {
-	Text   string // normalized token text (lowercased, ё->е, decimal ','->'.', dim '×'->'x')
-	Orig   string // original surface substring before lowercasing
-	IsTech bool   // true for atomic technical tokens (decimals, dims, slash abbrs, plus tokens, contextual units)
-	IsNum  bool   // true when token carries a numeric value (int, decimal, range, dim, num_slash)
+	Text           string // normalized token text (lowercased, ё->е, decimal ','->'.', dim '×'->'x')
+	Orig           string // original surface substring before lowercasing
+	IsTech         bool   // true for atomic technical tokens (decimals, dims, slash abbrs, plus tokens, contextual units)
+	IsNum          bool   // true when token carries a numeric value (int, decimal, range, dim, num_slash)
+	afterClauseSep bool
 }
 
 var (
@@ -477,7 +479,10 @@ func normalizeUnicodeDashes(s string) string {
 // Precompiled technical token scanners (compiled once at init, 0 external deps).
 var (
 	// Direct match patterns (no lookbehind needed in Go RE2; boundaries handled by scanner loop).
-	reSlashAbbr = regexp.MustCompile(`(?i)^(?:б\s*/\s*у|в\s*/\s*ч|ж\s*/\s*д|х\s*/\s*б|б\s*/\s*н)(?:$|[^a-zа-яё0-9])`)
+	reSlashAbbr      = regexp.MustCompile(`(?i)^(?:б\s*/\s*у|в\s*/\s*ч|ж\s*/\s*д|х\s*/\s*б|б\s*/\s*н)(?:$|[^a-zа-яё0-9])`)
+	reDottedBU       = regexp.MustCompile(`(?i)^(?:б\.у\.?|б\.\s+у\.)(?:$|[^a-zа-яё0-9])`)
+	reAmpEntityBrand = regexp.MustCompile(`(?i)^[a-z]{1,3}&amp;[a-z]{1,3}(?:$|[^a-zа-яё0-9&=])`)
+	reAmpBrand       = regexp.MustCompile(`(?i)^[a-z]{1,3}&[a-z]{1,3}(?:$|[^a-zа-яё0-9&=])`)
 	reDottedUni = regexp.MustCompile(`(?i)^(?:л\.\s*с\.?|кв\.\s*м\.?|куб\.\s*м\.?|[mм]\.2)(?:$|[^a-zа-яё0-9])`)
 	reSlashUni  = regexp.MustCompile(`(?i)^(?:об/мин|км/ч|м/с|мг/мл|кг/см2?|л/мин|л/ч|вт/ч|квт/ч)(?:$|[^a-zа-яё0-9])`)
 	reDim       = regexp.MustCompile(`(?i)^\d+(?:[.,]\d+)?(?:\s*[xх×*]\s*\d+(?:[.,]\d+)?)+`)
@@ -517,6 +522,59 @@ var (
 	}
 	boundPrepositions = map[string]struct{}{
 		"от": {}, "до": {},
+	}
+	// Context-canonical measurement units folded in KeyWithOptions strictly after a numeric token
+	// without an intervening clause separator ("256 gb" -> "256 гб", "1 литр" -> "1 л").
+	canonKeyUnitAfterNum = map[string]string{
+		"kb": "кб", "mb": "мб", "gb": "гб", "tb": "тб",
+		"литр": "л", "литра": "л", "литров": "л", "литру": "л",
+		"литром": "л", "литре": "л", "литрам": "л", "литрами": "л", "литрах": "л",
+	}
+	// Guards preventing space-separated "б у" from collapsing to "б/у" when "б" is the conditional
+	// particle "бы" ("если б у меня", "хотя б у него") or a letter designation ("класс б у школы").
+	buPrevGuardWords = map[string]struct{}{
+		"если": {}, "хотя": {}, "хоть": {}, "что": {}, "чтобы": {}, "как": {},
+		"когда": {}, "где": {}, "куда": {}, "кто": {}, "чем": {}, "да": {},
+		"уж": {}, "вряд": {}, "едва": {}, "лишь": {}, "только": {}, "не": {},
+		"ни": {}, "вот": {}, "тут": {}, "там": {}, "он": {}, "она": {}, "оно": {},
+		"они": {}, "я": {}, "мы": {}, "ты": {}, "вы": {}, "все": {}, "это": {},
+		"то": {}, "так": {}, "еще": {}, "тоже": {}, "также": {}, "мог": {},
+		"могла": {}, "могли": {}, "было": {}, "хорошо": {}, "ладно": {}, "лучше": {},
+		"надо": {}, "нужно": {}, "можно": {}, "стоило": {},
+		"класс": {}, "корпус": {}, "литера": {}, "секция": {}, "группа": {},
+		"подъезд": {}, "блок": {}, "вариант": {}, "пункт": {}, "витамин": {},
+		"категория": {}, "серия": {}, "план": {}, "тип": {}, "размер": {}, "а": {},
+		"дом": {}, "строение": {}, "квартира": {}, "офис": {}, "кабинет": {},
+		"зал": {}, "ряд": {}, "сектор": {}, "здание": {},
+	}
+	buAddrAnchors = map[string]struct{}{
+		"дом": {}, "корпус": {}, "строение": {}, "литера": {}, "подъезд": {},
+		"офис": {}, "квартира": {}, "кабинет": {}, "участок": {}, "гараж": {},
+		"бокс": {}, "д": {}, "к": {}, "стр": {},
+	}
+	buNextPronounGuard = map[string]struct{}{
+		"меня": {}, "тебя": {}, "него": {}, "нее": {}, "них": {}, "нас": {},
+		"вас": {}, "кого": {}, "себя": {}, "этого": {}, "того": {}, "моей": {},
+		"моего": {}, "нашего": {}, "вашего": {}, "своего": {}, "всех": {},
+		"каждого": {}, "другого": {},
+	}
+	buPastVerbNounExceptions = map[string]struct{}{
+		"пила": {}, "бензопила": {}, "электропила": {}, "мотопила": {},
+		"зеркало": {}, "покрывало": {}, "одеяло": {}, "мыло": {}, "сверло": {},
+		"кресло": {}, "масло": {}, "седло": {}, "стекло": {}, "шило": {},
+		"жало": {}, "правило": {}, "точило": {}, "чучело": {},
+		"стол": {}, "стул": {}, "чехол": {}, "котел": {}, "пенал": {},
+		"канал": {}, "сигнал": {}, "журнал": {}, "металл": {}, "самосвал": {},
+		"подвал": {}, "штурвал": {}, "мангал": {}, "материал": {}, "портал": {},
+		"квартал": {}, "бокал": {}, "вокал": {}, "овал": {}, "финал": {},
+		"оригинал": {}, "терминал": {}, "номинал": {}, "персонал": {}, "арсенал": {},
+		"филиал": {}, "сериал": {}, "идеал": {}, "причал": {}, "накал": {},
+		"оскал": {}, "кинжал": {}, "футбол": {}, "акрил": {}, "винил": {},
+		"крокодил": {}, "тротил": {}, "тагил": {}, "туфли": {}, "гусли": {},
+		"ясли": {}, "бахилы": {}, "чернила": {}, "беспредел": {}, "отдел": {},
+		"раздел": {}, "предел": {}, "прицел": {}, "факел": {}, "ангел": {},
+		"козел": {}, "узел": {}, "осел": {}, "орел": {}, "аул": {}, "баул": {},
+		"караул": {}, "мотострел": {}, "прострел": {}, "дизель": {}, "стиль": {},
 	}
 	unitFollowOK = map[string]struct{}{
 		"и": {}, "или": {}, "а": {}, "с": {}, "со": {}, "для": {}, "на": {}, "по": {},
@@ -674,9 +732,10 @@ func isUnitToken(s string) bool {
 type rawTechItem struct {
 	norm      string
 	orig      string
-	kind           string // "tech", "tech_num", "word"
-	isDecimal      bool
-	afterClauseSep bool
+	kind             string // "tech", "tech_num", "word"
+	isDecimal        bool
+	afterClauseSep   bool
+	prevGapOnlySpace bool
 }
 
 // TokenizeTechnical splits text into tokens preserving technical e-commerce tokens:
@@ -709,17 +768,31 @@ func TokenizeTechnical(text string, opts TokenizerOptions) []TechToken {
 	n := len(src)
 	i := 0
 	pendingClauseSep := false
+	gapLen := 0
+	gapOnlySpace := false
+	hasPrevTok := false
 	for i < n {
 		r, sz := utf8.DecodeRuneInString(src[i:])
 		if !isWordRune(r) {
 			if r == ',' || r == ';' {
 				pendingClauseSep = true
 			}
+			isHSpace := r == ' ' || r == '\t' || r == '\u00a0'
+			if gapLen == 0 {
+				gapOnlySpace = isHSpace
+			} else if !isHSpace {
+				gapOnlySpace = false
+			}
+			gapLen += sz
 			i += sz
 			continue
 		}
 		clauseSep := pendingClauseSep
+		prevSpace := hasPrevTok && gapLen > 0 && gapOnlySpace
 		pendingClauseSep = false
+		gapLen = 0
+		gapOnlySpace = false
+		hasPrevTok = true
 		rest := src[i:]
 
 		// 1. Slash abbreviations: б/у, в/ч, ж/д, х/б, б/н
@@ -737,9 +810,65 @@ func TokenizeTechnical(text string, opts TokenizerOptions) []TechToken {
 			}
 			low := normYo(strings.ToLower(sub))
 			norm := strings.ReplaceAll(reSpace.ReplaceAllString(low, ""), " ", "")
-			raw = append(raw, rawTechItem{norm: norm, orig: sub, kind: "tech"})
+			raw = append(raw, rawTechItem{norm: norm, orig: sub, kind: "tech", afterClauseSep: clauseSep})
 			i += len(sub)
 			continue
+		}
+
+		// 1b. Dotted used-condition abbreviation: "б.у.", "б.у", "б. у." -> canonical "б/у"
+		if loc := reDottedBU.FindStringIndex(rest); loc != nil {
+			sub := rest[:loc[1]]
+			for len(sub) > 0 {
+				lr, lsz := utf8.DecodeLastRuneInString(sub)
+				if !isWordRune(lr) && lr != '.' {
+					sub = sub[:len(sub)-lsz]
+				} else {
+					break
+				}
+			}
+			raw = append(raw, rawTechItem{norm: "б/у", orig: sub, kind: "tech", afterClauseSep: clauseSep})
+			i += len(sub)
+			continue
+		}
+
+		// 1c. Short Latin ampersand brands/abbreviations: h&m, H&amp;M, m&m, d&g, c&a, at&t, b&w, r&b
+		// (skip URL query pairs like "foo=a&b=2", chains like "a&b&c" / "h&amp;m&amp;s", and stray HTML entities like "x&lt;y").
+		if (i == 0 || (src[i-1] != '=' && src[i-1] != '&')) &&
+			!(i >= 5 && strings.EqualFold(src[i-5:i], "&amp;")) &&
+			isLatLetter(r) {
+			if loc := reAmpEntityBrand.FindStringIndex(rest); loc != nil {
+				sub := rest[:loc[1]]
+				for len(sub) > 0 {
+					lr, lsz := utf8.DecodeLastRuneInString(sub)
+					if !isLatLetter(lr) {
+						sub = sub[:len(sub)-lsz]
+					} else {
+						break
+					}
+				}
+				norm := strings.Replace(strings.ToLower(sub), "&amp;", "&", 1)
+				raw = append(raw, rawTechItem{norm: norm, orig: sub, kind: "tech", afterClauseSep: clauseSep})
+				i += len(sub)
+				continue
+			}
+			if loc := reAmpBrand.FindStringIndex(rest); loc != nil {
+				sub := rest[:loc[1]]
+				for len(sub) > 0 {
+					lr, lsz := utf8.DecodeLastRuneInString(sub)
+					if !isLatLetter(lr) {
+						sub = sub[:len(sub)-lsz]
+					} else {
+						break
+					}
+				}
+				ampIdx := strings.IndexByte(sub, '&')
+				isEntity := ampIdx >= 0 && len(sub)-ampIdx-1 >= 2 && len(rest) > len(sub) && rest[len(sub)] == ';'
+				if !isEntity {
+					raw = append(raw, rawTechItem{norm: strings.ToLower(sub), orig: sub, kind: "tech", afterClauseSep: clauseSep})
+					i += len(sub)
+					continue
+				}
+			}
 		}
 
 		// 2. Dotted units: л.с., кв.м, куб.м, m.2
@@ -754,7 +883,7 @@ func TokenizeTechnical(text string, opts TokenizerOptions) []TechToken {
 				}
 			}
 			norm := normalizeDottedUnit(normYo(strings.ToLower(sub)))
-			raw = append(raw, rawTechItem{norm: norm, orig: sub, kind: "tech"})
+			raw = append(raw, rawTechItem{norm: norm, orig: sub, kind: "tech", afterClauseSep: clauseSep, prevGapOnlySpace: prevSpace})
 			i += len(sub)
 			continue
 		}
@@ -771,7 +900,7 @@ func TokenizeTechnical(text string, opts TokenizerOptions) []TechToken {
 				}
 			}
 			norm := normYo(strings.ToLower(sub))
-			raw = append(raw, rawTechItem{norm: norm, orig: sub, kind: "tech"})
+			raw = append(raw, rawTechItem{norm: norm, orig: sub, kind: "tech", afterClauseSep: clauseSep, prevGapOnlySpace: prevSpace})
 			i += len(sub)
 			continue
 		}
@@ -806,7 +935,7 @@ func TokenizeTechnical(text string, opts TokenizerOptions) []TechToken {
 				if nextOK {
 					low := strings.ReplaceAll(strings.ToLower(sub), ",", ".")
 					norm := strings.NewReplacer(" ", "", "х", "x", "×", "x", "*", "x").Replace(low)
-					raw = append(raw, rawTechItem{norm: norm, orig: sub, kind: "tech_num", isDecimal: true})
+					raw = append(raw, rawTechItem{norm: norm, orig: sub, kind: "tech_num", isDecimal: true, afterClauseSep: clauseSep, prevGapOnlySpace: prevSpace})
 					i += len(sub)
 					continue
 				}
@@ -837,7 +966,7 @@ func TokenizeTechnical(text string, opts TokenizerOptions) []TechToken {
 				}
 				if nextOK {
 					norm := strings.ReplaceAll(sub, ",", ".")
-					raw = append(raw, rawTechItem{norm: norm, orig: sub, kind: "tech_num", isDecimal: true})
+					raw = append(raw, rawTechItem{norm: norm, orig: sub, kind: "tech_num", isDecimal: true, afterClauseSep: clauseSep, prevGapOnlySpace: prevSpace})
 					i += len(sub)
 					continue
 				}
@@ -869,7 +998,7 @@ func TokenizeTechnical(text string, opts TokenizerOptions) []TechToken {
 				if nextOK {
 					low := strings.ReplaceAll(sub, ",", ".")
 					norm := strings.NewReplacer(" ", "", "–", "-", "—", "-").Replace(low)
-					raw = append(raw, rawTechItem{norm: norm, orig: sub, kind: "tech_num", isDecimal: true})
+					raw = append(raw, rawTechItem{norm: norm, orig: sub, kind: "tech_num", isDecimal: true, afterClauseSep: clauseSep, prevGapOnlySpace: prevSpace})
 					i += len(sub)
 					continue
 				}
@@ -900,7 +1029,7 @@ func TokenizeTechnical(text string, opts TokenizerOptions) []TechToken {
 				}
 				if nextOK {
 					norm := strings.ReplaceAll(sub, ",", ".")
-					raw = append(raw, rawTechItem{norm: norm, orig: sub, kind: "tech_num", isDecimal: true})
+					raw = append(raw, rawTechItem{norm: norm, orig: sub, kind: "tech_num", isDecimal: true, afterClauseSep: clauseSep, prevGapOnlySpace: prevSpace})
 					i += len(sub)
 					continue
 				}
@@ -911,7 +1040,7 @@ func TokenizeTechnical(text string, opts TokenizerOptions) []TechToken {
 		if loc := rePlusTok.FindStringIndex(rest); loc != nil {
 			sub := rest[:loc[1]]
 			if len(sub) == len(rest) || (!isWordRune(firstRune(rest[len(sub):])) && rest[len(sub)] != '+') {
-				raw = append(raw, rawTechItem{norm: normYo(strings.ToLower(sub)), orig: sub, kind: "tech"})
+				raw = append(raw, rawTechItem{norm: normYo(strings.ToLower(sub)), orig: sub, kind: "tech", afterClauseSep: clauseSep, prevGapOnlySpace: prevSpace})
 				i += len(sub)
 				continue
 			}
@@ -948,7 +1077,7 @@ func TokenizeTechnical(text string, opts TokenizerOptions) []TechToken {
 		// Optional SplitNumberUnit ("5мм" -> "5", "мм"; "12в" -> "12", "в")
 		if opts.SplitNumberUnit && !strings.ContainsRune(low, '-') {
 			if numPart, unitPart, ok := splitNumUnit(low); ok {
-				raw = append(raw, rawTechItem{norm: numPart, orig: sub[:len(numPart)], kind: "tech_num", isDecimal: strings.ContainsRune(numPart, '.')})
+				raw = append(raw, rawTechItem{norm: numPart, orig: sub[:len(numPart)], kind: "tech_num", isDecimal: strings.ContainsRune(numPart, '.'), afterClauseSep: clauseSep, prevGapOnlySpace: prevSpace})
 				raw = append(raw, rawTechItem{norm: unitPart, orig: sub[len(numPart):], kind: "tech"})
 				continue
 			}
@@ -958,7 +1087,7 @@ func TokenizeTechnical(text string, opts TokenizerOptions) []TechToken {
 		if opts.CompactCodes && strings.ContainsRune(low, '-') {
 			parts := strings.Split(low, "-")
 			if len(parts) == 2 && isModelCodePrefix(parts[0]) && startsWithDigit(parts[1]) {
-				raw = append(raw, rawTechItem{norm: parts[0] + parts[1], orig: sub, kind: "tech"})
+				raw = append(raw, rawTechItem{norm: parts[0] + parts[1], orig: sub, kind: "tech", afterClauseSep: clauseSep, prevGapOnlySpace: prevSpace})
 				continue
 			}
 		}
@@ -975,6 +1104,7 @@ func TokenizeTechnical(text string, opts TokenizerOptions) []TechToken {
 				}
 			}
 			if allAlpha {
+				firstPart := true
 				for idx, p := range parts {
 					if p == "" {
 						continue
@@ -983,16 +1113,75 @@ func TokenizeTechnical(text string, opts TokenizerOptions) []TechToken {
 					if idx < len(origParts) {
 						op = origParts[idx]
 					}
-					raw = append(raw, rawTechItem{norm: p, orig: op, kind: "word"})
+					raw = append(raw, rawTechItem{
+						norm:             p,
+						orig:             op,
+						kind:             "word",
+						afterClauseSep:   firstPart && clauseSep,
+						prevGapOnlySpace: firstPart && prevSpace,
+					})
+					firstPart = false
 				}
 				continue
 			}
 		}
 
 		if isAllDigits(low) {
-			raw = append(raw, rawTechItem{norm: low, orig: sub, kind: "tech_num", afterClauseSep: clauseSep})
+			raw = append(raw, rawTechItem{norm: low, orig: sub, kind: "tech_num", afterClauseSep: clauseSep, prevGapOnlySpace: prevSpace})
 		} else {
-			raw = append(raw, rawTechItem{norm: low, orig: sub, kind: "word", afterClauseSep: clauseSep})
+			raw = append(raw, rawTechItem{norm: low, orig: sub, kind: "word", afterClauseSep: clauseSep, prevGapOnlySpace: prevSpace})
+		}
+	}
+
+	// Normalize space-separated "б у" -> canonical "б/у" (guarded against conditional particle "б" = "бы"
+	// like "если б у меня", letter indices like "класс б у школы", and addresses like "дом 5 б у метро").
+	if len(raw) >= 2 {
+		hasSpaceBU := false
+		for k := 0; k+1 < len(raw); k++ {
+			if raw[k].kind == "word" && raw[k].norm == "б" && raw[k+1].kind == "word" && raw[k+1].norm == "у" && !raw[k+1].afterClauseSep && raw[k+1].prevGapOnlySpace {
+				hasSpaceBU = true
+				break
+			}
+		}
+		if hasSpaceBU {
+			mergedBU := make([]rawTechItem, 0, len(raw))
+			for k := 0; k < len(raw); k++ {
+				if raw[k].kind == "word" && raw[k].norm == "б" && k+1 < len(raw) &&
+					raw[k+1].kind == "word" && raw[k+1].norm == "у" && !raw[k+1].afterClauseSep && raw[k+1].prevGapOnlySpace {
+					blocked := false
+					if !isAllCaps && k > 0 && raw[k].orig != strings.ToLower(raw[k].orig) && raw[k+1].orig == strings.ToLower(raw[k+1].orig) {
+						blocked = true
+					}
+					if !blocked && k > 0 && !raw[k].afterClauseSep {
+						if _, g := buPrevGuardWords[raw[k-1].norm]; g {
+							blocked = true
+						} else if k >= 2 && raw[k-1].kind == "tech_num" && !raw[k-1].afterClauseSep {
+							if _, a := buAddrAnchors[raw[k-2].norm]; a {
+								blocked = true
+							}
+						}
+					}
+					if !blocked && k+2 < len(raw) && !raw[k+2].afterClauseSep {
+						if _, g := buNextPronounGuard[raw[k+2].norm]; g {
+							blocked = true
+						} else if k > 0 && !raw[k].afterClauseSep && raw[k-1].kind == "word" && looksLikePastVerbBeforeBU(raw[k-1].norm) {
+							blocked = true
+						}
+					}
+					if !blocked {
+						mergedBU = append(mergedBU, rawTechItem{
+							norm:           "б/у",
+							orig:           raw[k].orig + " " + raw[k+1].orig,
+							kind:           "tech",
+							afterClauseSep: raw[k].afterClauseSep,
+						})
+						k++
+						continue
+					}
+				}
+				mergedBU = append(mergedBU, raw[k])
+			}
+			raw = mergedBU
 		}
 	}
 
@@ -1042,15 +1231,17 @@ func TokenizeTechnical(text string, opts TokenizerOptions) []TechToken {
 			// cannot be hijacked as a model-code prefix for a following number ("2 фильтра", "2 жилы").
 			attachedUnit := len(merged) > 0 && merged[len(merged)-1].kind == "tech_num" &&
 				!raw[k].afterClauseSep && isUnitToken(raw[k].norm)
-			if !attachedUnit && k+1 < len(raw) && raw[k].kind == "word" && isModelCodePrefix(raw[k].norm) &&
+			if !attachedUnit && k+1 < len(raw) && !raw[k+1].afterClauseSep && raw[k].kind == "word" && isModelCodePrefix(raw[k].norm) &&
 				(raw[k+1].kind == "tech_num" || (raw[k+1].kind == "word" && startsWithDigit(raw[k+1].norm))) &&
 				!raw[k+1].isDecimal &&
-				!(k+2 < len(raw) && isUnitToken(raw[k+2].norm) &&
+				!(k+2 < len(raw) && !raw[k+2].afterClauseSep && isUnitToken(raw[k+2].norm) &&
 					!(utf8.RuneCountInString(raw[k].norm) <= 3 && startsNextModelCode(k+2))) {
 				merged = append(merged, rawTechItem{
-					norm: raw[k].norm + raw[k+1].norm,
-					orig: raw[k].orig + " " + raw[k+1].orig,
-					kind: "tech",
+					norm:             raw[k].norm + raw[k+1].norm,
+					orig:             raw[k].orig + " " + raw[k+1].orig,
+					kind:             "tech",
+					afterClauseSep:   raw[k].afterClauseSep,
+					prevGapOnlySpace: raw[k].prevGapOnlySpace,
 				})
 				k++
 				continue
@@ -1113,7 +1304,7 @@ func TokenizeTechnical(text string, opts TokenizerOptions) []TechToken {
 	out := make([]TechToken, 0, len(raw))
 	for idx, it := range raw {
 		if it.kind == "tech" || it.kind == "tech_num" {
-			out = append(out, TechToken{Text: it.norm, Orig: it.orig, IsTech: true, IsNum: it.kind == "tech_num"})
+			out = append(out, TechToken{Text: it.norm, Orig: it.orig, IsTech: true, IsNum: it.kind == "tech_num", afterClauseSep: it.afterClauseSep})
 			continue
 		}
 
@@ -1126,20 +1317,20 @@ func TokenizeTechnical(text string, opts TokenizerOptions) []TechToken {
 		}
 
 		// Range boundary preposition before number ("до 50 см" != "от 50 см" != "50 см")
-		if _, isBound := boundPrepositions[it.norm]; isBound && nxt != nil && nxt.kind == "tech_num" {
-			out = append(out, TechToken{Text: it.norm, Orig: it.orig, IsTech: true})
+		if _, isBound := boundPrepositions[it.norm]; isBound && nxt != nil && nxt.kind == "tech_num" && !nxt.afterClauseSep {
+			out = append(out, TechToken{Text: it.norm, Orig: it.orig, IsTech: true, afterClauseSep: it.afterClauseSep})
 			continue
 		}
 
 		// Unambiguous units after number ("5 л", "100 г", "2 м", "48 вт", "7 ач")
 		if _, isU := unambiguousShortUnits[it.norm]; isU && !it.afterClauseSep && prev != nil && prev.kind == "tech_num" {
-			out = append(out, TechToken{Text: it.norm, Orig: it.orig, IsTech: true})
+			out = append(out, TechToken{Text: it.norm, Orig: it.orig, IsTech: true, afterClauseSep: it.afterClauseSep})
 			continue
 		}
 
 		// Ambiguous short units "в"/"а"/"об" after number (classified above in O(n) right-to-left pass).
 		if _, isAmb := ambiguousShortUnits[it.norm]; isAmb && prev != nil && prev.kind == "tech_num" {
-			out = append(out, TechToken{Text: it.norm, Orig: it.orig, IsTech: ambUnit[idx]})
+			out = append(out, TechToken{Text: it.norm, Orig: it.orig, IsTech: ambUnit[idx], afterClauseSep: it.afterClauseSep})
 			continue
 		}
 
@@ -1180,14 +1371,51 @@ func TokenizeTechnical(text string, opts TokenizerOptions) []TechToken {
 						}
 					}
 				}
-				out = append(out, TechToken{Text: tokText, Orig: it.orig, IsTech: true})
+				out = append(out, TechToken{Text: tokText, Orig: it.orig, IsTech: true, afterClauseSep: it.afterClauseSep})
 				continue
 			}
 		}
 
-		out = append(out, TechToken{Text: it.norm, Orig: it.orig, IsTech: false})
+		out = append(out, TechToken{Text: it.norm, Orig: it.orig, IsTech: false, afterClauseSep: it.afterClauseSep})
 	}
 	return out
+}
+
+func looksLikePastVerbBeforeBU(w string) bool {
+	if _, isNoun := buPastVerbNounExceptions[w]; isNoun {
+		return false
+	}
+	n := utf8.RuneCountInString(w)
+	if n < 4 {
+		return false
+	}
+	for _, suf := range []string{"лся", "лась", "лось", "лись"} {
+		if strings.HasSuffix(w, suf) {
+			return true
+		}
+	}
+	if n >= 5 {
+		if looksLikePastFemVerb(w) {
+			return true
+		}
+		for _, suf := range []string{
+			"али", "ели", "или", "ыли", "ули", "яли",
+			"ало", "ело", "ило", "ыло", "уло", "яло",
+			"шли", "зли", "сли", "рли", "гли", "кли", "бли", "пли", "вли", "тли", "мли",
+			"ил", "ел", "ул", "ыл", "ял",
+			"зал", "сал", "тал", "дал", "жал", "чал", "шал", "щал", "бал", "пал", "мал", "рал", "кал", "гал", "хал",
+			"знал", "шел", "мог",
+		} {
+			if strings.HasSuffix(w, suf) {
+				return true
+			}
+		}
+	}
+	switch w {
+	case "был", "была", "были", "дал", "дала", "дали", "взял", "знал", "ждал", "звал", "брал", "спал", "стал", "смог", "пел", "пил", "лил", "бил", "жил", "мыл", "рыл", "сел", "лег", "съел":
+		return true
+	}
+	return false
 }
 
 func firstRune(s string) rune {
@@ -1269,10 +1497,10 @@ func (l *Lemmatizer) LemmatizeAllWithOptions(text string, opts KeyOptions) (lemT
 	}
 	toks, useTech := l.resolveTechTokens(text, opts)
 	if !useTech {
-		plain := Tokenize(text)
+		plain, seps := tokenizeWithSep(text)
 		toks = make([]TechToken, len(plain))
 		for i, t := range plain {
-			toks[i] = TechToken{Text: t, Orig: t}
+			toks[i] = TechToken{Text: t, Orig: t, afterClauseSep: seps != nil && seps[i]}
 		}
 	}
 	if len(toks) == 0 {
@@ -1317,10 +1545,10 @@ func (l *Lemmatizer) KeyWithOptions(text string, opts KeyOptions) string {
 	}
 
 	if !useTech {
-		plain := Tokenize(text)
+		plain, seps := tokenizeWithSep(text)
 		toks = make([]TechToken, len(plain))
 		for i, t := range plain {
-			toks[i] = TechToken{Text: t, Orig: t}
+			toks[i] = TechToken{Text: t, Orig: t, afterClauseSep: seps != nil && seps[i]}
 		}
 	}
 	if len(toks) == 0 {
@@ -1346,9 +1574,57 @@ func (l *Lemmatizer) keyFromTokens(toks []TechToken, opts KeyOptions, stop map[s
 	}
 
 	for i, tk := range toks {
+		if tk.afterClauseSep && pendingPrep != "" {
+			addKey(pendingPrep)
+			pendingPrep = ""
+		}
 		t := tk.Text
 		if t == "" {
 			continue
+		}
+
+		// Symmetric post-number unit folding (covers both attached IsTech "256gb" and spaced "256 GB" / "2 литра").
+		// Evaluates KeepWords across raw form, lemma, and canonical unit before StopWords.
+		if i > 0 && toks[i-1].IsNum && !tk.afterClauseSep {
+			if canon, ok := canonKeyUnitAfterNum[t]; ok {
+				lmUnit := t
+				if !tk.IsTech {
+					if wlm := l.wordInTechTokens(toks, i); wlm != "" {
+						lmUnit = wlm
+					}
+				}
+				_, keepRawU := opts.KeepWords[t]
+				_, keepLmU := opts.KeepWords[lmUnit]
+				_, keepCanonU := opts.KeepWords[canon]
+				emitUnit := ""
+				switch {
+				case keepRawU:
+					emitUnit = lmUnit
+					if tk.IsTech {
+						emitUnit = t
+					}
+				case keepLmU:
+					emitUnit = lmUnit
+				case keepCanonU:
+					emitUnit = canon
+				default:
+					_, stopRawU := stop[t]
+					_, stopLmU := stop[lmUnit]
+					_, stopCanonU := stop[canon]
+					if !stopRawU && !stopLmU && !stopCanonU {
+						emitUnit = canon
+					}
+				}
+				if emitUnit != "" {
+					if pendingPrep != "" {
+						addKey(pendingPrep + "_" + emitUnit)
+						pendingPrep = ""
+					} else {
+						addKey(emitUnit)
+					}
+				}
+				continue
+			}
 		}
 
 		// Technical atomic tokens (decimals, dims, б/у, 12 В, m.2, c++, 18+) are NEVER dropped by default
@@ -1373,7 +1649,7 @@ func (l *Lemmatizer) keyFromTokens(toks []TechToken, opts KeyOptions, stop map[s
 			continue
 		}
 
-		// Check if token starts a bound preposition phrase ("без сахара", "для окон")
+		// Check if token starts a bound preposition phrase ("без сахара", "для окон", "под золото")
 		if opts.PreservePrepBindings {
 			if _, isNeg := negationBindPreps[t]; isNeg {
 				if pendingPrep != "" {
@@ -1383,11 +1659,11 @@ func (l *Lemmatizer) keyFromTokens(toks []TechToken, opts KeyOptions, stop map[s
 				continue
 			}
 		}
-		if opts.BindPurposePrep && t == "для" {
+		if opts.BindPurposePrep && (t == "для" || t == "под") {
 			if pendingPrep != "" {
 				addKey(pendingPrep)
 			}
-			pendingPrep = "для"
+			pendingPrep = t
 			continue
 		}
 
@@ -1415,7 +1691,8 @@ func (l *Lemmatizer) keyFromTokens(toks []TechToken, opts KeyOptions, stop map[s
 		if lm == "" {
 			continue
 		}
-		if _, keepLm := opts.KeepWords[lm]; !keepRaw && !keepLm {
+		_, keepLm := opts.KeepWords[lm]
+		if !keepRaw && !keepLm {
 			if _, skip := stop[lm]; skip {
 				continue
 			}

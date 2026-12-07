@@ -36,7 +36,7 @@ class TestRuLemmaPython(unittest.TestCase):
 
     def test_backend_version_and_abi(self) -> None:
         self.assertEqual(self.lem.backend, "native")
-        self.assertEqual(__version__, "0.7.0")
+        self.assertEqual(__version__, "0.8.0")
         self.assertEqual(self.lem.abi_version, 1)
         self.assertEqual(self.lem.library_version, __version__)
         st = self.lem.stats()
@@ -1015,8 +1015,8 @@ class TestRuLemmaPython(unittest.TestCase):
             require_manifest=True,
         ) as strict_lem:
             vi = strict_lem.version_info()
-            self.assertEqual(vi["package_version"], "0.7.0")
-            self.assertEqual(vi["library_version"], "0.7.0")
+            self.assertEqual(vi["package_version"], "0.8.0")
+            self.assertEqual(vi["library_version"], "0.8.0")
             self.assertEqual(vi["abi_version"], 1)
             self.assertEqual(len(vi["dict_sha256"]), 64)
             self.assertEqual(len(vi["overrides_sha256"]), 64)
@@ -1139,7 +1139,7 @@ class TestRuLemmaPython(unittest.TestCase):
         # P1-4: CLI fallback parity for version validation and arbitrary-option fingerprint()
         with RuLemma(prefer_native=False, min_version="0.5.0", strict_version=True, min_dict_version="2026.12.1") as cli_lem:
             self.assertEqual(cli_lem.backend, "cli")
-            self.assertEqual(cli_lem.library_version, "0.7.0")
+            self.assertEqual(cli_lem.library_version, "0.8.0")
             self.assertEqual(cli_lem.version_info()["dict_sha256"], self.lem.version_info()["dict_sha256"])
             self.assertEqual(cli_lem.version_info()["overrides_sha256"], self.lem.version_info()["overrides_sha256"])
             self.assertEqual(cli_lem.fingerprint(), self.lem.fingerprint())
@@ -1973,6 +1973,72 @@ class TestRuLemmaPython(unittest.TestCase):
             ok_ptr = sym(self.lem._handle, b"[]", 2, _ct.byref(out_len))
             self.assertTrue(ok_ptr)
             self.assertEqual(native._take_bytes_n(ok_ptr, int(out_len.value)), "[]")
+
+    def test_v080_candidate_number_inflect_and_technical(self) -> None:
+        info = self.lem.analyze("добавок")
+        self.assertEqual(info["lemma"], "добавка")
+        self.assertTrue(info["known"])
+        cands = {(c["lemma"], c.get("gender", ""), c.get("number", "")) for c in info.get("candidates", [])}
+        self.assertIn(("добавка", "femn", "plur"), cands)
+        self.assertIn(("добавок", "masc", "sing"), cands)
+
+        self.assertEqual(self.lem.agree_number(40, "добавок"), "40 добавок")
+        self.assertEqual(self.lem.agree_number(40, "рядом"), "40 рядом")
+        self.assertEqual(self.lem.agree_number(40, "утром"), "40 утром")
+        self.assertEqual(self.lem.agree_number(40, "стал"), "40 стал")
+        self.assertEqual(self.lem.inflect_phrase("компьютерный корпус", "nomn", "plur"), ("компьютерные корпуса", True))
+
+        self.assertEqual(self.lem.word("биотин"), "биотин")
+        self.assertEqual(self.lem.word("пребиотики"), "пребиотик")
+        self.assertEqual(self.lem.word("пробиотики"), "пробиотик")
+        self.assertEqual(self.lem.word("топики"), "топик")
+        self.assertEqual(self.lem.word("мармеладыч"), "мармеладыч")
+        self.assertEqual(self.lem.word("держу"), "держать")
+        self.assertEqual(self.lem.word("молчу"), "молчать")
+        self.assertEqual(self.lem.word("анимаций"), "анимация")
+        self.assertEqual(self.lem.word("запеканий"), "запекание")
+        self.assertEqual(self.lem.word("слёживания"), "слеживание")
+
+        self.assertEqual(self.lem.lemma_key("интернет роутер"), "интернет роутер")
+        self.assertEqual(self.lem.key("H&M джинсы"), "h&m джинсы")
+        self.assertEqual(self.lem.key("айфон 15 б/у"), "15 айфон б/у")
+        self.assertEqual(self.lem.key("айфон 15 б у"), "15 айфон б/у")
+        self.assertEqual(self.lem.key("айфон 15 б.у."), "15 айфон б/у")
+        self.assertEqual(self.lem.key("iphone 15 256 гб"), self.lem.key("iphone 15 256 gb"))
+        self.assertEqual(self.lem.key("термос 1 л"), self.lem.key("термос 1 литр"))
+        self.assertNotEqual(
+            self.lem.key("золотая цепочка", bind_purpose_prep=True),
+            self.lem.key("цепочка под золото", bind_purpose_prep=True),
+        )
+        self.assertEqual(self.lem.lemmatize("паста том ям"), "паста том ям")
+        self.assertEqual(self.lem.lemmatize("в том числе"), "в тот число")
+        self.assertEqual(self.lem.lemmatize("может ли повести блок"), "мочь ли повести блок")
+        self.assertEqual(self.lem.lemmatize("начало повести было скучным"), "начало повесть быть скучный")
+        self.assertEqual(self.lem.lemmatize("может, повести из сборника лучше"), "мочь повесть из сборник хороший")
+        self.assertEqual(self.lem.lemmatize("в том, ямы ли это"), "в тот яма ли это")
+        self.assertEqual(self.lem.key("H&amp;M джинсы"), "h&m джинсы")
+        self.assertEqual(self.lem.key("2 литра", stopwords=["литр"]), "2")
+        self.assertEqual(self.lem.key("2 литра", keep_words=["литр"]), "2 литр")
+        self.assertEqual(self.lem.key("фильтр под, золото", bind_purpose_prep=True), "золото под фильтр")
+        self.assertEqual(self.lem.inflect("стал", "gent", "plur", gender="femn"), ("стал", False))
+        self.assertEqual(self.lem.inflect("стал", "gent", "plur", lemma="стать"), ("стал", False))
+        ag = {(c["lemma"], c.get("number", "")) for c in self.lem.word_candidates("агнес")}
+        self.assertIn(("агнес", "sing"), ag)
+        self.assertIn(("агнеса", "plur"), ag)
+        self.assertNotIn("б/у", [t["text"] for t in self.lem.tokenize_technical("попросил б у врача")])
+        # Round 2 audit regressions (R2-2, R2-5..R2-10)
+        self.assertEqual(self.lem.agree_number(2, "жила", lemma="жила"), "2 жилы")
+        self.assertEqual(self.lem.agree_number(2, "став", lemma="став"), "2 става")
+        self.assertEqual(self.lem.agree_number(2, "став", lemma="стать"), "2 став")
+        self.assertEqual(self.lem.key("256gb", stopwords=["гб"]), "256")
+        self.assertEqual(self.lem.key("256 GB", stopwords=["гб"]), "256")
+        self.assertEqual(self.lem.key("256gb", stopwords=["gb"], keep_words=["гб"]), "256 гб")
+        self.assertEqual(self.lem.key("256 GB", stopwords=["gb"], keep_words=["гб"]), "256 гб")
+        self.assertNotIn("под_2x3", self.lem.key("фильтр под; 2х3", bind_purpose_prep=True))
+        self.assertNotIn("б/у", [t["text"] for t in self.lem.tokenize_technical("спросил б. У врача")])
+        self.assertNotIn("б/у", [t["text"] for t in self.lem.tokenize_technical("узнал б у врача")])
+        self.assertNotIn("m&s", [t["text"] for t in self.lem.tokenize_technical("h&amp;m&amp;s")])
+        self.assertEqual(self.lem.lemmatize("он мог повести детей"), "он мочь повести ребенок")
 
     def test_batch_and_latency(self) -> None:
         batch = ["зимние кроссовки найк", "кроссовки на зиму найк", "спрей от комаров детский", "кофемашина хуавей"] * 2500

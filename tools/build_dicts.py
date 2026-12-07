@@ -175,6 +175,54 @@ CORE_EXTRA_WORDS: tuple[str, ...] = (
     "произошедшие", "произошедших", "произошедшими",
     "вничью",
     "двести", "двухсот", "двумстам", "двумястами", "двухстах",
+    # v0.8.0: attested OpenCorpora general-language words & unambiguous 1st/2nd-person verb forms
+    "гибко", "настоятельно", "похвастаться", "сузить",
+    "умолчание", "умолчания", "умолчанию", "умолчанием", "умолчании",
+    "умолчаний", "умолчаниям", "умолчаниями", "умолчаниях",
+    "держу", "держишь", "держим", "лежу", "лежишь", "лежим", "лежите", "носишь",
+    "носите", "хожу", "ходишь", "ходим", "ходите", "брошу", "бросишь", "бросим",
+    "бросите", "режешь", "режете", "ставлю", "ставишь", "ставите", "сплю", "кормлю",
+    "кормишь", "топлю", "топишь", "топите", "дышу", "дышишь", "дышим", "кричу",
+    "кричишь", "кричим", "стучу", "стучишь", "стучим", "стучите", "верчу", "вертишь",
+    "вертим", "вертите", "дружу", "дружишь", "дружим", "дрожу", "дрожишь", "дрожим",
+    "дрожите", "судишь", "судите", "будишь", "будите", "гружу", "грузишь", "грузите",
+    "мажу", "мажешь", "мажем", "мажете", "лижу", "лижешь", "лижем", "лижете",
+    "молчу", "молчишь", "молчим", "молчите", "кружу", "кружишь", "кружите", "торчу",
+    "торчишь", "торчим", "торчите", "крутишь", "крутите", "ловишь", "ловите", "готовишь",
+    "готовите", "терпишь", "терпите", "лепишь", "лепите", "рубишь", "рубите", "тащу",
+    "тащишь", "тащите", "просишь", "просите", "платишь", "платим", "платите", "тратишь",
+    "тратите", "чищу", "чистишь", "чистите", "светишь", "светим", "светите", "шучу",
+    "шутишь", "шутим", "лечишь", "лечите", "учишь", "мочишь", "мочите", "косишь",
+    "косите", "тушишь", "тушите", "сушишь", "сушите", "спешу", "спешишь", "спешим",
+    "решишь", "решим", "скажешь", "скажете", "покажешь", "покажем", "покажете", "свяжу",
+    "свяжешь", "свяжем", "свяжете", "закажу", "закажешь", "закажем", "закажете", "расскажешь",
+    "расскажем", "расскажете", "докажу", "докажешь", "докажем", "докажете", "вырезаю", "вырезаешь",
+    "вырезаете", "гляжу", "глядишь", "глядим", "глядите", "летишь", "летите", "обижу",
+    "обидишь", "обидим", "обидите", "ненавидишь", "ненавидите", "ищешь", "ищем", "ищете",
+    "ждешь", "ждем", "ждете", "выключу", "выключишь", "выключим", "включу", "включишь",
+    "включим", "включите", "подключу", "подключишь", "подключим", "подключите", "отключу", "отключишь",
+    "отключим", "отключите", "положу", "положишь", "сложу", "сложишь", "сложим", "сложите",
+    "предложу", "предложишь", "предложим", "предложите", "продолжу", "продолжишь", "продолжим", "продолжите",
+    "увеличу", "увеличишь", "увеличим", "увеличите", "уменьшу", "уменьшишь", "уменьшим", "уменьшите",
+    "улучшу", "улучшишь", "улучшим", "ухудшу", "ухудшишь", "ухудшим", "ухудшите", "снизишь",
+    "снизим", "снизите", "повышу", "повысишь", "повысим", "повысите", "сузишь", "сузим",
+    "сузите", "расширю", "расширишь", "расширим", "расширите", "упрощу", "упростишь", "упростим",
+    "упростите", "усложню", "усложнишь", "усложним", "усложните", "защищу", "защитишь", "защитим",
+    "очищу", "очистишь", "очистим", "сокращу", "сократишь", "сократите", "обращу", "обратишь",
+    "запрещу", "запретишь", "запретим", "запретите", "разрешу", "разрешишь", "подтвержу", "подтвердишь",
+    "подтвердим", "сообщу", "сообщишь", "сообщим", "сообщите", "объясню", "объяснишь", "объясните",
+    "сравню", "сравнишь", "сравните", "оценю", "оценишь", "оценим", "оцените", "настроишь",
+    "настроим", "настроите", "установлю", "установишь", "установим", "обновлю", "обновишь", "обновим",
+    "обновите", "удалю", "удалишь", "удалим", "добавлю", "добавишь", "добавите", "отправлю",
+    "отправишь", "отправим", "отправите", "оставлю", "оставишь", "оставим", "оставите", "доставлю",
+    "доставишь", "доставим", "доставите", "представлю", "представишь", "представите", "составлю", "составишь",
+    "составим", "составите", "исправлю", "исправишь", "исправите", "приготовлю", "приготовишь", "приготовите",
+    "остановлю", "остановишь", "остановим", "отвечу", "ответишь", "ответим", "ответите", "заметишь",
+    "заметим", "встретишь", "встретите", "отпущу", "отпустишь", "отпустим", "пропущу", "пропустишь",
+    "пропустим", "пропустите", "запущу", "запустишь", "запустим", "спрошу", "спросишь", "спросим",
+    "получу", "получишь", "получим", "проверю", "проверишь", "проверим", "проверите", "заменю",
+    "заменишь", "починю", "починишь", "починим", "почините", "похвастаюсь", "похвастаешься", "похвастаемся",
+    "похвастаетесь",
 )
 
 # Common Russian product types missing or lacking gender/number in raw types.json.
@@ -698,6 +746,11 @@ def smart_lemmatize(
         ):
             stats["fix_oov_fake_femn_name"] += 1
             return wn
+        # v0.8.0: Guard against prefix-analyzer hallucination *-биотики -> *-биотика
+        # (e.g. пребиотики, пробиотики, синбиотики, симбиотики, постбиотики, метабиотики, эубиотики).
+        if wn.endswith("биотики") and len(wn) >= 9 and top_nf == wn[:-1] + "а":
+            stats["fix_oov_biotiki"] += 1
+            return wn[:-1]
 
     # Rule 1: OOV Predictor Guards (not pure DictionaryAnalyzer / KnownPrefixAnalyzer!)
     if not top_known:
@@ -794,6 +847,12 @@ def smart_lemmatize(
         #     (e.g. сеам->се, теам->те, ноах->но, мпом->мп, фгом->фг).
         if len(wn) >= 4 and len(top_nf) <= 2:
             stats["fix_oov_short_trunc"] += 1
+            return wn
+
+        # 1k (v0.8.0). Guard against fake colloquial patronymics -ыч -> -ович/-евич on OOV words/brands
+        #     (e.g. горыныч, мармеладыч, диваныч, приправыч, семяныч, дымыч, слодыч).
+        if wn.endswith("ыч") and len(wn) >= 5 and (top_nf.endswith("ович") or top_nf.endswith("евич")):
+            stats["fix_oov_fake_patr_ych"] += 1
             return wn
 
         stats["oov_regular_inflect"] += 1
@@ -1006,14 +1065,15 @@ MODERN_PRESERVE_OC_ALT_LEMMAS: frozenset[str] = frozenset({
     "кракелюр",
     "муром",
     "никах",
+    "топик",
 })
 
-# Forms where an explicit secondary candidate (lemma, POS, gender, case_mask6) must be exposed
+# Forms where an explicit secondary candidate (lemma, POS, gender, case_mask6, number) must be exposed
 # in alt_lemmas.tsv.gz (e.g. feminine proper noun "Бада" alongside "БАД", or gen pl of "вагина" alongside "Вагин").
-MODERN_EXPLICIT_ALT_CANDS: dict[str, tuple[tuple[str, str, str, int], ...]] = {
-    "бада": (("бада", "NOUN", "femn", CASE_TO_6BIT["nomn"]),),
-    "баде": (("бада", "NOUN", "femn", CASE_TO_6BIT["datv"] | CASE_TO_6BIT["loct"]),),
-    "вагин": (("вагина", "NOUN", "femn", CASE_TO_6BIT["gent"]),),
+MODERN_EXPLICIT_ALT_CANDS: dict[str, tuple[tuple[str, str, str, int, str], ...]] = {
+    "бада": (("бада", "NOUN", "femn", CASE_TO_6BIT["nomn"], "sing"),),
+    "баде": (("бада", "NOUN", "femn", CASE_TO_6BIT["datv"] | CASE_TO_6BIT["loct"], "sing"),),
+    "вагин": (("вагина", "NOUN", "femn", CASE_TO_6BIT["gent"], "plur"),),
 }
 
 # Strict pluralia tantum nouns (no valid singular form) so Inflect/AgreeNumber always guard Pltm.
@@ -1066,6 +1126,11 @@ EXTRA_NOUN_PARADIGMS: dict[str, tuple[str, tuple[str, ...]]] = {
     "пикометр": ("masc", (
         "пикометр", "пикометра", "пикометру", "пикометр", "пикометром", "пикометре",
         "пикометры", "пикометров", "пикометрам", "пикометры", "пикометрами", "пикометрах",
+    )),
+    # v0.8.0: normative modern Russian plural "корпуса" (hardware/furniture/buildings; OpenCorpora yields "корпусы")
+    "корпус": ("masc", (
+        "корпус", "корпуса", "корпусу", "корпус", "корпусом", "корпусе",
+        "корпуса", "корпусов", "корпусам", "корпуса", "корпусами", "корпусах",
     )),
 }
 
@@ -1297,14 +1362,25 @@ def _compute_yo_flags(known, has_standard: bool) -> int:
     return yo_bits
 
 
+def _fixd_number_set(tag) -> set[str]:
+    """Return grammatical number set for an indeclinable (Fixd) NOUN/ADJF tag, honoring Sgtm and Pltm."""
+    has_sg = "Sgtm" in tag
+    has_pl = "Pltm" in tag
+    if has_sg and not has_pl:
+        return {"sing"}
+    if has_pl and not has_sg:
+        return {"plur"}
+    return {"sing", "plur"}
+
+
 def _encode_oc_morph_entry(
     w: str,
     lm: str,
     known,
     has_standard: bool,
     yo_flags: int,
-) -> tuple[int, str | None, str | None]:
-    """Encode a single OpenCorpora-attested wordform into uint32 morph bits, optional alt_lemmas entry, and optional #G genders."""
+) -> tuple[int, str | None, str | None, str | None]:
+    """Encode a single OpenCorpora-attested wordform into uint32 morph bits, optional alt_lemmas entry, #G genders, and #N numbers."""
     # Choose primary parse consistent with rulemma's canonical lemma lm
     # (prefer declinable common noun over Abbr/Fixd homonym such as бак=БАК, мак=МАК, воз=ВОЗ).
     primary = None
@@ -1338,7 +1414,8 @@ def _encode_oc_morph_entry(
             if p.tag.number in ("sing", "plur"):
                 nums_seen.add(str(p.tag.number))
     if "Fixd" in primary.tag and pos_str in ("NOUN", "ADJF"):
-        num_code = NUMBER_CODES["both"]
+        fnums = _fixd_number_set(primary.tag)
+        num_code = NUMBER_CODES["both"] if len(fnums) >= 2 else NUMBER_CODES[next(iter(fnums))]
     elif len(nums_seen) >= 2:
         num_code = NUMBER_CODES["both"]
     elif len(nums_seen) == 1:
@@ -1359,8 +1436,8 @@ def _encode_oc_morph_entry(
     if "Fixd" in primary.tag:
         flags |= FLAG_FIXD
 
-    # Aggregate POS/case flags, reliable NOUN genders, & homonym candidates across all known dictionary parses
-    cand_best: dict[tuple[str, str], tuple[float, int, bool, set[str]]] = {}
+    # Aggregate POS/case flags, reliable NOUN genders, per-candidate numbers, & homonym candidates across all known dictionary parses
+    cand_best: dict[tuple[str, str], tuple[float, int, bool, set[str], set[str]]] = {}
 
     for p in known:
         p_pos = str(p.tag.POS or "")
@@ -1391,25 +1468,40 @@ def _encode_oc_morph_entry(
             continue
         c_lem = _parse_cand_lemma(p)
         c_gen = str(p.tag.gender) if (p_pos == "NOUN" and p.tag.gender in ("masc", "femn", "neut")) else ""
+        c_nums: set[str] = set()
+        if "Fixd" in p.tag and p_pos in ("NOUN", "ADJF"):
+            c_nums = _fixd_number_set(p.tag)
+        elif p.tag.number in ("sing", "plur"):
+            c_nums = {str(p.tag.number)}
         key = (c_lem, p_pos)
         prev = cand_best.get(key)
         if prev is None:
             gset = {c_gen} if c_gen else set()
-            cand_best[key] = (float(p.score), c6, is_noisy, gset)
+            cand_best[key] = (float(p.score), c6, is_noisy, gset, c_nums)
         else:
             if c_gen:
                 prev[3].add(c_gen)
-            cand_best[key] = (max(prev[0], float(p.score)), prev[1] | c6, prev[2] and is_noisy, prev[3])
+            if c_nums:
+                prev[4].update(c_nums)
+            cand_best[key] = (max(prev[0], float(p.score)), prev[1] | c6, prev[2] and is_noisy, prev[3], prev[4])
 
     bits = pos_code | (gen_code << 5) | (num_code << 7) | ((cases6 & CASE_MASK_ALL) << CASE_BIT_OFFSET) | flags
 
     # Ensure primary (lm, pos_str) is represented in candidates
     prim_key = (lm, pos_str) if pos_str else None
     if prim_key and prim_key not in cand_best:
-        cand_best[prim_key] = (1.0, cases6, False, set())
+        prim_nset: set[str] = set()
+        if num_code == NUMBER_CODES["both"]:
+            prim_nset = {"sing", "plur"}
+        elif num_code == NUMBER_CODES["sing"]:
+            prim_nset = {"sing"}
+        elif num_code == NUMBER_CODES["plur"]:
+            prim_nset = {"plur"}
+        cand_best[prim_key] = (1.0, cases6, False, set(), prim_nset)
 
     alt_entry: str | None = None
     alt_gender_entry: str | None = None
+    alt_number_entry: str | None = None
     # Keep only genuinely homonymous forms (>= 2 distinct (lemma, POS) parses)
     if len(cand_best) >= 2:
         items = sorted(
@@ -1418,17 +1510,26 @@ def _encode_oc_morph_entry(
         )
         kept = []
         kept_genders = []
-        for idx_c, ((c_lem, c_pos), (sc, c6, _, gset)) in enumerate(items):
+        kept_numbers = []
+        for idx_c, ((c_lem, c_pos), (sc, c6, _, gset, nset)) in enumerate(items):
             if idx_c == 0 or sc >= 0.005 or c_pos == "NOUN":
                 kept.append(f"{c_lem}:{c_pos}:{c6:x}")
                 kept_genders.append(next(iter(gset)) if (c_pos == "NOUN" and len(gset) == 1) else "")
+                if len(nset) >= 2:
+                    kept_numbers.append("both")
+                elif len(nset) == 1:
+                    kept_numbers.append(next(iter(nset)))
+                else:
+                    kept_numbers.append("")
             if len(kept) >= 5:
                 break
         if len(kept) >= 2:
             alt_entry = "|".join(kept)
             if any(kept_genders):
                 alt_gender_entry = "|".join(kept_genders)
-    return bits, alt_entry, alt_gender_entry
+            if any(kept_numbers):
+                alt_number_entry = "|".join(kept_numbers)
+    return bits, alt_entry, alt_gender_entry, alt_number_entry
 
 
 def _decline_type_case_mask(w: str, lm: str, gender: str, number: str) -> tuple[int, str] | None:
@@ -1635,11 +1736,12 @@ def build_morph_and_alt_lemmas(
     clean_lemmas: dict[str, str],
     clean_types: dict[str, tuple[str, str]],
     morph: pymorphy3.MorphAnalyzer,
-) -> tuple[dict[str, int], dict[str, str], dict[str, str]]:
-    """Build compact uint32 morphology table, 3-field homonym candidates, and optional #G gender metadata."""
+) -> tuple[dict[str, int], dict[str, str], dict[str, str], dict[str, str]]:
+    """Build compact uint32 morphology table, 3-field homonym candidates, #G gender, and #N number metadata."""
     morph_map: dict[str, int] = {}
     alt_map: dict[str, str] = {}
     alt_gender_map: dict[str, str] = {}
+    alt_number_map: dict[str, str] = {}
     modern_morph, modern_lemmas_map = build_modern_morph_table()
     modern_noun_forms = {
         form
@@ -1648,6 +1750,7 @@ def build_morph_and_alt_lemmas(
     }
     pos_code_to_name = {v: k for k, v in POS_CODES.items()}
     gen_code_to_name = {v: k for k, v in GENDER_CODES.items()}
+    num_code_to_name = {v: k for k, v in NUMBER_CODES.items()}
 
     all_words = sorted(set(clean_lemmas.keys()) | set(SINGLE_LETTER_WORDS))
     for w in all_words:
@@ -1661,11 +1764,13 @@ def build_morph_and_alt_lemmas(
                 if w in MODERN_EXPLICIT_ALT_CANDS:
                     prim_pos = pos_code_to_name.get(bits & 0x1F, "")
                     prim_gen = gen_code_to_name.get((bits >> 5) & 0x3, "")
+                    prim_num = num_code_to_name.get((bits >> 7) & 0x3, "")
                     prim_c6 = (bits >> CASE_BIT_OFFSET) & CASE_MASK_ALL
                     merged_c6 = prim_c6
                     entries = [f"{lm}:{prim_pos}:{prim_c6:x}"]
                     genders = [prim_gen]
-                    for c_lem, c_pos, c_gen, c6 in MODERN_EXPLICIT_ALT_CANDS[w]:
+                    numbers = [prim_num]
+                    for c_lem, c_pos, c_gen, c6, c_num in MODERN_EXPLICIT_ALT_CANDS[w]:
                         if c_pos == "NOUN" and (c6 & CASE_TO_6BIT["nomn"]):
                             bits |= FLAG_HAS_NOMN_NOUN
                         if c_pos in GOVERNED_POS_SET:
@@ -1674,10 +1779,13 @@ def build_morph_and_alt_lemmas(
                         bits |= FLAG_HAS_PROPN
                         entries.append(f"{c_lem}:{c_pos}:{c6:x}")
                         genders.append(c_gen)
+                        numbers.append(c_num)
                     bits = (bits & ~(CASE_MASK_ALL << CASE_BIT_OFFSET)) | ((merged_c6 & CASE_MASK_ALL) << CASE_BIT_OFFSET)
                     alt_map[w] = "|".join(entries[:5])
                     if any(genders[:5]):
                         alt_gender_map[w] = "|".join(genders[:5])
+                    if any(numbers[:5]):
+                        alt_number_map[w] = "|".join(numbers[:5])
                 morph_map[w] = bits
                 continue
             # Fallback to curated types.tsv.gz if available (e.g. кофемашина, мфу, гастроемкости)
@@ -1705,9 +1813,11 @@ def build_morph_and_alt_lemmas(
             if w in modern_lex.MODERN_OC_FORCE_FORMS and lm in MODERN_PRESERVE_OC_ALT_LEMMAS and pure_known:
                 prim_pos = pos_code_to_name.get(bits & 0x1F, "")
                 prim_gen = gen_code_to_name.get((bits >> 5) & 0x3, "")
+                prim_num = num_code_to_name.get((bits >> 7) & 0x3, "")
                 prim_c6 = (bits >> CASE_BIT_OFFSET) & CASE_MASK_ALL
                 merged_c6 = prim_c6
                 oc_cands: dict[tuple[str, str, str], int] = {}
+                oc_nums: dict[tuple[str, str, str], set[str]] = {}
                 for p in pure_known:
                     if any(g in p.tag for g in ("Name", "Surn", "Patr", "Geox")):
                         bits |= FLAG_HAS_PROPN
@@ -1727,35 +1837,48 @@ def build_morph_and_alt_lemmas(
                         if c6 & CASE_TO_6BIT["nomn"]:
                             bits |= FLAG_HAS_NOMN_NOUN
                     c_lem = _parse_cand_lemma(p)
-                    c_gen = str(p.tag.gender or "")
+                    c_gen = str(p.tag.gender or "") if p_pos == "NOUN" else ""
                     ck = (c_lem, p_pos, c_gen)
                     oc_cands[ck] = oc_cands.get(ck, 0) | c6
+                    nset = oc_nums.setdefault(ck, set())
+                    if "Fixd" in p.tag and p_pos in ("NOUN", "ADJF"):
+                        nset.update(_fixd_number_set(p.tag))
+                    elif p.tag.number in ("sing", "plur"):
+                        nset.add(str(p.tag.number))
                 bits = (bits & ~(CASE_MASK_ALL << CASE_BIT_OFFSET)) | ((merged_c6 & CASE_MASK_ALL) << CASE_BIT_OFFSET)
                 prim_ck = (lm, prim_pos, prim_gen)
                 oc_cands.pop(prim_ck, None)
+                oc_nums.pop(prim_ck, None)
                 if prim_pos and oc_cands:
                     # Keep main entry strictly 3-field (lemma:POS:mask6) for 100% v0.3..v0.6.1 compatibility;
-                    # store optional per-candidate genders in a backward-compatible "#G\t<word>\t<g0>|<g1>" line.
+                    # store optional per-candidate genders (#G) and numbers (#N) as backward-compatible sidecar lines.
                     entries = [f"{lm}:{prim_pos}:{prim_c6:x}"]
                     genders = [prim_gen]
+                    numbers = [prim_num]
                     for (c_lem, c_pos, c_gen), c6 in sorted(oc_cands.items()):
                         entries.append(f"{c_lem}:{c_pos}:{c6:x}")
                         genders.append(c_gen)
+                        ns = oc_nums.get((c_lem, c_pos, c_gen), set())
+                        numbers.append("both" if len(ns) >= 2 else (next(iter(ns)) if len(ns) == 1 else ""))
                     alt_map[w] = "|".join(entries[:5])
                     if any(genders[:5]):
                         alt_gender_map[w] = "|".join(genders[:5])
+                    if any(numbers[:5]):
+                        alt_number_map[w] = "|".join(numbers[:5])
             morph_map[w] = bits
             continue
 
-        bits, alt_entry, alt_gender_entry = _encode_oc_morph_entry(w, lm, known, has_standard, yo_flags)
+        bits, alt_entry, alt_gender_entry, alt_number_entry = _encode_oc_morph_entry(w, lm, known, has_standard, yo_flags)
         if w in MODERN_EXPLICIT_ALT_CANDS:
             prim_pos = pos_code_to_name.get(bits & 0x1F, "")
             prim_gen = gen_code_to_name.get((bits >> 5) & 0x3, "")
+            prim_num = num_code_to_name.get((bits >> 7) & 0x3, "")
             prim_c6 = (bits >> CASE_BIT_OFFSET) & CASE_MASK_ALL
             merged_c6 = prim_c6
             entries = alt_entry.split("|") if alt_entry else ([f"{lm}:{prim_pos}:{prim_c6:x}"] if prim_pos else [])
             genders = alt_gender_entry.split("|") if alt_gender_entry else ([prim_gen] * len(entries))
-            for c_lem, c_pos, c_gen, c6 in MODERN_EXPLICIT_ALT_CANDS[w]:
+            numbers = alt_number_entry.split("|") if alt_number_entry else ([prim_num] * len(entries))
+            for c_lem, c_pos, c_gen, c6, c_num in MODERN_EXPLICIT_ALT_CANDS[w]:
                 if c_pos == "NOUN":
                     bits |= FLAG_HAS_NOUN
                     if c6 & CASE_TO_6BIT["nomn"]:
@@ -1767,23 +1890,28 @@ def build_morph_and_alt_lemmas(
                 if ent not in entries:
                     entries.append(ent)
                     genders.append(c_gen)
+                    numbers.append(c_num)
             bits = (bits & ~(CASE_MASK_ALL << CASE_BIT_OFFSET)) | ((merged_c6 & CASE_MASK_ALL) << CASE_BIT_OFFSET)
             if len(entries) >= 2:
                 alt_entry = "|".join(entries[:5])
                 alt_gender_entry = "|".join(genders[:5]) if any(genders[:5]) else ""
+                alt_number_entry = "|".join(numbers[:5]) if any(numbers[:5]) else ""
         morph_map[w] = bits
         if alt_entry:
             alt_map[w] = alt_entry
             if alt_gender_entry:
                 alt_gender_map[w] = alt_gender_entry
+            if alt_number_entry:
+                alt_number_map[w] = alt_number_entry
 
-    return morph_map, alt_map, alt_gender_map
+    return morph_map, alt_map, alt_gender_map, alt_number_map
 
 
 def supplement_yo_ambig_adj_forms(
     morph_map: dict[str, int],
     alt_map: dict[str, str],
     alt_gender_map: dict[str, str],
+    alt_number_map: dict[str, str],
     paradigms_list: list[tuple[int, str, int, str]],
     paradigm_words: list[tuple[str, int, int]],
     morph: pymorphy3.MorphAnalyzer,
@@ -1823,12 +1951,14 @@ def supplement_yo_ambig_adj_forms(
             )
             yf = _compute_yo_flags(known, has_standard)
             if (yf & FLAG_YO_AMBIG) != 0 or yf != lm_yo:
-                bits, alt_entry, alt_gender_entry = _encode_oc_morph_entry(form, lm, known, has_standard, yf)
+                bits, alt_entry, alt_gender_entry, alt_number_entry = _encode_oc_morph_entry(form, lm, known, has_standard, yf)
                 morph_map[form] = bits
                 if alt_entry and form not in alt_map:
                     alt_map[form] = alt_entry
                     if alt_gender_entry:
                         alt_gender_map[form] = alt_gender_entry
+                    if alt_number_entry:
+                        alt_number_map[form] = alt_number_entry
                 added += 1
     return added
 
@@ -1968,6 +2098,11 @@ def build_paradigms(
         "фитинговый", "акционный", "стриминговый", "предзаполненный", "задвоенный",
         # v0.6.4
         "ревью", "превью", "бад",
+        # v0.8.0
+        "биотин", "пребиотик", "пробиотик", "синбиотик", "симбиотик",
+        "постбиотик", "метабиотик", "эубиотик", "психобиотик",
+        "топик", "деним", "бакля", "анимация", "алоказия", "инфузия",
+        "запекание", "слеживание", "полулитр",
     }
     for lm in modern_noun_specs:
         cand_lemmas.add(lm)
@@ -2434,6 +2569,38 @@ def main() -> None:
     for w in fragments:
         del clean_lemmas[w]
     stats["drop_oov_fragment"] = len(fragments)
+
+    # (b2) v0.8.0: Drop unverified OOV identity typo stubs ending in sibilants (ж/ш/ч/щ) that would
+    #      otherwise hijack 1st-sg verb forms via runtime fallbackSuffix stripping -у (e.g. выключ,
+    #      заниж, круж, молоч, обуч, озвуч, окраш, полож, торч, увелич) without touching morph.tsv.gz
+    #      at Word() time. Keep explicit protected words, modern nouns, and valid proper names/brands.
+    sibilant_stub_keep = frozenset({"финч", "форш"}) | {s.lemma for s in modern_lex.MODERN_NOUNS}
+    sib_stubs: list[str] = []
+    for w in sorted(clean_lemmas):
+        if (
+            w in protected
+            or w in sibilant_stub_keep
+            or clean_lemmas[w] != w
+            or len(w) < 4
+            or w[-1] not in "жшчщ"
+            or "-" in w
+            or oc_known(w)
+        ):
+            continue
+        probe_forms = [w + "у"]
+        if len(w) >= 5 and w[-2] in "ое":
+            probe_forms.append(w[:-2] + w[-1] + "у")
+        if any(
+            any(
+                has_pure_dict_parse(p) and p.tag.POS == "VERB" and "1per" in p.tag and "sing" in p.tag
+                for p in morph.parse(pf)
+            )
+            for pf in probe_forms
+        ):
+            sib_stubs.append(w)
+    for w in sib_stubs:
+        del clean_lemmas[w]
+    stats["drop_oov_sibilant_verb_stub"] = len(sib_stubs)
 
     # (c) Repair OOV fake feminine -а hallucinations on plural/oblique forms of attested masculine nouns
     #     (e.g. ретиноиды->ретиноид, автобаферы->автобафер, аквашузы->аквашуз, гейнеры->гейнер,
@@ -2903,8 +3070,8 @@ def main() -> None:
         raise RuntimeError(f"Broken *лет*->*год* entries detected in clean_lemmas: {bad_let_god[:10]}")
 
     print("[build] Building v0.3 morph.tsv.gz & alt_lemmas.tsv.gz...", flush=True)
-    morph_map, alt_map, alt_gender_map = build_morph_and_alt_lemmas(clean_lemmas, clean_types, morph)
-    print(f"[build] morph={len(morph_map):,}, alt_lemmas={len(alt_map):,} ({time.monotonic()-t0:.1f}s)", flush=True)
+    morph_map, alt_map, alt_gender_map, alt_number_map = build_morph_and_alt_lemmas(clean_lemmas, clean_types, morph)
+    print(f"[build] morph={len(morph_map):,}, alt_lemmas={len(alt_map):,}, alt_genders={len(alt_gender_map):,}, alt_numbers={len(alt_number_map):,} ({time.monotonic()-t0:.1f}s)", flush=True)
 
     preserved_alt_nouns: set[str] = set()
     for w in modern_lex.MODERN_OC_FORCE_FORMS:
@@ -2922,7 +3089,7 @@ def main() -> None:
     )
     print(f"[build] paradigms={len(paradigms_list):,}, inflectable_lemmas={len(paradigm_words):,}, yo_slot_rows={len(yo_rows):,} ({time.monotonic()-t0:.1f}s)", flush=True)
 
-    yo_suppl = supplement_yo_ambig_adj_forms(morph_map, alt_map, alt_gender_map, paradigms_list, paradigm_words, morph)
+    yo_suppl = supplement_yo_ambig_adj_forms(morph_map, alt_map, alt_gender_map, alt_number_map, paradigms_list, paradigm_words, morph)
     print(f"[build] Supplemented {yo_suppl:,} inflected е/ё homograph forms into morph.tsv.gz (morph={len(morph_map):,}, alt_lemmas={len(alt_map):,})", flush=True)
 
     infn_suppl = supplement_unambig_oc_infinitives(morph_map, clean_lemmas, morph)
@@ -2943,6 +3110,7 @@ def main() -> None:
     )
     alt_rows: list[tuple[str, ...]] = sorted((w, val) for w, val in alt_map.items())
     alt_rows.extend(("#G", w, gval) for w, gval in sorted(alt_gender_map.items()))
+    alt_rows.extend(("#N", w, nval) for w, nval in sorted(alt_number_map.items()))
     write_tsv_gz(DATA_DIR / "alt_lemmas.tsv.gz", alt_rows)
     paradigm_rows: list[tuple[str, ...]] = [
         ("P", str(pid), kind, str(strip), endings) for pid, kind, strip, endings in paradigms_list

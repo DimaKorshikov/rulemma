@@ -33,7 +33,7 @@ var DefaultKeyStopWords = map[string]struct{}{
 	"в": {}, "во": {}, "на": {}, "для": {}, "и": {}, "с": {}, "со": {}, "по": {},
 	"из": {}, "от": {}, "до": {}, "под": {}, "к": {}, "у": {}, "о": {},
 	"об": {}, "а": {}, "или": {}, "купить": {}, "цена": {}, "цены": {},
-	"недорого": {}, "дешево": {}, "интернет": {}, "магазин": {},
+	"недорого": {}, "дешево": {}, "магазин": {},
 }
 
 // GeneralKeyStopWords contains only neutral Russian prepositions and conjunctions
@@ -49,7 +49,7 @@ var EcommerceKeyStopWords = map[string]struct{}{
 	"в": {}, "во": {}, "на": {}, "для": {}, "и": {}, "с": {}, "со": {}, "по": {},
 	"из": {}, "от": {}, "до": {}, "под": {}, "к": {}, "у": {}, "о": {},
 	"об": {}, "а": {}, "или": {}, "купить": {}, "цена": {}, "цены": {},
-	"недорого": {}, "дешево": {}, "интернет": {}, "магазин": {},
+	"недорого": {}, "дешево": {}, "магазин": {},
 }
 
 // DefaultSEONameStopWords are prepositions ignored during SEO name deduplication.
@@ -648,12 +648,14 @@ func (l *Lemmatizer) LoadTable(name string, data []byte) error {
 		}
 		var alt *compactStrMap
 		var altG *compactStrMap
+		var altN *compactStrMap
 		if cur := l.shared.morphStore.Load(); cur != nil {
 			alt = cur.altLemmas
 			altG = cur.altGenders
+			altN = cur.altNumbers
 		}
 		l.shared.tableSHAMu.Lock()
-		l.shared.morphStore.Store(&morphStore{morph: m, altLemmas: alt, altGenders: altG})
+		l.shared.morphStore.Store(&morphStore{morph: m, altLemmas: alt, altGenders: altG, altNumbers: altN})
 		l.shared.morphTried.Store(true)
 		if l.shared.tableSHA == nil {
 			l.shared.tableSHA = make(map[string]string, 8)
@@ -664,7 +666,7 @@ func (l *Lemmatizer) LoadTable(name string, data []byte) error {
 	case "alt_lemmas":
 		l.shared.morphMu.Lock()
 		defer l.shared.morphMu.Unlock()
-		a, ag, _, _, err := loadAltLemmasFS(mfs)
+		a, ag, an, _, _, err := loadAltLemmasFS(mfs)
 		if err != nil {
 			return err
 		}
@@ -676,7 +678,7 @@ func (l *Lemmatizer) LoadTable(name string, data []byte) error {
 			m = cur.morph
 		}
 		l.shared.tableSHAMu.Lock()
-		l.shared.morphStore.Store(&morphStore{morph: m, altLemmas: a, altGenders: ag})
+		l.shared.morphStore.Store(&morphStore{morph: m, altLemmas: a, altGenders: ag, altNumbers: an})
 		l.shared.altTried.Store(true)
 		if l.shared.tableSHA == nil {
 			l.shared.tableSHA = make(map[string]string, 8)
@@ -726,10 +728,12 @@ func (l *Lemmatizer) ensureMorph() {
 		var m *compactU32Map
 		var a *compactStrMap
 		var ag *compactStrMap
+		var an *compactStrMap
 		if cur := l.shared.morphStore.Load(); cur != nil {
 			m = cur.morph
 			a = cur.altLemmas
 			ag = cur.altGenders
+			an = cur.altNumbers
 		}
 		if needMorph && m == nil {
 			if loaded, fname, sum, err := loadMorphFS(l.shared.fsys); err == nil && loaded != nil && loaded.Len() > 0 {
@@ -741,17 +745,18 @@ func (l *Lemmatizer) ensureMorph() {
 			}
 		}
 		if needAlt && a == nil {
-			if loaded, loadedG, fname, sum, err := loadAltLemmasFS(l.shared.fsys); err == nil && loaded != nil && loaded.Len() > 0 {
+			if loaded, loadedG, loadedN, fname, sum, err := loadAltLemmasFS(l.shared.fsys); err == nil && loaded != nil && loaded.Len() > 0 {
 				if l.shared.verifyLazyTable("alt_lemmas", fname, sum) {
 					a = loaded
 					ag = loadedG
+					an = loadedN
 				}
 			} else {
 				l.shared.clearTableSHA("alt_lemmas")
 			}
 		}
 		if m != nil || a != nil {
-			l.shared.morphStore.Store(&morphStore{morph: m, altLemmas: a, altGenders: ag})
+			l.shared.morphStore.Store(&morphStore{morph: m, altLemmas: a, altGenders: ag, altNumbers: an})
 		}
 	}
 	if needMorph {
@@ -900,10 +905,24 @@ func hasCyrillic(s string) bool {
 // Tokenize extracts lowercase alphanumeric/hyphen tokens in a single fast pass (no regex).
 // Consecutive hyphens (e.g. "a--b") act as token separators, matching Python's regex tokenizer.
 func Tokenize(text string) []string {
+	toks, _ := tokenizeMaybeSep(text, false)
+	return toks
+}
+
+func tokenizeWithSep(text string) ([]string, []bool) {
+	if !strings.ContainsAny(text, ",;") {
+		return Tokenize(text), nil
+	}
+	return tokenizeMaybeSep(text, true)
+}
+
+func tokenizeMaybeSep(text string, trackSep bool) ([]string, []bool) {
 	var tokens []string
+	var afterSep []bool
 	var buf strings.Builder
 	buf.Grow(32)
 	prevHyphen := false
+	pendingSep := false
 
 	flush := func() {
 		if buf.Len() == 0 {
@@ -915,6 +934,10 @@ func Tokenize(text string) []string {
 		prevHyphen = false
 		if tok != "" {
 			tokens = append(tokens, tok)
+			if trackSep {
+				afterSep = append(afterSep, pendingSep)
+			}
+			pendingSep = false
 		}
 	}
 
@@ -927,10 +950,13 @@ func Tokenize(text string) []string {
 			prevHyphen = true
 		} else {
 			flush()
+			if trackSep && (r == ',' || r == ';') {
+				pendingSep = true
+			}
 		}
 	}
 	flush()
-	return tokens
+	return tokens, afterSep
 }
 
 // NormalizePhrase tokenizes text into lowercase alphanumeric/hyphen tokens, strips
@@ -1402,10 +1428,10 @@ func (l *Lemmatizer) fallbackSuffix(w string) (string, bool) {
 
 // Lemmatize tokenizes text and returns the slice of lemmas in original token order.
 func (l *Lemmatizer) Lemmatize(text string) []string {
-	toks := Tokenize(text)
+	toks, seps := tokenizeWithSep(text)
 	out := make([]string, len(toks))
 	for i := range toks {
-		out[i] = l.wordInStrings(toks, i)
+		out[i] = l.wordInStringsSep(toks, seps, i)
 	}
 	return out
 }
@@ -1423,7 +1449,7 @@ func (l *Lemmatizer) LemmaKey(text string) string {
 
 // LemmaKeyWithStop returns a sorted, deduplicated lemma key excluding the given stop set.
 func (l *Lemmatizer) LemmaKeyWithStop(text string, stop map[string]struct{}) string {
-	toks := Tokenize(text)
+	toks, seps := tokenizeWithSep(text)
 	if len(toks) == 0 {
 		return ""
 	}
@@ -1440,7 +1466,7 @@ func (l *Lemmatizer) LemmaKeyWithStop(text string, stop map[string]struct{}) str
 				}
 			}
 		}
-		lm := l.wordInStrings(toks, i)
+		lm := l.wordInStringsSep(toks, seps, i)
 		if lm == "" {
 			continue
 		}
@@ -1563,7 +1589,7 @@ func (l *Lemmatizer) LemmatizeAll(text string) (lemText, lemmaKey, semanticKey s
 // LemmatizeAllWithStop returns (lemmatized_text, lemma_key, semantic_key) using a custom stop set
 // in a single pass (one Tokenize + one Word lookup per token instead of three separate passes).
 func (l *Lemmatizer) LemmatizeAllWithStop(text string, stop map[string]struct{}) (lemText, lemmaKey, semanticKey string) {
-	toks := Tokenize(text)
+	toks, seps := tokenizeWithSep(text)
 	if len(toks) == 0 {
 		return "", "", ""
 	}
@@ -1574,7 +1600,7 @@ func (l *Lemmatizer) LemmatizeAllWithStop(text string, stop map[string]struct{})
 	semKeys := make([]string, 0, len(toks))
 
 	for i, t := range toks {
-		lm := l.wordInStrings(toks, i)
+		lm := l.wordInStringsSep(toks, seps, i)
 		lemmas[i] = lm
 		if lm == "" {
 			continue
@@ -1612,7 +1638,7 @@ func (l *Lemmatizer) LemmatizeAllWithStop(text string, stop map[string]struct{})
 
 // SemanticKeyWithStop returns a derivational-aware canonical key excluding the given stop set.
 func (l *Lemmatizer) SemanticKeyWithStop(text string, stop map[string]struct{}) string {
-	toks := Tokenize(text)
+	toks, seps := tokenizeWithSep(text)
 	if len(toks) == 0 {
 		return ""
 	}
@@ -1629,7 +1655,7 @@ func (l *Lemmatizer) SemanticKeyWithStop(text string, stop map[string]struct{}) 
 				}
 			}
 		}
-		lm := l.wordInStrings(toks, i)
+		lm := l.wordInStringsSep(toks, seps, i)
 		if lm == "" {
 			continue
 		}
@@ -1812,7 +1838,7 @@ func (l *Lemmatizer) BuildSEOName(baseName, productType string, keywords []strin
 }
 
 func (l *Lemmatizer) lemmaSetForSEOName(text string) map[string]struct{} {
-	toks := Tokenize(text)
+	toks, seps := tokenizeWithSep(text)
 	out := make(map[string]struct{}, len(toks))
 	for i, tok := range toks {
 		if utf8.RuneCountInString(tok) < 2 {
@@ -1821,7 +1847,7 @@ func (l *Lemmatizer) lemmaSetForSEOName(text string) map[string]struct{} {
 		if _, skip := DefaultSEONameStopWords[tok]; skip {
 			continue
 		}
-		out[l.wordInStrings(toks, i)] = struct{}{}
+		out[l.wordInStringsSep(toks, seps, i)] = struct{}{}
 	}
 	return out
 }

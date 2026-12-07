@@ -217,6 +217,16 @@ def check_js_benchmark_sync(version: str, errors: list[str]) -> None:
             f"benchmarks/results_js.json model label {ru.get('model')!r} does not match current version {version!r}"
         )
 
+    js_wasm_path = ROOT / "js/wasm/rulemma-thin.wasm"
+    if js_wasm_path.is_file() and "wasm_thin_raw_mb" in data:
+        actual_mb = round(js_wasm_path.stat().st_size / (1024 * 1024), 2)
+        recorded_mb = round(float(data["wasm_thin_raw_mb"]), 2)
+        if actual_mb != recorded_mb:
+            errors.append(
+                f"benchmarks/results_js.json wasm_thin_raw_mb={recorded_mb:.2f} != js/wasm/rulemma-thin.wasm ({actual_mb:.2f} MiB) "
+                "(rerun bench_js.mjs --save after make build-npm)"
+            )
+
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
     js_marker = "<summary>Сравнение в Node.js 22"
     if js_marker not in readme:

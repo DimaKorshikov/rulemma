@@ -137,6 +137,19 @@ MODERN_OC_FORCE_FORMS: frozenset[str] = frozenset({
     # v0.6.6: warehouse/medical/cultural general-language declension fixes (штабелер, никах)
     "штабелер", "штабелера", "штабелеру", "штабелером", "штабелере", "штабелеры", "штабелеров", "штабелерам", "штабелерами", "штабелерах",
     "никах", "никаха", "никаху", "никахом", "никахе", "никахи", "никахов", "никахам", "никахами", "никахах",
+    # v0.8.0: dominant general-language/catalog forms over rare/prefix-analyzer OpenCorpora artifacts
+    "биотин", "биотина", "биотину", "биотином", "биотине",
+    "пребиотик", "пребиотика", "пребиотику", "пребиотиком", "пребиотике", "пребиотики", "пребиотиков", "пребиотикам", "пребиотиками", "пребиотиках",
+    "пробиотик", "пробиотика", "пробиотику", "пробиотиком", "пробиотике", "пробиотики", "пробиотиков", "пробиотикам", "пробиотиками", "пробиотиках",
+    "синбиотик", "синбиотика", "синбиотику", "синбиотиком", "синбиотике", "синбиотики", "синбиотиков", "синбиотикам", "синбиотиками", "синбиотиках",
+    "симбиотик", "симбиотика", "симбиотику", "симбиотиком", "симбиотике", "симбиотики", "симбиотиков", "симбиотикам", "симбиотиками", "симбиотиках",
+    "постбиотик", "постбиотика", "постбиотику", "постбиотиком", "постбиотике", "постбиотики", "постбиотиков", "постбиотикам", "постбиотиками", "постбиотиках",
+    "метабиотик", "метабиотика", "метабиотику", "метабиотиком", "метабиотике", "метабиотики", "метабиотиков", "метабиотикам", "метабиотиками", "метабиотиках",
+    "эубиотик", "эубиотика", "эубиотику", "эубиотиком", "эубиотике", "эубиотики", "эубиотиков", "эубиотикам", "эубиотиками", "эубиотиках",
+    "психобиотик", "психобиотика", "психобиотику", "психобиотиком", "психобиотике", "психобиотики", "психобиотиков", "психобиотикам", "психобиотиками", "психобиотиках",
+    "топик", "топика", "топику", "топиком", "топике", "топики", "топиков", "топикам", "топиками", "топиках",
+    "анимаций", "анимациям", "анимациями", "анимациях",
+    "запеканий", "запеканиям", "запеканиями", "запеканиях",
 })
 
 
@@ -754,6 +767,25 @@ MODERN_NOUNS: tuple[ModernNounSpec, ...] = (
     ModernNounSpec("никах", "masc", force=True),
     # v0.7.0: high-frequency declinable abbreviation absent from OpenCorpora base form (цума is in dict)
     ModernNounSpec("цум", "masc", force=True),
+    # v0.8.0: verified general-language, pharma/nutrition & everyday catalog nouns from live feedback
+    ModernNounSpec("биотин", "masc", kind="sgtm", force=True),
+    ModernNounSpec("пребиотик", "masc", force=True),
+    ModernNounSpec("пробиотик", "masc", force=True),
+    ModernNounSpec("синбиотик", "masc", force=True),
+    ModernNounSpec("симбиотик", "masc", force=True),
+    ModernNounSpec("постбиотик", "masc", force=True),
+    ModernNounSpec("метабиотик", "masc", force=True),
+    ModernNounSpec("эубиотик", "masc", force=True),
+    ModernNounSpec("психобиотик", "masc", force=True),
+    ModernNounSpec("топик", "masc", force=True),
+    ModernNounSpec("деним", "masc", kind="sgtm", force=True),
+    ModernNounSpec("бакля", "femn", gen_pl="баклей", extra_forms=("бакель",), force=True),
+    ModernNounSpec("анимация", "femn", gen_pl="анимаций", force=True),
+    ModernNounSpec("алоказия", "femn", gen_pl="алоказий", force=True),
+    ModernNounSpec("инфузия", "femn", gen_pl="инфузий", force=True),
+    ModernNounSpec("запекание", "neut", gen_pl="запеканий", force=True),
+    ModernNounSpec("слеживание", "neut", gen_pl="слеживаний", force=True),
+    ModernNounSpec("полулитр", "masc", force=True),
 )
 
 # --- 2. Modern Adjectives (full 26-slot declension + adj_forms agreement) ---
@@ -1066,6 +1098,9 @@ MODERN_VERBS: tuple[ModernVerbSpec, ...] = (
     ModernVerbSpec("задвоить", "it", extra_forms=("задвоен", "задвоена", "задвоено", "задвоены"), force=True),
     ModernVerbSpec("задвоиться", "it", refl=True, force=True),
     ModernVerbSpec("предзаполнить", "it", extra_forms=("предзаполнен", "предзаполнена", "предзаполнено", "предзаполнены"), force=True),
+    # v0.8.0: verified general-language verbs from live feedback
+    ModernVerbSpec("кодить", "it", skip_forms=("кожу", "коди"), force=True),
+    ModernVerbSpec("полосить", "it", skip_forms=("полошу", "полоси"), force=True),
 )
 
 # --- 4. Modern Invariables (adverbs, particles, interjections, abbreviations) ---
@@ -1236,6 +1271,11 @@ MODERN_INVARIABLES: tuple[tuple[str, ...], ...] = (
     # v0.7.0: general-language technical/agricultural abbreviations from OOV feedback
     ("крс", "NOUN", "masc", "sing"),   # крупный рогатый скот
     ("мма", "NOUN", "", "both"),       # MMA (ручная дуговая сварка ж.р. / единоборства мн.ч.)
+    # v0.8.0: verified general-language adverbs absent from OpenCorpora
+    ("ботанически", "ADVB"),
+    ("синтетически", "ADVB"),
+    ("климатически", "ADVB"),
+    ("направленно", "ADVB"),
 )
 
 

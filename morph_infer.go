@@ -125,12 +125,18 @@ func (l *Lemmatizer) inferFromParadigmReverse(w string) (uint32, string, []Candi
 				if gIdx > 0 && gIdx < len(genderNames) {
 					gName = genderNames[gIdx]
 				}
+				nIdx := int((bits & morphNumberMask) >> morphNumberShift)
+				nName := ""
+				if nIdx > 0 && nIdx < len(numberNames) {
+					nName = numberNames[nIdx]
+				}
 				hits = append(hits, hit{
 					cand: Candidate{
 						Lemma:  cand,
 						POS:    "NOUN",
 						Cases:  decodeCases6(c6),
 						Gender: gName,
+						Number: nName,
 					},
 					bits: bits,
 				})

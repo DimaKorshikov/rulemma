@@ -486,7 +486,7 @@ func (l *Lemmatizer) inferProductiveNoun(orig, low string) (productiveNounMeta, 
 			return productiveNounMeta{}, false
 		}
 		pos := bits & morphPOSMask
-		if pos == 1 || bits&morphFlagHasNoun != 0 {
+		if pos == 1 || (bits&morphFlagHasNomnNoun != 0 && pos != 15 && pos != 16 && pos != 17) {
 			hasDictNoun = true
 			if bits&morphFlagAnim != 0 {
 				hasDictAnim = true
@@ -640,7 +640,11 @@ func (l *Lemmatizer) inferProductiveNoun(orig, low string) (productiveNounMeta, 
 	}
 
 	// Class 4: -ия (femn: макадамия, ароматерапия).
-	if n >= 6 && strings.HasSuffix(lm, "ия") {
+	// Exclude productive neuter verbal-noun oblique/plural -ивания/-ывания/-ования/-евания
+	// (e.g. слёживания, переохлаждения-style -вания forms belong to -вание, not femn -ия).
+	if n >= 6 && strings.HasSuffix(lm, "ия") &&
+		!strings.HasSuffix(lm, "ивания") && !strings.HasSuffix(lm, "ывания") &&
+		!strings.HasSuffix(lm, "ования") && !strings.HasSuffix(lm, "евания") {
 		stem := strings.TrimSuffix(lm, "я")
 		return productiveNounMeta{
 			lemma: lm,
