@@ -966,3 +966,77 @@ test("v0.8.0: Candidate.number, non-noun agree guards, technical units & disambi
     coreLem.close();
   }
 });
+
+test("v0.8.1: short adjectives, -ую/-а suffix guards, Fixd artifacts, мист & indefinite pronouns", async () => {
+  const lem = await createRuLemma();
+  try {
+    const anPl = lem.analyze("активны");
+    assert.equal(anPl.lemma, "активный");
+    assert.equal(anPl.pos, "ADJS");
+    assert.equal(anPl.number, "plur");
+    assert.equal(anPl.known, true);
+    assert.equal(anPl.in_vocab, true);
+    const anSg = lem.analyze("активен");
+    assert.equal(anSg.lemma, "активный");
+    assert.equal(anSg.pos, "ADJS");
+    assert.equal(anSg.gender, "masc");
+    assert.equal(lem.agreeNumber(112, "активны"), "112 активны");
+    assert.equal(lem.inflect("основаны", "gent", "plur").changed, false);
+    assert.notEqual(lem.word("абсолютна"), "абсолютно");
+
+    assert.equal(lem.word("пробую"), "пробовать");
+    assert.notEqual(lem.word("покую"), "покой");
+    assert.equal(lem.word("пищевую"), "пищевой");
+    assert.equal(lem.word("пвам"), "пвам");
+
+    const anM = lem.analyze("мистов");
+    assert.equal(anM.lemma, "мист");
+    assert.equal(anM.pos, "NOUN");
+    assert.equal(anM.gender, "masc");
+    assert.equal(anM.known, true);
+    assert.equal(lem.agreeNumber(5, "мист"), "5 мистов");
+
+    for (const [w, want] of [
+      ["какие-то", "какой-то"],
+      ["какое-то", "какой-то"],
+      ["чем-то", "что-то"],
+      ["какие-нибудь", "какой-нибудь"],
+      ["кого-либо", "кто-либо"],
+      ["кое-какие", "кое-какой"],
+    ]) {
+      const an = lem.analyze(w);
+      assert.equal(an.lemma, want, w);
+      assert.equal(an.known, true, w);
+    }
+  } finally {
+    lem.close();
+  }
+
+  // Audit P1.1 & P1.2: strict Word() invariance before/after loading optional adj_forms.tsv.gz
+  // on exact Go rulemma_core table set (lemmas, adj_noun, overrides, manifest — without adj_forms).
+  const wasmBytes = fs.readFileSync(path.join(JS_DIR, "wasm", "rulemma-thin.wasm"));
+  const minFiles = {};
+  for (const name of ["lemmas.tsv.gz", "adj_noun.tsv.gz", "overrides.tsv", "manifest.json"]) {
+    minFiles[name] = fs.readFileSync(path.join(JS_DIR, "data", name));
+  }
+  const minLem = await createRuLemmaBrowser({ wasm: wasmBytes, files: minFiles });
+  try {
+    const pairs = [
+      ["гнедую", "гнедой"],
+      ["затяжную", "затяжной"],
+      ["быстра", "быстра"],
+      ["покую", "покую"],
+      ["камешкова", "камешково"],
+      ["девяноста", "девяносто"],
+    ];
+    for (const [w, want] of pairs) {
+      assert.equal(minLem.word(w), want, `before adj_forms: ${w}`);
+    }
+    minLem.loadTable("adj_forms.tsv.gz", fs.readFileSync(path.join(JS_DIR, "data", "adj_forms.tsv.gz")));
+    for (const [w, want] of pairs) {
+      assert.equal(minLem.word(w), want, `after adj_forms: ${w}`);
+    }
+  } finally {
+    minLem.close();
+  }
+});

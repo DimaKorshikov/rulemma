@@ -357,7 +357,8 @@ type compactU32Map struct {
 	arenaStr string
 	slots    []u32Slot
 	n        int
-	overflow map[string]uint32
+	overflow  map[string]uint32
+	maxKeyLen int
 }
 
 func newCompactU32Map(expectedEntries int, arenaHint int) *compactU32Map {
@@ -379,6 +380,13 @@ func (m *compactU32Map) Len() int {
 		return 0
 	}
 	return m.n + len(m.overflow)
+}
+
+func (m *compactU32Map) MaxKeyLen() int {
+	if m == nil {
+		return 0
+	}
+	return m.maxKeyLen
 }
 
 func (m *compactU32Map) rehash(newCap int) {
@@ -407,6 +415,9 @@ func (m *compactU32Map) rehash(newCap int) {
 func (m *compactU32Map) putBytes(key []byte, val uint32) {
 	if len(key) == 0 {
 		return
+	}
+	if len(key) > m.maxKeyLen {
+		m.maxKeyLen = len(key)
 	}
 	if len(key) > 255 {
 		if m.overflow == nil {

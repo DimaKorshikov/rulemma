@@ -1018,7 +1018,7 @@ func (l *Lemmatizer) resolveUniqueReverseParadigm(low string, ps *paradigmStore)
 
 func isNonNominalPOS(pos uint32) bool {
 	switch pos {
-	case 5, 6, 8, 9, 11, 13, 14, 15, 16, 17: // VERB, INFN, PRTS, GRND, ADVB, PRED, PREP, CONJ, PRCL, INTJ
+	case 3, 5, 6, 8, 9, 11, 13, 14, 15, 16, 17: // ADJS, VERB, INFN, PRTS, GRND, ADVB, PRED, PREP, CONJ, PRCL, INTJ
 		return true
 	}
 	return false

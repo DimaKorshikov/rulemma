@@ -351,6 +351,71 @@ func (l *Lemmatizer) lookupMorphBits(w string) (uint32, bool) {
 	return 0, false
 }
 
+func (l *Lemmatizer) morphMaxKeyBytes() int {
+	if l == nil || l.shared == nil {
+		return 0
+	}
+	l.ensureMorph()
+	ms := l.shared.morphStore.Load()
+	if ms == nil || ms.morph == nil {
+		return 0
+	}
+	return ms.morph.MaxKeyLen()
+}
+
+// walkMorphTails invokes fn for every suffix of full present in morph.tsv.gz, from longest to
+// shortest, requiring at least minPrefRunes leading runes and minTailRunes trailing runes.
+// Starts at len(full)-morphMaxKeyBytes() using zero-alloc string slices so work is O(1) in len(full).
+func (l *Lemmatizer) walkMorphTails(full string, minPrefRunes, minTailRunes int, fn func(bits uint32) bool) {
+	maxBytes := l.morphMaxKeyBytes()
+	if maxBytes <= 0 || full == "" {
+		return
+	}
+	minOff := 0
+	prefCount := 0
+	for prefCount < minPrefRunes && minOff < len(full) {
+		_, sz := utf8.DecodeRuneInString(full[minOff:])
+		if sz <= 0 {
+			return
+		}
+		minOff += sz
+		prefCount++
+	}
+	maxOff := len(full)
+	tailCount := 0
+	for tailCount < minTailRunes && maxOff > 0 {
+		_, sz := utf8.DecodeLastRuneInString(full[:maxOff])
+		if sz <= 0 {
+			return
+		}
+		maxOff -= sz
+		tailCount++
+	}
+	if prefCount < minPrefRunes || tailCount < minTailRunes || minOff > maxOff {
+		return
+	}
+	start := minOff
+	if bound := len(full) - maxBytes; bound > start {
+		start = bound
+		for start < len(full) && !utf8.RuneStart(full[start]) {
+			start++
+		}
+	}
+	for off := start; off <= maxOff; {
+		tail := full[off:]
+		if bits, ok := l.lookupMorphBits(tail); ok {
+			if fn(bits) {
+				return
+			}
+		}
+		_, sz := utf8.DecodeRuneInString(tail)
+		if sz <= 0 {
+			return
+		}
+		off += sz
+	}
+}
+
 // Analyze returns compact morphological information (POS, gender, number, cases, flags, and
 // homonym candidates) for a single wordform using preloaded dictionary tables.
 func (l *Lemmatizer) Analyze(word string) WordInfo {

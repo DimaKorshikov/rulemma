@@ -150,6 +150,8 @@ MODERN_OC_FORCE_FORMS: frozenset[str] = frozenset({
     "топик", "топика", "топику", "топиком", "топике", "топики", "топиков", "топикам", "топиками", "топиках",
     "анимаций", "анимациям", "анимациями", "анимациях",
     "запеканий", "запеканиям", "запеканиями", "запеканиях",
+    # v0.8.1: cosmetic mist noun (мист, NOUN masc) over rare archaic OC "мистый"/"мистовый"
+    "мист", "миста", "мисту", "мистом", "мисте", "мисты", "мистов", "мистам", "мистами", "мистах",
 })
 
 
@@ -786,6 +788,8 @@ MODERN_NOUNS: tuple[ModernNounSpec, ...] = (
     ModernNounSpec("запекание", "neut", gen_pl="запеканий", force=True),
     ModernNounSpec("слеживание", "neut", gen_pl="слеживаний", force=True),
     ModernNounSpec("полулитр", "masc", force=True),
+    # v0.8.1: modern cosmetic noun (body/face/hair mist) replacing broken archaic OC "мистый"
+    ModernNounSpec("мист", "masc", force=True),
 )
 
 # --- 2. Modern Adjectives (full 26-slot declension + adj_forms agreement) ---

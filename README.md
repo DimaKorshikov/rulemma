@@ -12,7 +12,7 @@ Go (stdlib) · Python (ctypes, 0 зависимостей) · JavaScript / TypeS
 <p>
   <a href="https://github.com/DimaKorshikov/rulemma/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/DimaKorshikov/rulemma/ci.yml?style=flat-square&label=CI" alt="CI" /></a>
   <a href="https://rulemma.ru/"><img src="https://img.shields.io/badge/website-rulemma.ru-C46542?style=flat-square" alt="Website rulemma.ru" /></a>
-  <a href="https://github.com/DimaKorshikov/rulemma/releases"><img src="https://img.shields.io/badge/release-v0.8.0-4E7B99?style=flat-square" alt="Release v0.8.0" /></a>
+  <a href="https://github.com/DimaKorshikov/rulemma/releases"><img src="https://img.shields.io/badge/release-v0.8.1-4E7B99?style=flat-square" alt="Release v0.8.1" /></a>
   <a href="https://go.dev/"><img src="https://img.shields.io/badge/Go-1.23%2B-4E7B99?style=flat-square" alt="Go 1.23+" /></a>
   <a href="https://www.python.org/"><img src="https://img.shields.io/badge/Python-3.9%2B-4F7D63?style=flat-square" alt="Python 3.9+" /></a>
   <a href="https://nodejs.org/"><img src="https://img.shields.io/badge/Node.js-18%2B-4F7D63?style=flat-square" alt="Node.js 18+" /></a>
@@ -30,7 +30,7 @@ Go (stdlib) · Python (ctypes, 0 зависимостей) · JavaScript / TypeS
   <a href="https://github.com/DimaKorshikov/rulemma/blob/main/CHANGELOG.md">История изменений</a>
 </p>
 
-<p><sub>46.8 МБ база RSS в Python (21.2 МБ в Go) · до 813 993 запр/с (574 980 на 20k, 1.23–1.35 с на 1M) · CLI 1.31M/с · 1.35 МБ WASM</sub></p>
+<p><sub>47.0 МБ база RSS в Python (21.2 МБ в Go) · до 582 948 запр/с (20k; 228–231k на 1M за 4.34–4.39 с) · CLI 1.24M/с · 1.35 МБ WASM</sub></p>
 
 </div>
 
@@ -40,31 +40,31 @@ Go (stdlib) · Python (ctypes, 0 зависимостей) · JavaScript / TypeS
 
 Стандартные морфологические анализаторы русского языка создавались под художественную прозу и новости. На миллионах коротких поисковых запросов и карточек каталога они системно ошибаются на брендах, причастиях, технических характеристиках и упираются в GIL.
 
-| Задача | Без очистки (OpenCorpora) | rulemma 0.8.0 |
+| Задача | Без очистки (OpenCorpora) | rulemma 0.8.1 |
 |---|---|---|
 | Бренды и единицы | спрей → спреть, худи → худить, см → смотреть | спрей, худи, сяоми, см, кофемашина, тэн, `h&m` |
 | Причастия в карточках | оцинкованные → оцинковать, встраиваемые → встраивать | оцинкованный, встраиваемый (3 873 причастия) |
-| Живой русский 2018–2026 | рофлит → рофлита, промптов → промптов, скуфы → скуфа | рофлить, промпт, скуф, вайбовый, донгл, 5 видосов |
+| Живой русский 2018–2026 | рофлит → рофлита, промптов → промптов, мистов → мистовый | рофлить, промпт, скуф, вайбовый, мист (5 мистов), 5 видосов |
 | Неявные дубли и омонимы | зимние кроссовки ≠ кроссовки на зиму; стали → стать; том ям → тот ям | зима кроссовок; нержавеющей стали → сталь; том ям → том ям; может повести → повести |
 | Характеристики | 256 gb ≠ 256 гб, 1 л ≠ 1 литр, б у ≠ б/у | 256 gb == 256 гб, 1 л == 1 литр, б у == б.у. == б/у, 24в 2а == 24 в 2 а |
-| Склонение и числа | 40 рядомов, 40 добавков, компьютерные корпусы | 40 рядом, 40 добавок, компьютерные корпуса, блютуз колонки, 55 пар |
-| Скорость и память | 1 985 запр/с без кэша, GIL, сотни МБ RAM | 574 980–813 993 запр/с в Python (Go CGO), 46.8 МБ база RSS |
+| Склонение и числа | 40 рядомов, 112 активнов, компьютерные корпусы | 40 рядом, 112 активны, 40 добавок, компьютерные корпуса, 55 пар |
+| Скорость и память | 2 478 запр/с без кэша, GIL, сотни МБ RAM | 228 074–582 948 запр/с в Python (Go CGO), 47.0 МБ база RSS |
 
-Внутри ядра — очищенный словарь на 238 820 словоформ (включая современную лексику 2018–2026 годов и базовые глагольные формы) в байтовой арене без указателей для сборщика мусора, словарно-проверяемый разбор несловарных слов без обрубков, контекстное снятие омонимии во фразах (`из нержавеющей стали` → `сталь`, `для торцевых пил` → `пила`, `комплект сопел` → `сопло`, `может ли повести` → `повести`, `том ям` → `том ям`), 3 949 пар «прилагательное → существительное» и 74 400 форм согласования. Поверх базового словаря работает приоритетный файл `data/overrides.tsv` (555 правил), многослойное подключение `WithOverrides` без копирования таблиц в памяти и детерминированный `Fingerprint` для кэшей. Таблицы морфологии (167 724 словоформы с признаками словарной `ё` и омографов `е`/`ё`, 12 512 омонимов с родами и числами кандидатов, прямой и обратный парадигмальный вывод для несловарных слов) и склонения (46 241 запись: 349 парадигм на 45 473 леммы, 419 послотовых карт `ё`, явный выбор леммы и рода для омонимов, защита наречий и глаголов от ложного склонения, препозитивные модификаторы вроде `блютуз колонки` / `степ платформы`, плюс продуктивное склонение регулярных несловарных и сложных существительных) подгружаются лениво по первому обращению. Для Python и WebAssembly доступны пакетные вызовы `analyze_batch`, `word_candidates_batch` и `adj_to_noun_batch` за один переход через границу языка (в 25–75 раз быстрее цикла одиночных вызовов).
+Внутри ядра — очищенный словарь на 239 269 словоформ (включая современную лексику 2018–2026 годов, базовые глагольные формы, краткие прилагательные и неопределённые местоимения) в байтовой арене без указателей для сборщика мусора, словарно-проверяемый разбор несловарных слов без обрубков, контекстное снятие омонимии во фразах (`из нержавеющей стали` → `сталь`, `для торцевых пил` → `пила`, `комплект сопел` → `сопло`, `может ли повести` → `повести`, `том ям` → `том ям`), 3 949 пар «прилагательное → существительное» и 74 400 форм согласования. Поверх базового словаря работает приоритетный файл `data/overrides.tsv` (555 правил), многослойное подключение `WithOverrides` без копирования таблиц в памяти и детерминированный `Fingerprint` для кэшей. Таблицы морфологии (168 177 словоформ с признаками словарной `ё` и омографов `е`/`ё`, 12 526 омонимов с родами и числами кандидатов, прямой и обратный парадигмальный вывод для несловарных слов) и склонения (46 263 записи: 354 парадигмы на 45 490 лемм, 419 послотовых карт `ё`, явный выбор леммы и рода для омонимов, защита кратких прилагательных, наречий и глаголов от ложного склонения, препозитивные модификаторы вроде `блютуз колонки` / `степ платформы`, плюс продуктивное склонение регулярных несловарных и сложных существительных) подгружаются лениво по первому обращению. Для Python и WebAssembly доступны пакетные вызовы `analyze_batch`, `word_candidates_batch` и `adj_to_noun_batch` за один переход через границу языка (в 26–79 раз быстрее цикла одиночных вызовов).
 
 ---
 
 <a id="динамика-версий"></a>
 
-## Динамика версий (v0.2.0 → v0.8.0)
+## Динамика версий (v0.2.0 → v0.8.1)
 
-От v0.2.0 до v0.8.0 объём словарных и грамматических таблиц вырос в 2.2 раза (250k → 549k записей), точность доведена до 99.2% / 100.0% / 100.0%, а переход на байтовую арену без указателей для сборщика мусора (GC) в v0.4.0 и ленивая загрузка таблиц удерживают базовый RSS на уровне 46.8 МБ даже после добавления современной лексики, 14 751 инфинитива OpenCorpora, послотовых карт «ё», пакетных методов морфоанализа и числа кандидатов `Candidate.Number`.
+От v0.2.0 до v0.8.1 объём словарных и грамматических таблиц вырос в 2.2 раза (250k → 550k записей), точность доведена до 99.2% / 100.0% / 100.0%, а переход на байтовую арену без указателей для сборщика мусора (GC) в v0.4.0 и ленивая загрузка таблиц удерживают базовый RSS на уровне 47.0 МБ даже после добавления современной лексики, 14 751 инфинитива OpenCorpora, кратких прилагательных, неопределённых местоимений, послотовых карт «ё», пакетных методов морфоанализа и числа кандидатов `Candidate.Number`.
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/DimaKorshikov/rulemma/v0.8.0/assets/version-evolution-dark.svg" />
-    <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/DimaKorshikov/rulemma/v0.8.0/assets/version-evolution-light.svg" />
-    <img src="https://raw.githubusercontent.com/DimaKorshikov/rulemma/v0.8.0/assets/version-evolution-light.svg" alt="График динамики версий rulemma v0.2.0 — v0.8.0: память RSS, холодный старт, охват словарей и WASM" width="960" />
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/DimaKorshikov/rulemma/v0.8.1/assets/version-evolution-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/DimaKorshikov/rulemma/v0.8.1/assets/version-evolution-light.svg" />
+    <img src="https://raw.githubusercontent.com/DimaKorshikov/rulemma/v0.8.1/assets/version-evolution-light.svg" alt="График динамики версий rulemma v0.2.0 — v0.8.1: память RSS, холодный старт, охват словарей и WASM" width="960" />
   </picture>
 </p>
 
@@ -75,7 +75,7 @@ Go (stdlib) · Python (ctypes, 0 зависимостей) · JavaScript / TypeS
 | v0.3.0 | 461k | 198&nbsp;мс | 62.1&nbsp;МБ | `profile="technical"`, омоглифы, `Analyze`, `InflectPhrase`, fork |
 | v0.3.1 | 481k | 185 / 187&nbsp;мс | 62.4&nbsp;МБ | Разбор несловарных слов `inferred`, чистка 2 694 артефактов и 50 `adj_noun` |
 | v0.4.0 | 481k | 93 / 59&nbsp;мс | 37.1&nbsp;МБ | Байтовая арена без GC (5.5k вместо 297k), `LoadMemory`, WASM 1.09 МБ |
-| **v0.8.0** | **549k** | **91 / 90&nbsp;мс** | **46.8&nbsp;МБ** | Живой русский, `WithOverrides`, WASM 1.35 МБ, пакетный морфоанализ (`25–75×`), `Candidate.Number`, защита склонения не-существительных, `h&m`/`б/у`/единицы и предлог `под` |
+| **v0.8.1** | **550k** | **77 / 66&nbsp;мс** | **47.0&nbsp;МБ** | Живой русский, `WithOverrides`, WASM 1.35 МБ, пакетный морфоанализ (`26–79×`), `Candidate.Number`, защита кратких прил./наречий/глаголов, `-ую`/`-а` и `Fixd`, `h&m`/`б/у`, местоимения `-то`/`-нибудь`/`-либо` |
 
 <details>
 <summary>Подробное сравнение Go, Python и WebAssembly в v0.4.0 (до и после)</summary>
@@ -99,31 +99,31 @@ Go (stdlib) · Python (ctypes, 0 зависимостей) · JavaScript / TypeS
 
 ## Сравнение с конкурентами и бенчмарк
 
-Сравнение `rulemma 0.8.0` с семью популярными библиотеками русского NLP выполнено одним воспроизводимым скриптом [benchmarks/compare_models.py](https://github.com/DimaKorshikov/rulemma/blob/main/benchmarks/compare_models.py). Каждая библиотека запускалась в отдельном изолированном процессе для честного замера пикового RSS (20 000 уникальных 7-словных запросов, 751 уникальный токен, медиана из 3 замеров после прогрева для быстрых окон, Linux x86_64, AMD Ryzen 9 5950X, Python 3.12.3, Go 1.23).
+Сравнение `rulemma 0.8.1` с семью популярными библиотеками русского NLP выполнено одним воспроизводимым скриптом [benchmarks/compare_models.py](https://github.com/DimaKorshikov/rulemma/blob/main/benchmarks/compare_models.py). Каждая библиотека запускалась в отдельном изолированном процессе для честного замера пикового RSS (20 000 уникальных 7-словных запросов, 751 уникальный токен, медиана из 3 замеров после прогрева для быстрых окон, Linux x86_64, AMD Ryzen 9 5950X, Python 3.12.3, Go 1.23, под фоновой нагрузкой хоста).
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/DimaKorshikov/rulemma/v0.8.0/assets/benchmark-dark.svg" />
-    <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/DimaKorshikov/rulemma/v0.8.0/assets/benchmark-light.svg" />
-    <img src="https://raw.githubusercontent.com/DimaKorshikov/rulemma/v0.8.0/assets/benchmark-light.svg" alt="Бенчмарк rulemma 0.8.0 против 7 библиотек русского NLP: скорость батча, точность E-Commerce и пик RSS" width="960" />
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/DimaKorshikov/rulemma/v0.8.1/assets/benchmark-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/DimaKorshikov/rulemma/v0.8.1/assets/benchmark-light.svg" />
+    <img src="https://raw.githubusercontent.com/DimaKorshikov/rulemma/v0.8.1/assets/benchmark-light.svg" alt="Бенчмарк rulemma 0.8.1 против 7 библиотек русского NLP: скорость батча, точность E-Commerce и пик RSS" width="960" />
   </picture>
 </p>
 
 | Библиотека | Общий RU | E-Com | Дедуп F1 | Пик RSS | 1 запрос | Батч 20k |
 |---|---:|---:|---:|---:|---:|---:|
-| **rulemma 0.8.0** (Go CGO, MIT) | 99.2% | 100.0% | 100.0% (FP=0) | 76.8 МБ* | 164.7 мкс | 574 980 запр/с |
-| [pymorphy3](https://github.com/no-plagiarism/pymorphy3) (без кэша) | 94.7% | 41.7% | 18.2% (FP=0) | 45.7 МБ | 503.8 мкс | 1 985 запр/с |
-| [pymorphy3](https://github.com/no-plagiarism/pymorphy3) (`lru_cache` 200k) | 94.7% | 41.7% | 18.2% (FP=0) | 45.7 МБ | 6.5 мкс | 153 914 запр/с |
-| [mawo-pymorphy3](https://pypi.org/project/mawo-pymorphy3/) 1.0.4 | 81.2% | 76.7% | 14.0% (FP=0) | 41.6 МБ | 468.9 мкс | 801 запр/с |
-| [SteosMorphy](https://github.com/SteosOfficial/SteosMorphy-py) 1.1.1 | 84.2% | 76.7% | 18.2% (FP=0) | 602.7 МБ | 16 295.0 мкс | 451 запр/с |
-| [Natasha](https://github.com/natasha/natasha) (Slovnet) | 95.5% | 74.2% | 13.6% (FP=1) | 234.8 МБ | 808.5 мкс | 1 236 запр/с |
-| [simplemma](https://github.com/adbar/simplemma) (ru) | 93.2% | 90.0% | 14.0% (FP=0) | 163.6 МБ | 4.3 мкс | 230 278 запр/с |
-| [pymystem3](https://github.com/nlpub/pymystem3) (MyStem) | 92.5% | 89.2% | 22.2% (FP=0) | 32.5 МБ† | 113.2 мкс | 7 562 запр/с |
-| [SnowballStemmer](https://github.com/snowballstem/snowball) (ru) | 16.5%‡ | 49.2%‡ | 29.2% (FP=1) | 21.8 МБ | 125.0 мкс | 7 999 запр/с |
+| **rulemma 0.8.1** (Go CGO, MIT) | 99.2% | 100.0% | 100.0% (FP=0) | 75.6 МБ* | 155.6 мкс | 582 948 запр/с |
+| [pymorphy3](https://github.com/no-plagiarism/pymorphy3) (без кэша) | 94.7% | 41.7% | 18.2% (FP=0) | 45.8 МБ | 403.5 мкс | 2 478 запр/с |
+| [pymorphy3](https://github.com/no-plagiarism/pymorphy3) (`lru_cache` 200k) | 94.7% | 41.7% | 18.2% (FP=0) | 45.8 МБ | 5.3 мкс | 187 012 запр/с |
+| [mawo-pymorphy3](https://pypi.org/project/mawo-pymorphy3/) 1.0.4 | 81.2% | 76.7% | 14.0% (FP=0) | 41.6 МБ | 449.1 мкс | 1 992 запр/с |
+| [SteosMorphy](https://github.com/SteosOfficial/SteosMorphy-py) 1.1.1 | 84.2% | 76.7% | 18.2% (FP=0) | 538.6 МБ | 9497.7 мкс | 887 запр/с |
+| [Natasha](https://github.com/natasha/natasha) (Slovnet) | 95.5% | 74.2% | 13.6% (FP=1) | 234.7 МБ | 704.9 мкс | 1 418 запр/с |
+| [simplemma](https://github.com/adbar/simplemma) (ru) | 93.2% | 90.0% | 14.0% (FP=0) | 163.6 МБ | 4.4 мкс | 225 701 запр/с |
+| [pymystem3](https://github.com/nlpub/pymystem3) (MyStem) | 92.5% | 89.2% | 22.2% (FP=0) | 32.8 МБ† | 276.5 мкс | 2 376 запр/с |
+| [SnowballStemmer](https://github.com/snowballstem/snowball) (ru) | 16.5%‡ | 49.2%‡ | 29.2% (FP=1) | 21.8 МБ | 288.5 мкс | 3 466 запр/с |
 
-<sub>*У rulemma 0.8.0 сразу после загрузки базовых словарей RSS процесса в бенчмарке составляет 46.8 МБ (у pymorphy3 — 45.1 МБ; в чистом Go — 21.2 МБ RSS). Пик 76.8 МБ возникает во время параллельного батча из 20 000 строк. У SteosMorphy словарь на диске занимает 445 МБ против 2.9 МБ у rulemma.<br />†В pymystem3 бинарник mystem работает в дочернем процессе, поэтому RUSAGE_SELF отражает только Python-обёртку.<br />‡SnowballStemmer возвращает усечённые основы, а не словарные леммы.</sub>
+<sub>*У rulemma 0.8.1 сразу после загрузки базовых словарей RSS процесса в бенчмарке составляет 47.0 МБ (у pymorphy3 — 45.1 МБ; в чистом Go — 21.2 МБ RSS). Пик 75.6 МБ возникает во время параллельного батча из 20 000 строк. У SteosMorphy словарь на диске занимает 445 МБ против 2.9 МБ у rulemma.<br />†В pymystem3 бинарник mystem работает в дочернем процессе, поэтому RUSAGE_SELF отражает только Python-обёртку.<br />‡SnowballStemmer возвращает усечённые основы, а не словарные леммы.</sub>
 
-При пакетной обработке **20 000–1 000 000 уникальных 7-словных запросов** из Python rulemma 0.8.0 показывает **574 980 запр/с** в основном прогоне на 20 000 строк (`660 062 / 716 968 запр/с` в прогретом тесте масштабирования на 20 000 строк и `685 931 / 769 279 запр/с` на 100 000 строк), а на **1 000 000 строк** достигает **741 164 запр/с (`1.349 с`)** для `lemmatize_batch` и **813 993 запр/с (`1.229 с`, до 814k/с)** для `semantic_keys` (замер выполнен под фоновой нагрузкой хоста; на свободном CPU быстрее; однопроходный `lemmatize_all` возвращает все 3 колонки в 1.2–1.4 раза быстрее трёх раздельных вызовов). Пакетные вызовы морфоанализа на 1 000 уникальных слов ускоряют прогрев из Python в **25.2×** (`analyze_batch`: 148.74 → 5.89 мс), **43.4×** (`word_candidates_batch`: 153.52 → 3.54 мс) и **75.0×** (`adj_to_noun_batch`: 154.00 → 2.05 мс; сырые замеры: [benchmarks/results_extra.json](https://github.com/DimaKorshikov/rulemma/blob/main/benchmarks/results_extra.json), скрипт [benchmarks/bench_extra.py](https://github.com/DimaKorshikov/rulemma/blob/main/benchmarks/bench_extra.py)). На открытом контрольном наборе живого современного русского 2018–2026 ([tests/golden/golden_modern_ru.tsv](https://github.com/DimaKorshikov/rulemma/blob/main/tests/golden/golden_modern_ru.tsv), 386 форм сленга, видео, ИИ/IT и повседневной речи) `rulemma 0.8.0` набирает 100.0% (против 25.9% у v0.4.2, 51.8% у simplemma, 57.8% у pymorphy3, 58.0% у Natasha и 68.4% у pymystem3). В чистом Go в этом же прогоне `v0.8.0` один вызов `LemmaKey` занимает 5.3 мкс (560 Б, 16 аллокаций), загрузка `Load("data")` — 89.6 мс (RSS 21.2 МБ), а потоковый CLI `rulemma tsv -mode semkey -workers 32` обрабатывает 500 000 строк с записью на диск за 0.381 с (1 313 223 строк/с). Полные сырые замеры: [benchmarks/results.json](https://github.com/DimaKorshikov/rulemma/blob/main/benchmarks/results.json), [benchmarks/results_extra.json](https://github.com/DimaKorshikov/rulemma/blob/main/benchmarks/results_extra.json) и [benchmarks/RESULTS.md](https://github.com/DimaKorshikov/rulemma/blob/main/benchmarks/RESULTS.md).
+При пакетной обработке **20 000–1 000 000 уникальных 7-словных запросов** из Python rulemma 0.8.1 показывает **582 948 запр/с** в основном прогоне на 20 000 строк (`323 225 / 465 989 запр/с` в прогретом тесте масштабирования на 20 000 строк и `124 756 / 155 461 запр/с` на 100 000 строк), а на **1 000 000 строк** — **228 074 запр/с (`4.385 с`)** для `lemmatize_batch` и **230 689 запр/с (`4.335 с`)** для `semantic_keys` (замер выполнен под переменной фоновой нагрузкой хоста; однопроходный `lemmatize_all` возвращает все 3 колонки в 1.2–1.4 раза быстрее трёх раздельных вызовов). Пакетные вызовы морфоанализа на 1 000 уникальных слов ускоряют прогрев из Python в **25.7×** (`analyze_batch`: 149.39 → 5.80 мс), **46.4×** (`word_candidates_batch`: 150.74 → 3.25 мс) и **79.4×** (`adj_to_noun_batch`: 139.60 → 1.76 мс; сырые замеры: [benchmarks/results_extra.json](https://github.com/DimaKorshikov/rulemma/blob/main/benchmarks/results_extra.json), скрипт [benchmarks/bench_extra.py](https://github.com/DimaKorshikov/rulemma/blob/main/benchmarks/bench_extra.py)). На открытом контрольном наборе живого современного русского 2018–2026 ([tests/golden/golden_modern_ru.tsv](https://github.com/DimaKorshikov/rulemma/blob/main/tests/golden/golden_modern_ru.tsv), 386 форм сленга, видео, ИИ/IT и повседневной речи) `rulemma 0.8.1` набирает 100.0% (против 25.9% у v0.4.2, 51.8% у simplemma, 57.8% у pymorphy3, 58.0% у Natasha и 68.4% у pymystem3). В чистом Go в этом же прогоне `v0.8.1` один вызов `LemmaKey` занимает 4.2 мкс (560 Б, 16 аллокаций), загрузка `Load("data")` — 65.9 мс (RSS 21.2 МБ), а потоковый CLI `rulemma tsv -mode semkey -workers 32` обрабатывает 500 000 строк с записью на диск за 0.403 с (1 241 032 строк/с). Полные сырые замеры: [benchmarks/results.json](https://github.com/DimaKorshikov/rulemma/blob/main/benchmarks/results.json), [benchmarks/results_extra.json](https://github.com/DimaKorshikov/rulemma/blob/main/benchmarks/results_extra.json) и [benchmarks/RESULTS.md](https://github.com/DimaKorshikov/rulemma/blob/main/benchmarks/RESULTS.md).
 
 <details>
 <summary>Сравнение в Node.js 22 (JavaScript / TypeScript + WASM против az.js и natural)</summary>
@@ -134,11 +134,11 @@ Go (stdlib) · Python (ctypes, 0 зависимостей) · JavaScript / TypeS
 
 | Библиотека (Node.js 22) | Общий RU | E-Com | Совр. RU | Старт | 1 запрос | Батч 20k |
 |---|---:|---:|---:|---:|---:|---:|
-| **rulemma 0.8.0** (Go WASM, MIT) | 99.2% | 100.0% | 100.0% | 1 459 мс | 174.8 мкс | 13 811 запр/с |
-| az.js (OpenCorpora ~2015) | 88.7% | 63.3% | 74.6% | 468 мс | 268.5 мкс | 4 801 запр/с |
-| natural (`PorterStemmerRu`) | 16.5% | 49.2% | 40.7% | 0 мс | 104.1 мкс | 44 162 запр/с |
+| **rulemma 0.8.1** (Go WASM, MIT) | 99.2% | 100.0% | 100.0% | 351 мс | 56.8 мкс | 37 377 запр/с |
+| az.js (OpenCorpora ~2015) | 88.7% | 63.3% | 74.6% | 87 мс | 51.4 мкс | 21 407 запр/с |
+| natural (`PorterStemmerRu`) | 16.5% | 49.2% | 40.7% | 0 мс | 16.5 мкс | 191 602 запр/с |
 
-Пакет `rulemma` в Node.js работает офлайн без `node-gyp` и внешних процессов, в 2.9 раза быстрее `az.js` при пакетной обработке и на 25–37 процентных пунктов точнее на товарной и современной лексике, сохраняя полный набор методов ядра (`semanticKey`, `key`, `analyze`, `analyzeBatch`, `wordCandidatesBatch`, `adjToNounBatch`, `inflectPhrase`, `agreeNumber`).
+Пакет `rulemma` в Node.js работает офлайн без `node-gyp` и внешних процессов, в 1.7 раза быстрее `az.js` на пакетной обработке (37 377 против 21 407 запр/с) и на 25–37 процентных пунктов точнее на товарной и современной лексике, сохраняя полный набор методов ядра (`semanticKey`, `key`, `analyze`, `analyzeBatch`, `wordCandidatesBatch`, `adjToNounBatch`, `inflectPhrase`, `agreeNumber`).
 
 </details>
 
@@ -147,7 +147,7 @@ Go (stdlib) · Python (ctypes, 0 зависимостей) · JavaScript / TypeS
 
 <br />
 
-| Слово | rulemma 0.8.0 | pymorphy3 | MyStem | simplemma |
+| Слово | rulemma 0.8.1 | pymorphy3 | MyStem | simplemma |
 |---|---|---|---|---|
 | спрей | спрей | спреть | спрей | спрей |
 | кофемашина | кофемашина | кофемашин | кофемашина | кофемашина |
@@ -171,8 +171,8 @@ Go (stdlib) · Python (ctypes, 0 зависимостей) · JavaScript / TypeS
 
 1. **Авторство тестовых наборов.** Все три файла ([benchmarks/gold_general_ru.tsv](https://github.com/DimaKorshikov/rulemma/blob/main/benchmarks/gold_general_ru.tsv), [benchmarks/gold_ecommerce_ru.tsv](https://github.com/DimaKorshikov/rulemma/blob/main/benchmarks/gold_ecommerce_ru.tsv), [benchmarks/gold_dedup_pairs.tsv](https://github.com/DimaKorshikov/rulemma/blob/main/benchmarks/gold_dedup_pairs.tsv)) и целевой набор современной лексики ([tests/golden/golden_modern_ru.tsv](https://github.com/DimaKorshikov/rulemma/blob/main/tests/golden/golden_modern_ru.tsv)) составлены авторами rulemma. В v0.2.1 были закрыты 5 реальных промахов, найденных при выпуске v0.2.0 (отпариватели, дочерей, воробьев, автодорог, большие), и зафиксированы в [CHANGELOG.md](https://github.com/DimaKorshikov/rulemma/blob/main/CHANGELOG.md) и эталонных тестах [tests/golden/](https://github.com/DimaKorshikov/rulemma/tree/main/tests/golden). Единственное расхождение на `gold_general_ru.tsv` (132/133, 99.2%) — честный бесконтекстный омоним цветов → цвет (в тесте ожидается цветок). На независимых внешних эталонах отдельно подтверждены разные задачи: согласование единиц измерения `Unicode CLDR 49` (97.5%, 115/118), склонение `UniMorph Inflect` (98.39%, 107 166/108 920) и связные тексты `UD Russian-GSD dev` (NOUN 92.7%, ADJ 85.3%, PROPN 85.7%, VERB 57.3%).
 2. **Дедупликация F1 у конкурентов (13.6%–29.2%).** Из 40 положительных пар в `gold_dedup_pairs.tsv` 35 проверяют склейку относительного прилагательного с существительным (зимние кроссовки ↔ кроссовки на зиму, кожаный ремень ↔ ремень из кожи) и 5 — обычное словоизменение (13.6%–22.2% у лемматизаторов и 29.2% у стеммера SnowballStemmer с `FP=1`). Без `adj -> noun` метод `lemma_key` набирает 22.2%, а `semantic_key` — 100.0% (FP=0) и не склеивает 15 пар-ловушек (умные часы ≠ часы ум, мороженая рыба ≠ мороженое рыба, соленые огурцы ≠ соль огурцы).
-3. **Одиночный вызов из Python.** При вызове по одному запросу в цикле pymorphy3 с `lru_cache` (6.5 мкс) и simplemma (4.3 мкс) быстрее rulemma (164.7 мкс) из-за перехода `ctypes → CGO`. Преимущество Go раскрывается при пакетной обработке (`lemmatize_all`, `lemmatize_batch`, `semantic_keys`, `keys_batch`, `analyze_batch`, `word_candidates_batch`, `adj_to_noun_batch`), в CLI и при вызове из Go.
-4. **Кэш pymorphy3.** В тесте на 20 000 запросов словарь ограничен 751 уникальным токеном, поэтому `lru_cache(200_000)` показывает 153 914 запр/с. На реальных логах с миллионами уникальных артикулов и опечаток скорость падает в сторону режима без кэша (1 985 запр/с).
+3. **Одиночный вызов из Python.** При вызове по одному запросу в цикле pymorphy3 с `lru_cache` (5.3 мкс) и simplemma (4.4 мкс) быстрее rulemma (155.6 мкс) из-за перехода `ctypes → CGO`. Преимущество Go раскрывается при пакетной обработке (`lemmatize_all`, `lemmatize_batch`, `semantic_keys`, `keys_batch`, `analyze_batch`, `word_candidates_batch`, `adj_to_noun_batch`), в CLI и при вызове из Go.
+4. **Кэш pymorphy3.** В тесте на 20 000 запросов словарь ограничен 751 уникальным токеном, поэтому `lru_cache(200_000)` показывает 187 012 запр/с. На реальных логах с миллионами уникальных артикулов и опечаток скорость падает в сторону режима без кэша (2 478 запр/с).
 
 ---
 
@@ -203,8 +203,8 @@ from rulemma import RuLemma, normalize_homoglyphs, normalize_phrase, preposition
 print(normalize_phrase("  Чёрная кофемашина, 35 см! "))  # черная кофемашина 35 см
 print(normalize_homoglyphs("Кабель 5cм intеl рrо"))      # Кабель 5см intel pro
 
-with RuLemma(min_version="0.8.0", min_dict_version="2026.12.10", require_native=True) as lem:
-    print(lem.backend, lem.library_version, lem.abi_version)  # native 0.8.0 1
+with RuLemma(min_version="0.8.1", min_dict_version="2026.12.11", require_native=True) as lem:
+    print(lem.backend, lem.library_version, lem.abi_version)  # native 0.8.1 1
     print(lem.word("спрей"), lem.word("см"))                  # спрей см
     print(lem.lookup_word("приоритетного"))                   # ('приоритетный', 'rule')
 
@@ -246,7 +246,7 @@ with RuLemma(min_version="0.8.0", min_dict_version="2026.12.10", require_native=
 ```python
 from rulemma import RuLemma
 
-with RuLemma(min_version="0.8.0") as lem:
+with RuLemma(min_version="0.8.1") as lem:
     # Связки предлогов, защита главного слова и спецификаторы в техпрофиле
     k1 = lem.key("кофе без сахара с молоком", preserve_prep_bindings=True)
     k2 = lem.key("кофе с сахаром без молока", preserve_prep_bindings=True)
@@ -386,7 +386,7 @@ try {
 </details>
 
 <details>
-<summary>WebAssembly (make build-wasm — 3 профиля: thin 1.34 МБ / core 2.64 МБ / full 4.24 МБ gzip-9)</summary>
+<summary>WebAssembly (make build-wasm — 3 профиля: thin 1.35 МБ / core 2.64 МБ / full 4.24 МБ gzip-9)</summary>
 
 <br />
 
@@ -394,12 +394,12 @@ try {
 
 ```bash
 make build-wasm
-# bin/wasm/rulemma-thin.wasm  raw= 5.03 MB  gzip-9= 1.34 MB  (LoadMemory/LoadTable)
-# bin/wasm/rulemma-core.wasm  raw= 6.39 MB  gzip-9= 2.64 MB  (wasm_embed,rulemma_core)
-# bin/wasm/rulemma-full.wasm  raw= 8.01 MB  gzip-9= 4.24 MB  (wasm_embed)
+# bin/wasm/rulemma-thin.wasm  raw= 5.04 MB  gzip-9= 1.35 MB  (LoadMemory/LoadTable)
+# bin/wasm/rulemma-core.wasm  raw= 6.41 MB  gzip-9= 2.64 MB  (wasm_embed,rulemma_core)
+# bin/wasm/rulemma-full.wasm  raw= 8.02 MB  gzip-9= 4.24 MB  (wasm_embed)
 ```
 
-В режиме `thin` браузер компилирует `rulemma-thin.wasm` (1.35 МБ gzip в Node `zlib`, 1.34 МБ в GNU `gzip -9`) параллельно с загрузкой базовых таблиц (`lemmas.tsv.gz` + `adj_noun.tsv.gz` + `overrides.tsv` = 1.28 МБ), а `paradigms.tsv.gz` (222 КБ) или `morph.tsv.gz` (725 КБ) докачивает по требованию через `loadTable` / `rulemmaLoadTableH`.
+В режиме `thin` браузер компилирует `rulemma-thin.wasm` (1.35 МБ gzip-9) параллельно с загрузкой базовых таблиц (`lemmas.tsv.gz` + `adj_noun.tsv.gz` + `overrides.tsv` = 1.28 МБ), а `paradigms.tsv.gz` (223 КБ) или `morph.tsv.gz` (727 КБ) докачивает по требованию через `loadTable` / `rulemmaLoadTableH`.
 
 </details>
 
@@ -411,9 +411,9 @@ make build-wasm
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/DimaKorshikov/rulemma/v0.8.0/assets/pipeline-dark.svg" />
-    <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/DimaKorshikov/rulemma/v0.8.0/assets/pipeline-light.svg" />
-    <img src="https://raw.githubusercontent.com/DimaKorshikov/rulemma/v0.8.0/assets/pipeline-light.svg" alt="Архитектура конвейера rulemma 0.8.0: очистка, байтовая арена без GC, ленивые таблицы и среды выполнения" width="960" />
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/DimaKorshikov/rulemma/v0.8.1/assets/pipeline-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/DimaKorshikov/rulemma/v0.8.1/assets/pipeline-light.svg" />
+    <img src="https://raw.githubusercontent.com/DimaKorshikov/rulemma/v0.8.1/assets/pipeline-light.svg" alt="Архитектура конвейера rulemma 0.8.1: очистка, байтовая арена без GC, ленивые таблицы и среды выполнения" width="960" />
   </picture>
 </p>
 
@@ -437,17 +437,17 @@ make build-wasm
 Все данные лежат в папке `data/` в сжатых TSV-файлах общим весом 2.9 МБ с манифестом версий и контрольных сумм SHA-256 [data/manifest.json](https://github.com/DimaKorshikov/rulemma/blob/main/data/manifest.json).
 
 <details open>
-<summary>Состав 8 таблиц словаря (dict_version: 2026.12.10, schema_version: 1)</summary>
+<summary>Состав 8 таблиц словаря (dict_version: 2026.12.11, schema_version: 1)</summary>
 
 <br />
 
-- `data/lemmas.tsv.gz` — 238 820 очищенных русских и товарных словоформ (включая живую современную лексику 2018–2026 из `tools/modern_ru_lexicon.py`, 345 дополнительных однозначных личных форм глаголов, нормализацию 3 873 причастий, ударных `-ой` и `-овой/-евой` прилагательных, защиту 2–3-буквенных слов, однозначных инфинитивов на `-и`, буквенно-цифровых дефисных кодов серий, защиту от ложных отчеств `-ыч` и `*-биотики`, несловарных форм без супплетивных искажений, дефисных наречий/префиксоидов и 241 формы дефисных городов).
-- `data/adj_forms.tsv.gz` — 74 400 словоформ прилагательных и причастий для согласования по роду и числу (индекс по 18 900+ основам в 4-слотовой арене).
+- `data/lemmas.tsv.gz` — 239 269 очищенных русских и товарных словоформ (включая живую современную лексику 2018–2026 из `tools/modern_ru_lexicon.py`, подборки личных форм глаголов, кратких прилагательных, дефисных неопределённых местоимений и наречий `-то`/`-нибудь`/`-либо`/`кое-`, материализованные словарные формы `-ую` и род. п. `-а`, нормализацию 3 873 причастий, ударных `-ой` и `-овой/-евой` прилагательных, защиту 2–3-буквенных слов, однозначных инфинитивов на `-и`, буквенно-цифровых дефисных кодов серий, защиту от ложных отчеств `-ыч`, `*-биотики` и выдуманных склонений неизменяемых `Fixd`-лемм, несловарных форм без супплетивных искажений, дефисных наречий/префиксоидов и 241 формы дефисных городов).
+- `data/adj_forms.tsv.gz` — 74 400 словоформ прилагательных и причастий для согласования по роду и числу (индекс по 18 850+ основам в 4-слотовой арене).
 - `data/types.tsv.gz` — 4 669 записей рода и числа для товарных типов (с проверкой рода и поддержкой мн. ч. и составных названий в `TypeGram`, плюс резерв через `morph.tsv.gz`).
 - `data/adj_noun.tsv.gz` — 3 949 проверенных относительных пар прилагательное → существительное (`tools/build_adj_noun.py`) с защитой от смыслового дрейфа.
-- `data/morph.tsv.gz` — 167 724 словоформы с 32-битной маской грамматических признаков (POS, род, число, падежи, одушевлённость, `Pltm`/`Sgtm`/`Fixd`, словарные признаки буквы `ё` и омографов `е`/`ё`, точные падежные маски для косвенных форм типов товаров, общетехнические неизменяемые аббревиатуры и 14 751 однозначный инфинитив OpenCorpora; загружается лениво).
-- `data/alt_lemmas.tsv.gz` — 12 512 омонимичных словоформ со всеми словарными разборами, родами (`#G`, 9 187 записей) и грамматическим числом (`#N`, 12 399 записей) кандидатов (загружается лениво).
-- `data/paradigms.tsv.gz` — 46 241 запись (349 суффиксных парадигм для 45 473 существительных, прилагательных, причастий, единиц СИ/IT и современной лексики, 419 послотовых карт `ё` и флаг субстантиватов `PF_SUBX`; загружается лениво).
+- `data/morph.tsv.gz` — 168 177 словоформ с 32-битной маской грамматических признаков (POS, род, число, падежи, одушевлённость, `Pltm`/`Sgtm`/`Fixd`, словарные признаки буквы `ё` и омографов `е`/`ё`, точные падежные маски для косвенных форм типов товаров, общетехнические неизменяемые аббревиатуры и 14 751 однозначный инфинитив OpenCorpora; загружается лениво).
+- `data/alt_lemmas.tsv.gz` — 12 526 омонимичных словоформ со всеми словарными разборами, родами (`#G`, 9 188 записей) и грамматическим числом (`#N`, 12 413 записей) кандидатов (загружается лениво).
+- `data/paradigms.tsv.gz` — 46 263 записи (354 суффиксные парадигмы для 45 490 существительных, прилагательных, причастий, единиц СИ/IT и современной лексики, 419 послотовых карт `ё` и флаг субстантиватов `PF_SUBX`; загружается лениво).
 - `data/overrides.tsv` — 555 базовых ручных правил с наивысшим приоритетом.
 - `data/manifest.json` — схема `schema_version: 1`, версия словаря, счётчики записей и SHA-256 хеши всех файлов.
 
@@ -494,7 +494,7 @@ make build-wasm
 
 ```text
 rulemma/
-├── version.go             # Version (0.8.0), ABIVersion (1), DictSchemaVersion (1)
+├── version.go             # Version (0.8.1), ABIVersion (1), DictSchemaVersion (1)
 ├── arena.go               # Байтовые арены без GC-указателей + hash/maphash
 ├── fingerprint.go         # VersionInfo, OverridesSHA256, детерминированный Fingerprint
 ├── memfs.go               # Потокобезопасная in-memory fs.FS (LoadMemory / LoadTable)
@@ -509,7 +509,7 @@ rulemma/
 ├── embedded/              # //go:embed (2.9 МБ или 1.3 МБ с -tags rulemma_core)
 ├── capi/                  # Обратно совместимая C-shared библиотека (ABI v1) и чистый C free (free.c)
 ├── cmd/rulemma/           # Параллельный CLI (version, info, lemmatize, tsv, analyze)
-├── cmd/rulemma-wasm/      # WebAssembly handle-API (thin 1.34 МБ / core 2.64 МБ / full 4.24 МБ)
+├── cmd/rulemma-wasm/      # WebAssembly handle-API (thin 1.35 МБ / core 2.64 МБ / full 4.24 МБ)
 ├── python/rulemma/        # Python-пакет без зависимостей (ctypes + fork-safety + Windows DLL)
 ├── js/                    # Пакет JavaScript/TypeScript + WASM (ESM, CJS, browser, 0 зависимостей)
 ├── packaging/conda-forge/ # Рецепт rattler-build (recipe.yaml) для conda-forge

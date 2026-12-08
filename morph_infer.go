@@ -383,22 +383,22 @@ func (l *Lemmatizer) inferFromCompoundTail(w string) (uint32, bool) {
 			}
 		}
 	}
-	runes := []rune(w)
-	n := len(runes)
-	if n < 7 || looksLikePastFemVerb(w) {
+	if looksLikePastFemVerb(w) {
 		return 0, false
 	}
 	// Try longest known suffix >= 5 runes with at least a 2-rune Cyrillic prefix (e.g. гос+поддержкой, авто+мойкой).
-	for cut := 2; cut <= n-5; cut++ {
-		tail := string(runes[cut:])
-		if bits, ok := l.lookupMorphBits(tail); ok {
-			pos := bits & morphPOSMask
-			if pos == 1 || pos == 2 || pos == 7 { // NOUN, ADJF, PRTF
-				return bits &^ yoBitMask, true
-			}
+	var foundBits uint32
+	found := false
+	l.walkMorphTails(w, 2, 5, func(bits uint32) bool {
+		pos := bits & morphPOSMask
+		if pos == 1 || pos == 2 || pos == 7 { // NOUN, ADJF, PRTF
+			foundBits = bits &^ yoBitMask
+			found = true
+			return true
 		}
-	}
-	return 0, false
+		return false
+	})
+	return foundBits, found
 }
 
 func (l *Lemmatizer) inferFromParadigm(w, lemma string) (uint32, bool) {

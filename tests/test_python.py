@@ -36,7 +36,7 @@ class TestRuLemmaPython(unittest.TestCase):
 
     def test_backend_version_and_abi(self) -> None:
         self.assertEqual(self.lem.backend, "native")
-        self.assertEqual(__version__, "0.8.0")
+        self.assertEqual(__version__, "0.8.1")
         self.assertEqual(self.lem.abi_version, 1)
         self.assertEqual(self.lem.library_version, __version__)
         st = self.lem.stats()
@@ -1015,8 +1015,8 @@ class TestRuLemmaPython(unittest.TestCase):
             require_manifest=True,
         ) as strict_lem:
             vi = strict_lem.version_info()
-            self.assertEqual(vi["package_version"], "0.8.0")
-            self.assertEqual(vi["library_version"], "0.8.0")
+            self.assertEqual(vi["package_version"], "0.8.1")
+            self.assertEqual(vi["library_version"], "0.8.1")
             self.assertEqual(vi["abi_version"], 1)
             self.assertEqual(len(vi["dict_sha256"]), 64)
             self.assertEqual(len(vi["overrides_sha256"]), 64)
@@ -1139,7 +1139,7 @@ class TestRuLemmaPython(unittest.TestCase):
         # P1-4: CLI fallback parity for version validation and arbitrary-option fingerprint()
         with RuLemma(prefer_native=False, min_version="0.5.0", strict_version=True, min_dict_version="2026.12.1") as cli_lem:
             self.assertEqual(cli_lem.backend, "cli")
-            self.assertEqual(cli_lem.library_version, "0.8.0")
+            self.assertEqual(cli_lem.library_version, "0.8.1")
             self.assertEqual(cli_lem.version_info()["dict_sha256"], self.lem.version_info()["dict_sha256"])
             self.assertEqual(cli_lem.version_info()["overrides_sha256"], self.lem.version_info()["overrides_sha256"])
             self.assertEqual(cli_lem.fingerprint(), self.lem.fingerprint())
@@ -2039,6 +2039,67 @@ class TestRuLemmaPython(unittest.TestCase):
         self.assertNotIn("б/у", [t["text"] for t in self.lem.tokenize_technical("узнал б у врача")])
         self.assertNotIn("m&s", [t["text"] for t in self.lem.tokenize_technical("h&amp;m&amp;s")])
         self.assertEqual(self.lem.lemmatize("он мог повести детей"), "он мочь повести ребенок")
+
+    def test_v081_feedback_fixes(self) -> None:
+        # Short adjectives (ADJS) and non-noun inflection guard
+        an_pl = self.lem.analyze("активны")
+        self.assertEqual(an_pl["lemma"], "активный")
+        self.assertEqual(an_pl["pos"], "ADJS")
+        self.assertEqual(an_pl["number"], "plur")
+        self.assertTrue(an_pl["known"] and an_pl["in_vocab"])
+
+        an_sg = self.lem.analyze("активен")
+        self.assertEqual(an_sg["lemma"], "активный")
+        self.assertEqual(an_sg["pos"], "ADJS")
+        self.assertEqual(an_sg["gender"], "masc")
+        self.assertEqual(an_sg["number"], "sing")
+
+        self.assertEqual(self.lem.agree_number(112, "активны"), "112 активны")
+        self.assertEqual(self.lem.inflect("активны", "gent", "plur"), ("активны", False))
+        self.assertNotEqual(self.lem.word("абсолютна"), "абсолютно")
+        self.assertFalse(self.lem.analyze("основаны").get("pos") == "NOUN")
+
+        # 1st/2nd person -овать verbs and -ую -> -ой NOUN guard
+        self.assertEqual(self.lem.word("пробую"), "пробовать")
+        self.assertEqual(self.lem.lemmatize("купил диагностический сканер пробую прошить"), "купить диагностический сканер пробовать прошить")
+        self.assertNotEqual(self.lem.word("покую"), "покой")
+        self.assertEqual(self.lem.word("пищевую"), "пищевой")
+        self.assertEqual(self.lem.word("гнедую"), "гнедой")
+        self.assertTrue(self.lem.analyze("гнедую")["in_vocab"])
+        self.assertFalse(self.lem.analyze("делихую").get("in_vocab", False))
+        self.assertFalse(self.lem.analyze("дерябую").get("in_vocab", False))
+        self.assertFalse(self.lem.analyze("безпроводную").get("in_vocab", False))
+        self.assertEqual(self.lem.word("затяжную"), "затяжной")
+        self.assertEqual(self.lem.word("камешкова"), "камешково")
+        self.assertEqual(self.lem.word("девяноста"), "девяносто")
+        self.assertNotEqual(self.lem.word("быстра"), "быстро")
+
+        # Fixd abbreviation FakeDictionary artifact guard
+        self.assertEqual(self.lem.word("пвам"), "пвам")
+        self.assertEqual(self.lem.lemmatize("провод автомобильный пвам"), "провод автомобильный пвам")
+
+        # Cosmetic noun "мист" full masc paradigm
+        an_m = self.lem.analyze("мистов")
+        self.assertEqual(an_m["lemma"], "мист")
+        self.assertEqual(an_m["pos"], "NOUN")
+        self.assertEqual(an_m["gender"], "masc")
+        self.assertEqual(an_m["number"], "plur")
+        self.assertTrue(an_m["known"] and an_m["in_vocab"])
+        self.assertEqual(self.lem.agree_number(5, "мист"), "5 мистов")
+
+        # Indefinite pronouns (-то, -нибудь, -либо, кое-)
+        for w, want in [
+            ("какие-то", "какой-то"),
+            ("какое-то", "какой-то"),
+            ("какого-то", "какой-то"),
+            ("чем-то", "что-то"),
+            ("какие-нибудь", "какой-нибудь"),
+            ("кого-либо", "кто-либо"),
+            ("кое-какие", "кое-какой"),
+        ]:
+            an = self.lem.analyze(w)
+            self.assertEqual(an["lemma"], want, w)
+            self.assertTrue(an["known"] and an["in_vocab"], w)
 
     def test_batch_and_latency(self) -> None:
         batch = ["зимние кроссовки найк", "кроссовки на зиму найк", "спрей от комаров детский", "кофемашина хуавей"] * 2500

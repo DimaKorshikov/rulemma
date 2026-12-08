@@ -7,7 +7,7 @@ JavaScript / TypeScript + Go WebAssembly (Node.js 18+, браузеры и Web W
 
 <p>
   <a href="https://rulemma.ru/"><img src="https://img.shields.io/badge/website-rulemma.ru-C46542?style=flat-square" alt="Website rulemma.ru" /></a>
-  <a href="https://www.npmjs.com/package/rulemma"><img src="https://img.shields.io/badge/npm-v0.8.0-4E7B99?style=flat-square" alt="npm v0.8.0" /></a>
+  <a href="https://www.npmjs.com/package/rulemma"><img src="https://img.shields.io/badge/npm-v0.8.1-4E7B99?style=flat-square" alt="npm v0.8.1" /></a>
   <a href="https://nodejs.org/"><img src="https://img.shields.io/badge/Node.js-18%2B-4F7D63?style=flat-square" alt="Node.js 18+" /></a>
   <a href="https://github.com/DimaKorshikov/rulemma/blob/main/LICENSE"><img src="https://img.shields.io/badge/License-MIT-2E3538?style=flat-square" alt="License MIT" /></a>
 </p>
@@ -26,7 +26,7 @@ JavaScript / TypeScript + Go WebAssembly (Node.js 18+, браузеры и Web W
 
 Быстрый словарный движок морфологии русского языка на базе Go WebAssembly для **Node.js 18+**, браузеров и Web Workers — без внешних зависимостей, без `node-gyp` и без вызова сторонних консольных программ.
 
-Поведение, открытые словари (`dict_version: 2026.12.10`: `238 820` словоформ, `74 400` форм прилагательных, `167 724` морфологические записи, `46 241` запись парадигм склонения) и контрольный отпечаток `fingerprint()` полностью совпадают с Go-ядром и Python-пакетом [rulemma](https://rulemma.ru/).
+Поведение, открытые словари (`dict_version: 2026.12.11`: `239 269` словоформ, `74 400` форм прилагательных, `168 177` морфологических записей, `46 263` записи парадигм склонения) и контрольный отпечаток `fingerprint()` полностью совпадают с Go-ядром и Python-пакетом [rulemma](https://rulemma.ru/).
 
 ## Установка
 

@@ -1138,6 +1138,31 @@ func (l *Lemmatizer) tryCanon(cands ...string) (string, bool) {
 	return "", false
 }
 
+// looksLikeAdjOy reports whether a canonical -ой lemma has positive adjective evidence
+// directly in lemmas/overlay (sibling -ая/-ые/-ого/-ых forms mapped to cand).
+// Deliberately avoids optional tables (adj_forms, morph) so Word/LookupWord stay strictly
+// invariant before and after lazy LoadTable calls (including rulemma_core / thin WASM profiles).
+func (l *Lemmatizer) looksLikeAdjOy(stem, cand string) bool {
+	for _, end := range [...]string{"ая", "ые", "ого", "ых"} {
+		if lm, ok := l.lookupMergedEntry(stem + end); ok && lm == cand {
+			return true
+		}
+	}
+	return false
+}
+
+// looksLikeAdjStemInLemmas reports whether stem corresponds to a canonical -ый or attested -ой
+// adjective directly in lemmas/overlay (independent of optional adj_forms/morph tables).
+func (l *Lemmatizer) looksLikeAdjStemInLemmas(stem string) bool {
+	if l.isCanonicalLemma(stem + "ый") {
+		return true
+	}
+	if cand := stem + "ой"; l.isCanonicalLemma(cand) && l.looksLikeAdjOy(stem, cand) {
+		return true
+	}
+	return false
+}
+
 // tryFleeting restores a Russian fleeting vowel ('о'/'е') before the final stem consonant
 // (e.g. осколк -> осколок, шлепанц -> шлепанец, противн -> противень) ONLY when the last two
 // runes are true consonants (never after a vowel/й/ь/ъ, preventing шалава->шалаев, крайне->крайон)
@@ -1220,7 +1245,17 @@ func (l *Lemmatizer) fallbackSuffix(w string) (string, bool) {
 		if strings.HasSuffix(w, suf) {
 			stem := strings.TrimSuffix(w, suf)
 			if utf8.RuneCountInString(stem) >= 3 {
-				if lm, ok := l.tryCanon(stem+"ый", stem+"ой", stem+"ий"); ok {
+				if suf == "ую" {
+					if l.isCanonicalLemma(stem + "ый") {
+						return stem + "ый", true
+					}
+					if cand := stem + "ой"; l.isCanonicalLemma(cand) && l.looksLikeAdjOy(stem, cand) {
+						return cand, true
+					}
+					if l.isCanonicalLemma(stem + "ий") {
+						return stem + "ий", true
+					}
+				} else if lm, ok := l.tryCanon(stem+"ый", stem+"ой", stem+"ий"); ok {
 					return lm, true
 				}
 			}
@@ -1383,8 +1418,15 @@ func (l *Lemmatizer) fallbackSuffix(w string) (string, bool) {
 		} else if strings.HasSuffix(w, "а") {
 			stem := strings.TrimSuffix(w, "а")
 			if utf8.RuneCountInString(stem) >= 4 && !endsWithCyrVowel(stem) {
-				if lm, ok := l.tryCanon(stem, stem+"о"); ok {
+				if lm, ok := l.tryCanon(stem); ok {
 					return lm, true
+				}
+				// Do not fold OOV feminine short adjectives ("активна", "быстра", "вкусна")
+				// into homonymous -о adverbs ("активно", "быстро", "вкусно").
+				// Confirmed neut/numr genitive -а forms (e.g. "камешкова"->"камешково",
+				// "девяноста"->"девяносто") are materialized directly in lemmas.tsv.gz.
+				if l.isCanonicalLemma(stem+"о") && !l.looksLikeAdjStemInLemmas(stem) {
+					return stem + "о", true
 				}
 				if lm, ok := l.tryFleeting(stem); ok {
 					return lm, true

@@ -225,6 +225,82 @@ CORE_EXTRA_WORDS: tuple[str, ...] = (
     "похвастаетесь",
 )
 
+# v0.8.1: Base lemmas whose attested OpenCorpora DictionaryAnalyzer forms are expanded into vocab:
+# - hyphenated indefinite pronouns/adverbs (-то, -нибудь, -либо, кое-)
+# - high-frequency short adjectives (ADJS masc/femn/plur, avoiding neut adverbs & NOUN homonyms)
+# - high-frequency -овать/-ировать 1st/2nd person present/future verb forms (пробую, попробую, ...)
+CORE_INDEFINITE_PRONOUN_BASES: tuple[str, ...] = (
+    "кто-то", "что-то", "какой-то", "чей-то", "сколько-то",
+    "где-то", "куда-то", "откуда-то", "когда-то", "почему-то", "зачем-то", "как-то", "отчего-то",
+    "кто-нибудь", "что-нибудь", "какой-нибудь", "чей-нибудь", "сколько-нибудь",
+    "где-нибудь", "куда-нибудь", "откуда-нибудь", "когда-нибудь", "как-нибудь",
+    "кто-либо", "что-либо", "какой-либо", "чей-либо",
+    "где-либо", "куда-либо", "откуда-либо", "когда-либо", "как-либо",
+    "кое-кто", "кое-что", "кое-какой", "кое-где", "кое-куда", "кое-когда", "кое-как",
+)
+
+CORE_SHORT_ADJ_BASES: tuple[str, ...] = (
+    "активный", "пассивный", "эффективный", "доступный", "недоступный",
+    "совместимый", "безопасный", "надежный", "удобный", "полезный",
+    "пригодный", "стабильный", "популярный", "актуальный", "обязательный",
+    "необходимый", "возможный", "способный", "понятный", "известный",
+    "интересный", "исправный", "неисправный", "компактный", "критичный",
+    "оптимальный", "минимальный", "максимальный", "достаточный", "недостаточный",
+    "прозрачный", "герметичный", "прочный", "точный", "логичный",
+    "аналогичный", "идентичный", "типичный", "релевантный", "устойчивый",
+    "чувствительный", "внимательный", "объективный", "оперативный", "интерактивный",
+    "продуктивный", "негативный", "позитивный", "интенсивный", "альтернативный",
+    "адаптивный", "рентабельный", "легитимный", "консервативный",
+    "декоративный", "субъективный", "конструктивный", "массивный", "агрессивный",
+    "коллективный", "корпоративный", "портативный", "избыточный", "пропорциональный",
+    "универсальный", "индивидуальный", "привлекательный", "эластичный", "опасный",
+    "сложный", "простой", "равный", "слышный", "видный", "важный", "нужный", "готовый",
+)
+
+CORE_OVAT_VERB_BASES: tuple[str, ...] = (
+    "пробовать", "попробовать", "опробовать", "использовать", "протестировать", "тестировать",
+    "рекомендовать", "советовать", "посоветовать", "планировать", "пользоваться",
+    "воспользоваться", "интересоваться", "требовать", "гарантировать", "контролировать",
+)
+
+
+def expand_core_grammar_forms(morph: pymorphy3.MorphAnalyzer) -> set[str]:
+    """Expand curated core indefinite pronouns, short adjectives (ADJS), and -овать 1/2p verbs from OpenCorpora."""
+    out: set[str] = set()
+    for base in CORE_INDEFINITE_PRONOUN_BASES:
+        for p in morph.parse(base):
+            if has_pure_dict_parse(p) and norm_yo(p.normal_form) == base:
+                for f in p.lexeme:
+                    if any(g in f.tag for g in ("V-ey", "V-oy", "V-be", "V-bi", "V-ie", "Arch", "Infr", "Erro")):
+                        continue
+                    w = norm_yo(f.word.lower())
+                    if "-" in w and CYR_WORD_RE.fullmatch(w):
+                        out.add(w)
+    for base in CORE_SHORT_ADJ_BASES:
+        ps = [p for p in morph.parse(base) if has_pure_dict_parse(p) and p.tag.POS == "ADJF" and norm_yo(p.normal_form) == base]
+        if not ps:
+            continue
+        for tag_set in ({"ADJS", "masc", "sing"}, {"ADJS", "femn", "sing"}, {"ADJS", "plur"}):
+            inf = ps[0].inflect(tag_set)
+            if not inf:
+                continue
+            w = norm_yo(inf.word.lower())
+            if not CYR_WORD_RE.fullmatch(w):
+                continue
+            wp = morph.parse(w)
+            if wp and wp[0].tag.POS == "ADJS":
+                out.add(w)
+    for base in CORE_OVAT_VERB_BASES:
+        ps = [p for p in morph.parse(base) if has_pure_dict_parse(p) and p.tag.POS == "INFN" and norm_yo(p.normal_form) == base]
+        if not ps:
+            continue
+        for f in ps[0].lexeme:
+            if f.tag.POS == "VERB" and f.tag.mood == "indc" and f.tag.tense in ("pres", "futr") and f.tag.person in ("1per", "2per"):
+                w = norm_yo(f.word.lower())
+                if CYR_WORD_RE.fullmatch(w):
+                    out.add(w)
+    return out
+
 # Common Russian product types missing or lacking gender/number in raw types.json.
 REQUIRED_TYPES: dict[str, tuple[str, str]] = {
     "кофемашина": ("femn", "sing"),
@@ -854,6 +930,18 @@ def smart_lemmatize(
         if wn.endswith("ыч") and len(wn) >= 5 and (top_nf.endswith("ович") or top_nf.endswith("евич")):
             stats["fix_oov_fake_patr_ych"] += 1
             return wn
+
+        # 1l (v0.8.1). Guard against FakeDictionary inventing inflected forms of strictly indeclinable
+        #     (Fixd) OpenCorpora lemmas ending in -о/-и/-у/-э/-ю (e.g. пвам->пво, грушка/грушки->грушко,
+        #     тобиах->тоби), preserving real declinable loanwords/abbreviations added later by modern_ru_lexicon.
+        if top_nf != wn and top_nf.endswith(("о", "и", "у", "э", "ю")):
+            lm_oc = [
+                p for p in morph.parse(top_nf)
+                if is_in_opencorpora(p) and norm_yo(p.normal_form) == top_nf
+            ]
+            if lm_oc and all("Fixd" in p.tag for p in lm_oc):
+                stats["fix_oov_fake_fixd_inflect"] += 1
+                return wn
 
         stats["oov_regular_inflect"] += 1
         return top_nf
@@ -2474,10 +2562,13 @@ def main() -> None:
                 vocab.add(w)
                 common_added += 1
 
-    # Always include core Russian base lemmas & override keys (including 1-letter & unit abbreviations)
+    # Always include core Russian base lemmas, expanded core grammar forms & override keys
+    core_expanded = expand_core_grammar_forms(morph)
     for w in CORE_EXTRA_WORDS:
         if CYR_WORD_RE.fullmatch(w):
             vocab.add(w)
+    for w in sorted(core_expanded):
+        vocab.add(w)
     for w in overrides:
         if CYR_OVERRIDE_RE.fullmatch(w):
             vocab.add(w)
@@ -2515,7 +2606,7 @@ def main() -> None:
         stats["compound_toponym"] += 1
 
     # v0.3.1: Repair OOV artifacts that poison the dictionary-verified suffix fallback.
-    protected = set(overrides) | set(CORE_EXTRA_WORDS) | set(COMPOUND_TOPONYM_FORMS) | set(clean_types_keys(raw_types))
+    protected = set(overrides) | set(CORE_EXTRA_WORDS) | core_expanded | set(COMPOUND_TOPONYM_FORMS) | set(clean_types_keys(raw_types))
     known_cache: dict[str, bool] = {}
 
     def oc_known(word: str) -> bool:
@@ -2607,7 +2698,7 @@ def main() -> None:
     #      гидролаты->гидролат, гриндерсы->гриндерс, маффины->маффин): when the predicted feminine -а lemma
     #     is NOT itself attested as a self-lemma in clean_lemmas or OpenCorpora, while base = lm[:-1] IS
     #     an attested masculine lemma (directly or via base+"ов" -> base).
-    hard_protected = set(overrides) | set(CORE_EXTRA_WORDS) | set(COMPOUND_TOPONYM_FORMS)
+    hard_protected = set(overrides) | set(CORE_EXTRA_WORDS) | core_expanded | set(COMPOUND_TOPONYM_FORMS)
     oov_femn_name_fixed = 0
     for w in sorted(clean_lemmas):
         if w in hard_protected or "-" in w or oc_known(w):
@@ -2986,6 +3077,46 @@ def main() -> None:
             clean_lemmas[wf] = lm
             verb_forms_added += 1
     stats["supplement_core_verb_forms"] = verb_forms_added
+
+    # v0.8.1: Materialize OpenCorpora-verified -ую forms for siblingless canonical -ой adjectives
+    # (e.g. гнедую->гнедой, затяжную->затяжной) and genitive -а forms of canonical -о NOUN/NUMR
+    # lemmas colliding with adjective stems (e.g. камешкова->камешково, девяноста->девяносто)
+    # directly into lemmas.tsv.gz so fallbackSuffix stays 100% independent of optional adj_forms.
+    adj_bases_in_clean_adj = {k.split("|", 1)[0] for k in clean_adj}
+    mat_oy_uyu = 0
+    mat_neut_gen_a = 0
+    for c, lm_val in sorted(list(clean_lemmas.items())):
+        if lm_val != c or len(c) < 5 or "-" in c:
+            continue
+        if c.endswith("ой"):
+            st = c[:-2]
+            if any(clean_lemmas.get(st + e) == c for e in ("ая", "ые", "ого", "ых")):
+                continue
+            f_uyu = st + "ую"
+            if f_uyu in clean_lemmas or f_uyu in overrides or not CYR_WORD_RE.fullmatch(f_uyu):
+                continue
+            ps_u = morph.parse(f_uyu)
+            if ps_u and has_pure_dict_parse(ps_u[0]) and ps_u[0].tag.POS in ("ADJF", "PRTF") and norm_yo(ps_u[0].normal_form) == c:
+                clean_lemmas[f_uyu] = c
+                mat_oy_uyu += 1
+        elif c.endswith("о"):
+            st = c[:-1]
+            if not (
+                clean_lemmas.get(st + "ый") == st + "ый"
+                or clean_lemmas.get(st + "ой") == st + "ой"
+                or (st + "ый") in adj_bases_in_clean_adj
+                or (st + "ой") in adj_bases_in_clean_adj
+            ):
+                continue
+            fa = st + "а"
+            if fa in clean_lemmas or fa in overrides or not CYR_WORD_RE.fullmatch(fa):
+                continue
+            ps_a = morph.parse(fa)
+            if ps_a and has_pure_dict_parse(ps_a[0]) and ps_a[0].tag.POS in ("NOUN", "NUMR") and norm_yo(ps_a[0].normal_form) == c:
+                clean_lemmas[fa] = c
+                mat_neut_gen_a += 1
+    stats["materialize_adj_oy_uyu"] = mat_oy_uyu
+    stats["materialize_neut_gen_a"] = mat_neut_gen_a
 
     # Re-apply overrides last so ё-variants or toponyms can never overwrite an explicit override
     for w, l in overrides.items():

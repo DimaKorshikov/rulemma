@@ -3,6 +3,7 @@ package rulemma
 import (
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 // invariableAnalyticalModifiers lists indeclinable (Fixd) analytical prefix-words that act
@@ -297,26 +298,21 @@ func buildProductiveFemnA(lm string, isPl, isAnim bool) (productiveNounMeta, boo
 // dictionary NOUN tail after >= 2 rune prefix) so Analyze and Inflect/InflectPhrase
 // always agree on gender, animacy and Pltm for prefixed nouns like "сопоручитель",
 // "госпредставитель", "кибержурналист", "госчиновники", "госполиклиники", "минитрусики".
-func (l *Lemmatizer) lookupTailFlags(runes []rune) (animFound bool, isAnim bool, isPltm bool, gender uint32) {
-	n := len(runes)
-	if n < 7 {
-		return false, false, false, 0
-	}
-	for cut := 2; cut <= n-5; cut++ {
-		tail := string(runes[cut:])
-		if tBits, okT := l.lookupMorphBits(tail); okT && (tBits&morphPOSMask) == 1 {
-			pltm := tBits&morphFlagPltm != 0
-			g := (tBits & morphGenderMask) >> morphGenderShift
-			if tBits&morphFlagAnim != 0 {
-				return true, true, pltm, g
-			}
-			if tBits&morphFlagInan != 0 {
-				return true, false, pltm, g
-			}
-			return false, false, pltm, g
+func (l *Lemmatizer) lookupTailFlags(lm string) (animFound bool, isAnim bool, isPltm bool, gender uint32) {
+	l.walkMorphTails(lm, 2, 5, func(tBits uint32) bool {
+		if (tBits & morphPOSMask) != 1 {
+			return false
 		}
-	}
-	return false, false, false, 0
+		isPltm = tBits&morphFlagPltm != 0
+		gender = (tBits & morphGenderMask) >> morphGenderShift
+		if tBits&morphFlagAnim != 0 {
+			animFound, isAnim = true, true
+		} else if tBits&morphFlagInan != 0 {
+			animFound, isAnim = true, false
+		}
+		return true
+	})
+	return
 }
 
 // splitInterfixCompoundNoun splits Russian compound nouns joined by linking -о-/-е-
@@ -462,6 +458,69 @@ func (l *Lemmatizer) stemIsDictNonFemnNoun(stem string) bool {
 	return false
 }
 
+// looksLikeShortAdjOrPartStem reports whether stem belongs to an attested dictionary adjective
+// (ADJF) or full participle (PRTF) without a competing dictionary noun stem (or feminine -а noun
+// when checkFemnNoun is true). Prevents OOV short adjectives and short passive participles
+// ("активны", "пассивны", "абсолютна", "основаны", "подключены", "ограничены") from being
+// misclassified as productive NOUN paradigms and falsely inflected ("112 активнов").
+func (l *Lemmatizer) looksLikeShortAdjOrPartStem(stem string, checkFemnNoun bool) bool {
+	if utf8.RuneCountInString(stem) < 4 {
+		return false
+	}
+	if bits, ok := l.lookupMorphBits(stem); ok {
+		pos := bits & morphPOSMask
+		if pos == 1 || (bits&morphFlagHasNomnNoun != 0 && pos != 2 && pos != 7) {
+			return false
+		}
+	}
+	if checkFemnNoun {
+		if bits, ok := l.lookupMorphBits(stem + "а"); ok {
+			pos := bits & morphPOSMask
+			if pos == 1 || (bits&morphFlagHasNomnNoun != 0 && pos != 2 && pos != 7) {
+				return false
+			}
+		}
+	}
+	for _, aCand := range [...]string{stem + "ый", stem + "ой", stem + "ий"} {
+		if bits, ok := l.lookupMorphBits(aCand); ok {
+			pos := bits & morphPOSMask
+			if pos == 2 || pos == 7 {
+				return true
+			}
+		}
+	}
+	// Short passive participle forms with single -н- (основаны <- основанный,
+	// подключены <- подключенный, ограничены <- ограниченный).
+	if strings.HasSuffix(stem, "ан") || strings.HasSuffix(stem, "ян") || strings.HasSuffix(stem, "ен") {
+		if bits, ok := l.lookupMorphBits(stem + "ный"); ok {
+			pos := bits & morphPOSMask
+			if pos == 2 || pos == 7 {
+				return true
+			}
+		}
+	}
+	// Prefixed/compound OOV short adjectives & short participles whose longest known tail (>= 6 runes)
+	// is a pure dictionary ADJS/PRTS without NOUN parses (e.g. "сверхактивны" -> "активны",
+	// "малоэффективны" -> "эффективны", "переподключены" -> "подключены").
+	suf := "а"
+	if checkFemnNoun {
+		suf = "ы"
+	}
+	matchedShort := false
+	l.walkMorphTails(stem+suf, 2, 6, func(tBits uint32) bool {
+		tPos := tBits & morphPOSMask
+		if tPos == 1 || (tBits&morphFlagHasNoun) != 0 {
+			return true // stop: noun tail takes precedence
+		}
+		if tPos == 3 || tPos == 8 {
+			matchedShort = true
+			return true
+		}
+		return false
+	})
+	return matchedShort
+}
+
 // inferProductiveNoun returns a deterministic 12-slot Russian noun paradigm for high-confidence
 // regular OOV nouns absent from paradigms.tsv.gz. Strictly guards against abbreviations,
 // non-nouns, OOV verbs, short participles, adjectives, and indeclinable loanwords.
@@ -576,7 +635,7 @@ func (l *Lemmatizer) inferProductiveNoun(orig, low string) (productiveNounMeta, 
 	// Resolve animacy, Pltm & gender once across all productive classes consistently with Analyze/morph_infer.go.
 	tailAnimSet, tailAnim, tailPltm, tailGender := false, false, false, uint32(0)
 	if !hasDictNoun {
-		tailAnimSet, tailAnim, tailPltm, tailGender = l.lookupTailFlags(runes)
+		tailAnimSet, tailAnim, tailPltm, tailGender = l.lookupTailFlags(lm)
 	}
 	baseAnim := hasDictAnim || (!hasDictNoun && tailAnimSet && tailAnim)
 
@@ -702,7 +761,8 @@ func (l *Lemmatizer) inferProductiveNoun(orig, low string) (productiveNounMeta, 
 
 	// Class 8: regular feminine -а after a true consonant (бандана, пиньята, бахила, макивара, джезва).
 	if n >= 5 && strings.HasSuffix(lm, "а") && isRusConsonant(runes[n-2]) && runes[n-2] != 'й' {
-		if !hasDictNoun && (looksLikePastFemVerb(lm) || l.stemIsDictNonFemnNoun(strings.TrimSuffix(lm, "а"))) {
+		stemA := strings.TrimSuffix(lm, "а")
+		if !hasDictNoun && (looksLikePastFemVerb(lm) || l.stemIsDictNonFemnNoun(stemA) || l.looksLikeShortAdjOrPartStem(stemA, false)) {
 			return productiveNounMeta{}, false
 		}
 		return buildProductiveFemnA(lm, inputIsPl, baseAnim)
@@ -805,6 +865,9 @@ func (l *Lemmatizer) inferProductiveNoun(orig, low string) (productiveNounMeta, 
 	// амбушуры, антациды, вейдерсы, наггетсы, ноотропы, пиньяты, хондропротекторы).
 	if n >= 5 && strings.HasSuffix(lm, "ы") && isRusConsonant(runes[n-2]) && runes[n-2] != 'й' {
 		stem := strings.TrimSuffix(lm, "ы")
+		if !hasDictNoun && l.looksLikeShortAdjOrPartStem(stem, true) {
+			return productiveNounMeta{}, false
+		}
 		// If stem+"а" is an attested feminine singular noun (e.g. "пиньята" for "пиньяты"),
 		// build feminine plural directly without re-entering inferProductiveNoun/Word().
 		if l.isCanonicalLemma(stem+"а") && !l.isCanonicalLemma(stem) {
