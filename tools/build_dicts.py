@@ -223,6 +223,12 @@ CORE_EXTRA_WORDS: tuple[str, ...] = (
     "получу", "получишь", "получим", "проверю", "проверишь", "проверим", "проверите", "заменю",
     "заменишь", "починю", "починишь", "починим", "почините", "похвастаюсь", "похвастаешься", "похвастаемся",
     "похвастаетесь",
+    # v0.8.2: frequent general-language OpenCorpora words from live feedback
+    "заодно",
+    "нововведение", "нововведения", "нововведению", "нововведением", "нововведении",
+    "нововведений", "нововведениям", "нововведениями", "нововведениях",
+    "подхватить", "подхватил", "подхватила", "подхватило", "подхватили",
+    "подхвачу", "подхватишь", "подхватит", "подхватим", "подхватите", "подхватят",
 )
 
 # v0.8.1: Base lemmas whose attested OpenCorpora DictionaryAnalyzer forms are expanded into vocab:
@@ -328,6 +334,7 @@ REQUIRED_TYPES: dict[str, tuple[str, str]] = {
     "лосины": ("", "plur"),
     "тайтсы": ("", "plur"),
     "дин-рейка": ("femn", "sing"),
+    "кран-букса": ("femn", "sing"),
     "втирка": ("femn", "sing"),
     "худи": ("neut", "sing"),
 }
@@ -2191,6 +2198,8 @@ def build_paradigms(
         "постбиотик", "метабиотик", "эубиотик", "психобиотик",
         "топик", "деним", "бакля", "анимация", "алоказия", "инфузия",
         "запекание", "слеживание", "полулитр",
+        # v0.8.2
+        "калимба",
     }
     for lm in modern_noun_specs:
         cand_lemmas.add(lm)
@@ -2757,6 +2766,69 @@ def main() -> None:
             oov_ka_ok_fixed += 1
     stats["fix_oov_unattested_ka_ok"] = oov_ka_ok_fixed
 
+    # (c4) v0.8.2: Repair OOV feminine -а plural/genitive -ы forms mapped to unattested
+    #      consonant-final stems (катальпы->катальп, фунчозы->фунчоз, фитостены->фитостен,
+    #      приспособы->приспособ, кран-буксы->кран-букс, астильбы->астильб) when X itself is
+    #      neither in clean_lemmas (nor attested via X+"ов") nor in OpenCorpora, X+"о" is not a
+    #      canonical lemma (e.g. бровекто), X is not a possessive/surname stem (-ов/-ев/-ын/-ин
+    #      tagged Name/Surn/Patr), and X+"а" IS a canonical self-lemma in clean_lemmas.
+    oov_femn_a_pl_fixed = 0
+    for w in sorted(clean_lemmas):
+        if w in hard_protected or len(w) < 4 or not w.endswith("ы") or oc_known(w):
+            continue
+        lm = clean_lemmas[w]
+        if lm != w[:-1] or lm in clean_lemmas or oc_known(lm):
+            continue
+        fem_sg = lm + "а"
+        if clean_lemmas.get(fem_sg) != fem_sg:
+            continue
+        if (lm + "ов") in clean_lemmas or clean_lemmas.get(lm + "о") == lm + "о":
+            continue
+        if lm.endswith(("ов", "ев", "ын")):
+            continue
+        if lm.endswith("ин"):
+            ps_f = morph.parse(fem_sg)
+            if ps_f and any(g in ps_f[0].tag for g in ("Surn", "Name", "Patr")):
+                continue
+        if oc_known(fem_sg):
+            oc_f = [p for p in morph.parse(fem_sg) if is_in_opencorpora(p)]
+            if oc_f and all(("masc" in p.tag or "neut" in p.tag or "Fixd" in p.tag) for p in oc_f):
+                continue
+        clean_lemmas[w] = fem_sg
+        oov_femn_a_pl_fixed += 1
+    stats["fix_oov_femn_a_pl"] = oov_femn_a_pl_fixed
+
+    # (c5) v0.8.2: Repair OOV feminine -я plural/genitive -и forms mapped to unattested -й stems
+    #      (буддлеи->буддлей, диффенбахии->диффенбахий, стевии->стевий, тилапии->тилапий) when
+    #      X+"й" is absent from clean_lemmas and OpenCorpora while X+"я" is a canonical self-lemma.
+    oov_femn_ya_pl_fixed = 0
+    for w in sorted(clean_lemmas):
+        if w in hard_protected or "-" in w or len(w) < 4 or not w.endswith("и") or oc_known(w):
+            continue
+        lm = clean_lemmas[w]
+        stem = w[:-1]
+        if lm != stem + "й" or lm in clean_lemmas or oc_known(lm):
+            continue
+        fem_sg = stem + "я"
+        if clean_lemmas.get(fem_sg) == fem_sg:
+            clean_lemmas[w] = fem_sg
+            oov_femn_ya_pl_fixed += 1
+    stats["fix_oov_femn_ya_pl"] = oov_femn_ya_pl_fixed
+
+    # (c6) v0.8.2: Repair OOV feminine -ея/-йя plural/genitive self-lemmas (хойи->хойя,
+    #      калатеи->калатея, эхинацеи->эхинацея, питахайи->питахайя) when X+"я" is a canonical self-lemma.
+    oov_femn_eya_self_fixed = 0
+    for w in sorted(clean_lemmas):
+        if w in hard_protected or "-" in w or len(w) < 4 or not w.endswith(("еи", "йи")) or oc_known(w):
+            continue
+        if clean_lemmas[w] != w:
+            continue
+        fem_sg = w[:-1] + "я"
+        if clean_lemmas.get(fem_sg) == fem_sg:
+            clean_lemmas[w] = fem_sg
+            oov_femn_eya_self_fixed += 1
+    stats["fix_oov_femn_eya_yya_self"] = oov_femn_eya_self_fixed
+
     # (e) v0.4.3: OOV productive -ость/-есть & -тель nouns left as self-lemma by Rule 1d
     #     (износостойкости->износостойкость, кибербезопасности->кибербезопасность,
     #      полотенцесушители->полотенцесушитель, жиросжигатели->жиросжигатель).
@@ -3117,6 +3189,58 @@ def main() -> None:
                 mat_neut_gen_a += 1
     stats["materialize_adj_oy_uyu"] = mat_oy_uyu
     stats["materialize_neut_gen_a"] = mat_neut_gen_a
+
+    # v0.8.2: Complete missing unambiguous past short passive participle forms (PRTS,past:
+    # masc/femn/neut/plur) for OpenCorpora verbs that already have at least one PRTS,past entry
+    # in clean_lemmas (e.g. оснастить: +оснащена/+оснащено, интегрировать: +интегрирован/
+    # +интегрирована/+интегрировано). Skips any form with a pure dictionary non-participle parse.
+    prts_past_verbs: set[str] = set()
+    for w, lm_val in clean_lemmas.items():
+        if "-" in w or w == lm_val or not w.endswith(("н", "на", "но", "ны", "т", "та", "то", "ты")):
+            continue
+        ps_w = morph.parse(w)
+        if (
+            ps_w
+            and has_pure_dict_parse(ps_w[0])
+            and ps_w[0].tag.POS == "PRTS"
+            and ps_w[0].tag.tense == "past"
+            and norm_yo(ps_w[0].normal_form) == lm_val
+        ):
+            prts_past_verbs.add(lm_val)
+    prts_past_added = 0
+    for v_lm in sorted(prts_past_verbs):
+        ps_v = [
+            p for p in morph.parse(v_lm)
+            if has_pure_dict_parse(p) and p.tag.POS == "INFN" and norm_yo(p.normal_form) == v_lm
+        ]
+        if not ps_v:
+            continue
+        for tag_set in (
+            {"PRTS", "past", "masc", "sing"},
+            {"PRTS", "past", "femn", "sing"},
+            {"PRTS", "past", "neut", "sing"},
+            {"PRTS", "past", "plur"},
+        ):
+            inf = ps_v[0].inflect(tag_set)
+            if not inf:
+                continue
+            wf = norm_yo(inf.word.lower())
+            if wf in clean_lemmas or wf in overrides or not CYR_WORD_RE.fullmatch(wf):
+                continue
+            wp = morph.parse(wf)
+            pure_wp = [q for q in wp if has_pure_dict_parse(q)]
+            if (
+                wp
+                and has_pure_dict_parse(wp[0])
+                and pure_wp
+                and all(
+                    q.tag.POS == "PRTS" and q.tag.tense == "past" and norm_yo(q.normal_form) == v_lm
+                    for q in pure_wp
+                )
+            ):
+                clean_lemmas[wf] = v_lm
+                prts_past_added += 1
+    stats["supplement_prts_past_forms"] = prts_past_added
 
     # Re-apply overrides last so ё-variants or toponyms can never overwrite an explicit override
     for w, l in overrides.items():

@@ -36,7 +36,7 @@ class TestRuLemmaPython(unittest.TestCase):
 
     def test_backend_version_and_abi(self) -> None:
         self.assertEqual(self.lem.backend, "native")
-        self.assertEqual(__version__, "0.8.1")
+        self.assertEqual(__version__, "0.8.2")
         self.assertEqual(self.lem.abi_version, 1)
         self.assertEqual(self.lem.library_version, __version__)
         st = self.lem.stats()
@@ -1015,8 +1015,8 @@ class TestRuLemmaPython(unittest.TestCase):
             require_manifest=True,
         ) as strict_lem:
             vi = strict_lem.version_info()
-            self.assertEqual(vi["package_version"], "0.8.1")
-            self.assertEqual(vi["library_version"], "0.8.1")
+            self.assertEqual(vi["package_version"], "0.8.2")
+            self.assertEqual(vi["library_version"], "0.8.2")
             self.assertEqual(vi["abi_version"], 1)
             self.assertEqual(len(vi["dict_sha256"]), 64)
             self.assertEqual(len(vi["overrides_sha256"]), 64)
@@ -1139,7 +1139,7 @@ class TestRuLemmaPython(unittest.TestCase):
         # P1-4: CLI fallback parity for version validation and arbitrary-option fingerprint()
         with RuLemma(prefer_native=False, min_version="0.5.0", strict_version=True, min_dict_version="2026.12.1") as cli_lem:
             self.assertEqual(cli_lem.backend, "cli")
-            self.assertEqual(cli_lem.library_version, "0.8.1")
+            self.assertEqual(cli_lem.library_version, "0.8.2")
             self.assertEqual(cli_lem.version_info()["dict_sha256"], self.lem.version_info()["dict_sha256"])
             self.assertEqual(cli_lem.version_info()["overrides_sha256"], self.lem.version_info()["overrides_sha256"])
             self.assertEqual(cli_lem.fingerprint(), self.lem.fingerprint())
@@ -2100,6 +2100,106 @@ class TestRuLemmaPython(unittest.TestCase):
             an = self.lem.analyze(w)
             self.assertEqual(an["lemma"], want, w)
             self.assertTrue(an["known"] and an["in_vocab"], w)
+
+    def test_v082_feedback_and_guards(self) -> None:
+        # Full inanimate noun paradigms (флизелин, трансформер, botanical femn nouns)
+        for w, want, gen in [
+            ("флизелине", "флизелин", "masc"),
+            ("флизелина", "флизелин", "masc"),
+            ("флизелину", "флизелин", "masc"),
+            ("трансформере", "трансформер", "masc"),
+            ("трансформерами", "трансформер", "masc"),
+            ("буддлеи", "буддлея", "femn"),
+            ("катальпы", "катальпа", "femn"),
+            ("кордилины", "кордилина", "femn"),
+            ("пилеи", "пилея", "femn"),
+            ("хойи", "хойя", "femn"),
+        ]:
+            an = self.lem.analyze(w)
+            self.assertEqual(an["lemma"], want, w)
+            self.assertEqual(an["pos"], "NOUN", w)
+            self.assertEqual(an["gender"], gen, w)
+            self.assertTrue(an["known"] and an["in_vocab"], w)
+        self.assertEqual(self.lem.lemmatize("обои черные винил на флизелине"), "обои черный винил на флизелин")
+        self.assertEqual(self.lem.word("хой"), "хой")
+        self.assertEqual(self.lem.agree_number(5, "хойя"), "5 хой")
+
+        # Systemic OOV feminine plural fixes
+        for w, want in [
+            ("фунчозы", "фунчоза"),
+            ("фитостены", "фитостена"),
+            ("приспособы", "приспособа"),
+            ("кран-буксы", "кран-букса"),
+            ("астильбы", "астильба"),
+            ("диффенбахии", "диффенбахия"),
+            ("стевии", "стевия"),
+            ("тилапии", "тилапия"),
+            ("калатеи", "калатея"),
+            ("эхинацеи", "эхинацея"),
+        ]:
+            self.assertEqual(self.lem.word(w), want, w)
+
+        # фата vs archaic фат (keeping alt candidate фат and standalone фат)
+        for w in ("фаты", "фату", "фате", "фатам", "фатами", "фатах"):
+            an = self.lem.analyze(w)
+            self.assertEqual(an["lemma"], "фата", w)
+            self.assertEqual(an["gender"], "femn", w)
+        self.assertEqual(self.lem.word("фат"), "фат")
+        self.assertIn("фат", [c["lemma"] for c in self.lem.analyze("фаты")["candidates"]])
+
+        # Completed past short passive participles and core OpenCorpora lexicon
+        for w, want, pos in [
+            ("оснащена", "оснастить", "PRTS"),
+            ("оснащено", "оснастить", "PRTS"),
+            ("интегрирован", "интегрировать", "PRTS"),
+            ("интегрирована", "интегрировать", "PRTS"),
+            ("интегрировано", "интегрировать", "PRTS"),
+            ("заодно", "заодно", "ADVB"),
+            ("нововведений", "нововведение", "NOUN"),
+            ("подхватили", "подхватить", "VERB"),
+        ]:
+            an = self.lem.analyze(w)
+            self.assertEqual(an["lemma"], want, w)
+            self.assertEqual(an["pos"], pos, w)
+            self.assertTrue(an["known"] and an["in_vocab"], w)
+
+        # Interfix compound guard on OOV feminine short passive participles
+        for w in ("оптимизирована", "реализована", "модернизирована", "автоматизирована"):
+            self.assertNotEqual(self.lem.analyze(w)["pos"], "NOUN", w)
+
+        # Audit P1-1: ambiguous PRTS/ADJS homographs remain excluded from supplement_prts_past_forms
+        self.assertNotEqual(self.lem.word("намерено"), "намерить")
+        self.assertNotEqual(self.lem.word("обязано"), "обязать")
+        self.assertNotEqual(self.lem.word("избран"), "избрать")
+        self.assertNotEqual(self.lem.word("положены"), "положить")
+        self.assertNotEqual(self.lem.word("принята"), "принять")
+
+        # Audit P1-2: feminine lemma/gender/agree consistency
+        for sg, pl, ag in (
+            ("кран-букса", "кран-буксы", "5 кран-букс"),
+            ("приспособа", "приспособы", "5 приспособ"),
+            ("калимба", "калимбы", "5 калимб"),
+            ("дицентра", "дицентры", "5 дицентр"),
+            ("королла", "короллы", "5 королл"),
+            ("амла", "амлы", "5 амл"),
+            ("вейгела", "вейгелы", "5 вейгел"),
+            ("рокла", "роклы", "5 рокл"),
+            ("мория", "мории", "5 морий"),
+            ("икея", "икеи", "5 икей"),
+            ("калатея", "калатеи", "5 калатей"),
+            ("эхинацея", "эхинацеи", "5 эхинацей"),
+            ("питахайя", "питахайи", "5 питахай"),
+            ("немофила", "немофилы", "5 немофил"),
+            ("хамонера", "хамонеры", "5 хамонер"),
+            ("цефалофора", "цефалофоры", "5 цефалофор"),
+        ):
+            for form in (sg, pl):
+                an = self.lem.analyze(form)
+                self.assertEqual(an["lemma"], sg, form)
+                self.assertEqual(an["pos"], "NOUN", form)
+                self.assertEqual(an["gender"], "femn", form)
+                self.assertFalse(an.get("sgtm", False), form)
+                self.assertEqual(self.lem.agree_number(5, form), ag, form)
 
     def test_batch_and_latency(self) -> None:
         batch = ["зимние кроссовки найк", "кроссовки на зиму найк", "спрей от комаров детский", "кофемашина хуавей"] * 2500

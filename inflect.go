@@ -538,7 +538,7 @@ func (l *Lemmatizer) splitCompoundPrefixNoun(low string, ps *paradigmStore) (pre
 	}
 	known := l.IsKnown(low)
 	if !known {
-		if _, isVerb := inferUnambigVerb(low); isVerb {
+		if _, isVerb := inferUnambigVerb(low); isVerb || l.isOOVShortAdjOrPart(low) {
 			return "", "", paradigmRef{}, false
 		}
 	}

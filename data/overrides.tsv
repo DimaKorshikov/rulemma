@@ -582,3 +582,10 @@
 присадок	присадка	gen plur of присадка (dominant vs rare masc noun присадок)
 присосок	присоска	gen plur of присоска (dominant vs rare masc noun присосок)
 держу	держать	1st-sg pres of держать (breaks OpenCorpora 0.5/0.5 tie with дерзить)
+# --- v0.8.2 general-language disambiguation fixes ---
+фаты	фата	gen sing / nom-acc plur of фата (dominant vs archaic masc noun фат)
+фату	фата	acc sing of фата (dominant vs archaic masc noun фат)
+фате	фата	dat/loc sing of фата (dominant vs archaic masc noun фат)
+фатам	фата	dat plur of фата (dominant vs archaic masc noun фат)
+фатами	фата	ablt plur of фата (dominant vs archaic masc noun фат)
+фатах	фата	loc plur of фата (dominant vs archaic masc noun фат)

@@ -1,27 +1,27 @@
 {
-  "total_lemmas": 239269,
+  "total_lemmas": 239884,
   "total_adj_forms": 74400,
   "prtf_adj_forms_added": 6536,
   "total_types": 4669,
-  "total_morph": 168177,
-  "total_alt_lemmas": 12526,
+  "total_morph": 168814,
+  "total_alt_lemmas": 12530,
   "total_paradigms": 354,
-  "total_paradigm_words": 45490,
-  "overrides_applied": 555,
+  "total_paradigm_words": 45500,
+  "overrides_applied": 561,
   "extra_words_added": 49950,
   "rule_stats": {
     "guard_2_char": 651,
-    "identity": 76002,
+    "identity": 76005,
     "fix_oov_verb_adjs": 6157,
     "fix_oov_propn": 6083,
     "oov_regular_inflect": 10782,
     "fix_oov_fake_femn_gent": 4525,
-    "known_default": 58372,
+    "known_default": 58388,
     "rule_adj_form": 26611,
     "fix_known_name_plur_gent": 756,
     "fix_oov_strip_a": 3226,
     "known_adj": 7588,
-    "override": 555,
+    "override": 561,
     "fix_oov_indecl": 2219,
     "fix_oov_suppletive_tail": 83,
     "fix_prtf_to_adj": 3873,
@@ -54,28 +54,32 @@
     "drop_oov_sibilant_verb_stub": 27,
     "fix_oov_unattested_ov": 479,
     "fix_oov_unattested_ka_ok": 58,
+    "fix_oov_femn_a_pl": 122,
+    "fix_oov_femn_ya_pl": 19,
+    "fix_oov_femn_eya_yya_self": 13,
     "fix_oov_osti_teli": 57,
     "fix_oov_consonant_u": 235,
     "fix_oov_prtf_nny": 100,
     "fix_adj_vs_surname": 83,
     "fix_oov_unknown_prefix_oy": 50,
-    "modern_ru_added": 7799,
-    "modern_ru_updated": 297,
+    "modern_ru_added": 7862,
+    "modern_ru_updated": 304,
     "prune_ghost_oy_adj_forms": 75,
     "ensure_canonical_target_lemma": 10530,
     "supplement_core_verb_forms": 11733,
     "materialize_adj_oy_uyu": 74,
     "materialize_neut_gen_a": 2,
+    "supplement_prts_past_forms": 527,
     "fix_types_gender": 111,
-    "supplement_unambig_oc_infn": 14751
+    "supplement_unambig_oc_infn": 14750
   },
   "sizes_kb": {
-    "lemmas.tsv.gz": 1251.1,
+    "lemmas.tsv.gz": 1253.0,
     "adj_forms.tsv.gz": 482.1,
     "types.tsv.gz": 24.2,
-    "morph.tsv.gz": 727.1,
-    "alt_lemmas.tsv.gz": 223.3,
-    "paradigms.tsv.gz": 222.7
+    "morph.tsv.gz": 729.6,
+    "alt_lemmas.tsv.gz": 223.4,
+    "paradigms.tsv.gz": 222.8
   },
   "changed_vs_raw_sample": [
     [
@@ -379,5 +383,5 @@
       "авббшв"
     ]
   ],
-  "seconds": 239.1
+  "seconds": 352.4
 }

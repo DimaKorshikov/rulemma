@@ -1439,6 +1439,20 @@ func (l *Lemmatizer) fallbackSuffix(w string) (string, bool) {
 					return lm, true
 				}
 			}
+		} else if strings.HasSuffix(w, "еи") {
+			stem := strings.TrimSuffix(w, "и")
+			if utf8.RuneCountInString(stem) >= 4 && !l.isCanonicalLemma(stem+"й") {
+				if lm, ok := l.tryCanon(stem + "я"); ok {
+					return lm, true
+				}
+			}
+		} else if strings.HasSuffix(w, "йи") {
+			stem := strings.TrimSuffix(w, "и")
+			if utf8.RuneCountInString(stem) >= 4 && !l.isCanonicalLemma(stem) {
+				if lm, ok := l.tryCanon(stem + "я"); ok {
+					return lm, true
+				}
+			}
 		} else if strings.HasSuffix(w, "и") {
 			stem := strings.TrimSuffix(w, "и")
 			if utf8.RuneCountInString(stem) >= 4 && !endsWithCyrVowel(stem) {

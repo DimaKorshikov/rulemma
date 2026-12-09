@@ -152,6 +152,8 @@ MODERN_OC_FORCE_FORMS: frozenset[str] = frozenset({
     "запеканий", "запеканиям", "запеканиями", "запеканиях",
     # v0.8.1: cosmetic mist noun (мист, NOUN masc) over rare archaic OC "мистый"/"мистовый"
     "мист", "миста", "мисту", "мистом", "мисте", "мисты", "мистов", "мистам", "мистами", "мистах",
+    # v0.8.2: declinable feminine noun калимба (musical instrument) over archaic OC Fixd masc parse
+    "калимба",
 })
 
 
@@ -790,6 +792,17 @@ MODERN_NOUNS: tuple[ModernNounSpec, ...] = (
     ModernNounSpec("полулитр", "masc", force=True),
     # v0.8.1: modern cosmetic noun (body/face/hair mist) replacing broken archaic OC "мистый"
     ModernNounSpec("мист", "masc", force=True),
+    # v0.8.2: full inanimate paradigms replacing broken FakeDictionary/UnknownPrefix entries
+    ModernNounSpec("флизелин", "masc", force=True),
+    ModernNounSpec("трансформер", "masc", force=True),
+    ModernNounSpec("буддлея", "femn", gen_pl="буддлей", force=True),
+    ModernNounSpec("катальпа", "femn", gen_pl="катальп", force=True),
+    ModernNounSpec("кордилина", "femn", gen_pl="кордилин", force=True),
+    ModernNounSpec("пилея", "femn", gen_pl="пилей", force=True),
+    ModernNounSpec("хойя", "femn", gen_pl="хой", skip_forms=("хой",), force=True),
+    ModernNounSpec("кран-букса", "femn", gen_pl="кран-букс", force=True),
+    ModernNounSpec("приспособа", "femn", gen_pl="приспособ", force=True),
+    ModernNounSpec("калимба", "femn", gen_pl="калимб", force=True),
 )
 
 # --- 2. Modern Adjectives (full 26-slot declension + adj_forms agreement) ---

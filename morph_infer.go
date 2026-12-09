@@ -366,7 +366,7 @@ func (l *Lemmatizer) inferFromCompoundTail(w string) (uint32, bool) {
 	if ps := l.getParadigmStore(); ps != nil && ps.words.Len() > 0 {
 		if pref, tail, _, ok := l.splitCompoundPrefixNoun(w, ps); ok {
 			if !(pref == "со" && looksLikePastFemVerb(w)) {
-				if bits, okM := l.lookupMorphBits(tail); okM {
+				if bits, okM := l.lookupMorphBits(tail); okM && (bits&morphPOSMask) == 1 {
 					return bits &^ yoBitMask, true
 				}
 				if bits, okP := l.inferFromParadigm(tail, l.Word(tail)); okP {
@@ -375,7 +375,7 @@ func (l *Lemmatizer) inferFromCompoundTail(w string) (uint32, bool) {
 			}
 		}
 		if _, tail, _, ok := l.splitInterfixCompoundNoun(w, ps); ok {
-			if bits, okM := l.lookupMorphBits(tail); okM {
+			if bits, okM := l.lookupMorphBits(tail); okM && (bits&morphPOSMask) == 1 {
 				return bits &^ yoBitMask, true
 			}
 			if bits, okP := l.inferFromParadigm(tail, l.Word(tail)); okP {
@@ -387,10 +387,19 @@ func (l *Lemmatizer) inferFromCompoundTail(w string) (uint32, bool) {
 		return 0, false
 	}
 	// Try longest known suffix >= 5 runes with at least a 2-rune Cyrillic prefix (e.g. гос+поддержкой, авто+мойкой).
+	// When w already resolves to a dictionary -а/-я lemma (e.g. дицентра, королла, минерва, монарда),
+	// skip arbitrary masculine noun tails (центра, ролла, нерва, нарда) so gender stays consistent with the lemma.
+	dictFemnEnd := false
+	if lm, src := l.LookupWord(w); src == SourceDict && (strings.HasSuffix(lm, "а") || strings.HasSuffix(lm, "я")) {
+		dictFemnEnd = true
+	}
 	var foundBits uint32
 	found := false
 	l.walkMorphTails(w, 2, 5, func(bits uint32) bool {
 		pos := bits & morphPOSMask
+		if pos == 1 && dictFemnEnd && ((bits&morphGenderMask)>>morphGenderShift) == 1 {
+			return false
+		}
 		if pos == 1 || pos == 2 || pos == 7 { // NOUN, ADJF, PRTF
 			foundBits = bits &^ yoBitMask
 			found = true
