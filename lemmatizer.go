@@ -905,31 +905,62 @@ func hasCyrillic(s string) bool {
 // Tokenize extracts lowercase alphanumeric/hyphen tokens in a single fast pass (no regex).
 // Consecutive hyphens (e.g. "a--b") act as token separators, matching Python's regex tokenizer.
 func Tokenize(text string) []string {
-	toks, _ := tokenizeMaybeSep(text, false)
+	toks, _, _ := tokenizeDetailed(text, false, false)
 	return toks
 }
 
-func tokenizeWithSep(text string) ([]string, []bool) {
-	if !strings.ContainsAny(text, ",;") {
-		return Tokenize(text), nil
+func tokenizeWithSepAndSpace(text string) ([]string, []bool, []bool) {
+	hasClauseSep := strings.ContainsAny(text, ",;")
+	hasNonHSpace := false
+	for i := 0; i < len(text); i++ {
+		b := text[i]
+		if b < 0x80 && b != ' ' && b != '\t' && b != '-' &&
+			!(b >= 'a' && b <= 'z') && !(b >= 'A' && b <= 'Z') && !(b >= '0' && b <= '9') {
+			hasNonHSpace = true
+			break
+		}
 	}
-	return tokenizeMaybeSep(text, true)
+	if !hasNonHSpace && strings.ContainsRune(text, '-') {
+		hasNonHSpace = strings.HasPrefix(text, "-") || strings.HasSuffix(text, "-") ||
+			strings.Contains(text, "- ") || strings.Contains(text, " -") ||
+			strings.Contains(text, "-\t") || strings.Contains(text, "\t-") ||
+			strings.Contains(text, "-\u00a0") || strings.Contains(text, "\u00a0-") ||
+			strings.Contains(text, "--")
+	}
+	if !hasNonHSpace && !hasClauseSep {
+		for _, r := range text {
+			if r >= 0x80 && !isWordRune(r) && r != '\u00a0' {
+				hasNonHSpace = true
+				break
+			}
+		}
+	}
+	if !hasClauseSep && !hasNonHSpace {
+		return Tokenize(text), nil, nil
+	}
+	return tokenizeDetailed(text, hasClauseSep, hasNonHSpace)
 }
 
-func tokenizeMaybeSep(text string, trackSep bool) ([]string, []bool) {
+func tokenizeDetailed(text string, trackSep, trackSpace bool) ([]string, []bool, []bool) {
 	var tokens []string
 	var afterSep []bool
+	var prevSpace []bool
 	var buf strings.Builder
 	buf.Grow(32)
 	prevHyphen := false
 	pendingSep := false
+	hasPrevTok := false
+	gapLen := 0
+	gapOnlySpace := false
 
 	flush := func() {
 		if buf.Len() == 0 {
 			prevHyphen = false
 			return
 		}
-		tok := strings.Trim(buf.String(), "-")
+		raw := buf.String()
+		hadTrailingHyphen := strings.HasSuffix(raw, "-")
+		tok := strings.Trim(raw, "-")
 		buf.Reset()
 		prevHyphen = false
 		if tok != "" {
@@ -937,7 +968,21 @@ func tokenizeMaybeSep(text string, trackSep bool) ([]string, []bool) {
 			if trackSep {
 				afterSep = append(afterSep, pendingSep)
 			}
+			if trackSpace {
+				prevSpace = append(prevSpace, hasPrevTok && gapLen > 0 && gapOnlySpace)
+			}
+			hasPrevTok = true
 			pendingSep = false
+			if hadTrailingHyphen {
+				gapLen = 1
+				gapOnlySpace = false
+			} else {
+				gapLen = 0
+				gapOnlySpace = false
+			}
+		} else if hadTrailingHyphen {
+			gapLen++
+			gapOnlySpace = false
 		}
 	}
 
@@ -953,10 +998,19 @@ func tokenizeMaybeSep(text string, trackSep bool) ([]string, []bool) {
 			if trackSep && (r == ',' || r == ';') {
 				pendingSep = true
 			}
+			if trackSpace {
+				isHSpace := r == ' ' || r == '\t' || r == '\u00a0'
+				if gapLen == 0 {
+					gapOnlySpace = isHSpace
+				} else if !isHSpace {
+					gapOnlySpace = false
+				}
+				gapLen++
+			}
 		}
 	}
 	flush()
-	return tokens, afterSep
+	return tokens, afterSep, prevSpace
 }
 
 // NormalizePhrase tokenizes text into lowercase alphanumeric/hyphen tokens, strips
@@ -1037,6 +1091,15 @@ func (l *Lemmatizer) LookupWord(word string) (string, string) {
 		parts := strings.Split(wn, "-")
 		if len(parts) == 2 {
 			p0, p1 := parts[0], parts[1]
+			if p0 == "вин" {
+				if _, isVin := vinNextForms[p1]; isVin && !l.hasExplicitOverride("вин") {
+					lp1, _ := l.LookupWord(p1)
+					if lp1 == "" {
+						lp1 = p1
+					}
+					return "вин-" + lp1, SourceRule
+				}
+			}
 			if p0 == "по" && utf8.RuneCountInString(p1) >= 4 &&
 				(strings.HasSuffix(p1, "ому") || strings.HasSuffix(p1, "ему") ||
 					strings.HasSuffix(p1, "ски") || strings.HasSuffix(p1, "цки") ||
@@ -1484,10 +1547,10 @@ func (l *Lemmatizer) fallbackSuffix(w string) (string, bool) {
 
 // Lemmatize tokenizes text and returns the slice of lemmas in original token order.
 func (l *Lemmatizer) Lemmatize(text string) []string {
-	toks, seps := tokenizeWithSep(text)
+	toks, seps, spaces := tokenizeWithSepAndSpace(text)
 	out := make([]string, len(toks))
 	for i := range toks {
-		out[i] = l.wordInStringsSep(toks, seps, i)
+		out[i] = l.wordInStringsSepSpace(toks, seps, spaces, i)
 	}
 	return out
 }
@@ -1505,7 +1568,7 @@ func (l *Lemmatizer) LemmaKey(text string) string {
 
 // LemmaKeyWithStop returns a sorted, deduplicated lemma key excluding the given stop set.
 func (l *Lemmatizer) LemmaKeyWithStop(text string, stop map[string]struct{}) string {
-	toks, seps := tokenizeWithSep(text)
+	toks, seps, spaces := tokenizeWithSepAndSpace(text)
 	if len(toks) == 0 {
 		return ""
 	}
@@ -1522,7 +1585,7 @@ func (l *Lemmatizer) LemmaKeyWithStop(text string, stop map[string]struct{}) str
 				}
 			}
 		}
-		lm := l.wordInStringsSep(toks, seps, i)
+		lm := l.wordInStringsSepSpace(toks, seps, spaces, i)
 		if lm == "" {
 			continue
 		}
@@ -1645,7 +1708,7 @@ func (l *Lemmatizer) LemmatizeAll(text string) (lemText, lemmaKey, semanticKey s
 // LemmatizeAllWithStop returns (lemmatized_text, lemma_key, semantic_key) using a custom stop set
 // in a single pass (one Tokenize + one Word lookup per token instead of three separate passes).
 func (l *Lemmatizer) LemmatizeAllWithStop(text string, stop map[string]struct{}) (lemText, lemmaKey, semanticKey string) {
-	toks, seps := tokenizeWithSep(text)
+	toks, seps, spaces := tokenizeWithSepAndSpace(text)
 	if len(toks) == 0 {
 		return "", "", ""
 	}
@@ -1656,7 +1719,7 @@ func (l *Lemmatizer) LemmatizeAllWithStop(text string, stop map[string]struct{})
 	semKeys := make([]string, 0, len(toks))
 
 	for i, t := range toks {
-		lm := l.wordInStringsSep(toks, seps, i)
+		lm := l.wordInStringsSepSpace(toks, seps, spaces, i)
 		lemmas[i] = lm
 		if lm == "" {
 			continue
@@ -1694,7 +1757,7 @@ func (l *Lemmatizer) LemmatizeAllWithStop(text string, stop map[string]struct{})
 
 // SemanticKeyWithStop returns a derivational-aware canonical key excluding the given stop set.
 func (l *Lemmatizer) SemanticKeyWithStop(text string, stop map[string]struct{}) string {
-	toks, seps := tokenizeWithSep(text)
+	toks, seps, spaces := tokenizeWithSepAndSpace(text)
 	if len(toks) == 0 {
 		return ""
 	}
@@ -1711,7 +1774,7 @@ func (l *Lemmatizer) SemanticKeyWithStop(text string, stop map[string]struct{}) 
 				}
 			}
 		}
-		lm := l.wordInStringsSep(toks, seps, i)
+		lm := l.wordInStringsSepSpace(toks, seps, spaces, i)
 		if lm == "" {
 			continue
 		}
@@ -1894,7 +1957,7 @@ func (l *Lemmatizer) BuildSEOName(baseName, productType string, keywords []strin
 }
 
 func (l *Lemmatizer) lemmaSetForSEOName(text string) map[string]struct{} {
-	toks, seps := tokenizeWithSep(text)
+	toks, seps, spaces := tokenizeWithSepAndSpace(text)
 	out := make(map[string]struct{}, len(toks))
 	for i, tok := range toks {
 		if utf8.RuneCountInString(tok) < 2 {
@@ -1903,7 +1966,7 @@ func (l *Lemmatizer) lemmaSetForSEOName(text string) map[string]struct{} {
 		if _, skip := DefaultSEONameStopWords[tok]; skip {
 			continue
 		}
-		out[l.wordInStringsSep(toks, seps, i)] = struct{}{}
+		out[l.wordInStringsSepSpace(toks, seps, spaces, i)] = struct{}{}
 	}
 	return out
 }

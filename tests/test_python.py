@@ -36,7 +36,7 @@ class TestRuLemmaPython(unittest.TestCase):
 
     def test_backend_version_and_abi(self) -> None:
         self.assertEqual(self.lem.backend, "native")
-        self.assertEqual(__version__, "0.8.2")
+        self.assertEqual(__version__, "0.8.3")
         self.assertEqual(self.lem.abi_version, 1)
         self.assertEqual(self.lem.library_version, __version__)
         st = self.lem.stats()
@@ -1015,8 +1015,8 @@ class TestRuLemmaPython(unittest.TestCase):
             require_manifest=True,
         ) as strict_lem:
             vi = strict_lem.version_info()
-            self.assertEqual(vi["package_version"], "0.8.2")
-            self.assertEqual(vi["library_version"], "0.8.2")
+            self.assertEqual(vi["package_version"], "0.8.3")
+            self.assertEqual(vi["library_version"], "0.8.3")
             self.assertEqual(vi["abi_version"], 1)
             self.assertEqual(len(vi["dict_sha256"]), 64)
             self.assertEqual(len(vi["overrides_sha256"]), 64)
@@ -1139,7 +1139,7 @@ class TestRuLemmaPython(unittest.TestCase):
         # P1-4: CLI fallback parity for version validation and arbitrary-option fingerprint()
         with RuLemma(prefer_native=False, min_version="0.5.0", strict_version=True, min_dict_version="2026.12.1") as cli_lem:
             self.assertEqual(cli_lem.backend, "cli")
-            self.assertEqual(cli_lem.library_version, "0.8.2")
+            self.assertEqual(cli_lem.library_version, "0.8.3")
             self.assertEqual(cli_lem.version_info()["dict_sha256"], self.lem.version_info()["dict_sha256"])
             self.assertEqual(cli_lem.version_info()["overrides_sha256"], self.lem.version_info()["overrides_sha256"])
             self.assertEqual(cli_lem.fingerprint(), self.lem.fingerprint())
@@ -2200,6 +2200,52 @@ class TestRuLemmaPython(unittest.TestCase):
                 self.assertEqual(an["gender"], "femn", form)
                 self.assertFalse(an.get("sgtm", False), form)
                 self.assertEqual(self.lem.agree_number(5, form), ag, form)
+
+    def test_v083_feedback_and_technical_keys(self) -> None:
+        self.assertEqual(
+            self.lem.lemmatize("средства для ухода за флисовой одеждой"),
+            "средство для уход за флисовый одежда",
+        )
+        an_fl = self.lem.analyze("флисовой")
+        self.assertEqual((an_fl["lemma"], an_fl["pos"], an_fl["known"]), ("флисовый", "ADJF", True))
+        self.assertEqual(self.lem.agree_adjective("флисовый", "одежда"), ("флисовая", True))
+        an_loc = self.lem.analyze("локально")
+        self.assertEqual((an_loc["lemma"], an_loc["pos"], an_loc["known"]), ("локально", "ADVB", True))
+        for w, want in (
+            ("вареной", "вареный"),
+            ("однотонной", "однотонный"),
+            ("линзованной", "линзованный"),
+            ("фундуковой", "фундуковый"),
+            ("шампаневой", "шампаневый"),
+            ("дыневой", "дыневый"),
+            ("безремневой", "безремневый"),
+            ("феруловой", "феруловый"),
+            ("головой", "голова"),
+            ("катаной", "катана"),
+            ("чусовой", "чусовая"),
+        ):
+            self.assertEqual(self.lem.word(w), want, w)
+
+        self.assertEqual(
+            self.lem.lemmatize("подобрать краску для автомобиля по вин коду"),
+            "подобрать краска для автомобиль по вин код",
+        )
+        self.assertEqual(self.lem.lemmatize("подбор по вин-коду"), "подбор по вин-код")
+        self.assertEqual(self.lem.lemmatize("пробить по вин номеру"), "пробить по вин номер")
+        self.assertEqual(self.lem.lemmatize("магазин вин"), "магазин вино")
+        self.assertEqual(self.lem.lemmatize("красных вин, код 123"), "красный вино код 123")
+
+        opts = dict(semantic=False, profile="technical", compact_codes=True, normalize_homoglyphs=True)
+        for a, b, want in (
+            ("Водонагреватели DEXP 80 литров", "Водонагреватель DEXP 80 л", "80 dexp водонагреватель л"),
+            ("Розетка 16 ампер", "Розетки 16 А", "16 а розетка"),
+            ("Аккумуляторные болгарки 21V", "Болгарка аккумуляторная 21 V", "21 v аккумуляторный болгарка"),
+            ("Стульчики для кормления 3в1", "Стульчик 3 в 1 для кормления", "1 3 кормление стульчик"),
+            ("7600XT видеокарта", "Видеокарты 7600 XT", "7600xt видеокарта"),
+            ("rtx 4060 ti", "rtx 4060ti", "rtx4060ti"),
+        ):
+            self.assertEqual(self.lem.key(a, **opts), want, a)
+            self.assertEqual(self.lem.key(b, **opts), want, b)
 
     def test_batch_and_latency(self) -> None:
         batch = ["зимние кроссовки найк", "кроссовки на зиму найк", "спрей от комаров детский", "кофемашина хуавей"] * 2500

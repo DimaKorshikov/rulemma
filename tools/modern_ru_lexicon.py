@@ -803,6 +803,8 @@ MODERN_NOUNS: tuple[ModernNounSpec, ...] = (
     ModernNounSpec("кран-букса", "femn", gen_pl="кран-букс", force=True),
     ModernNounSpec("приспособа", "femn", gen_pl="приспособ", force=True),
     ModernNounSpec("калимба", "femn", gen_pl="калимб", force=True),
+    # v0.8.3: textile material noun matching full adjective paradigm below
+    ModernNounSpec("флис", "masc", kind="sgtm", force=True),
 )
 
 # --- 2. Modern Adjectives (full 26-slot declension + adj_forms agreement) ---
@@ -916,6 +918,8 @@ MODERN_ADJS: tuple[ModernAdjSpec, ...] = (
     ModernAdjSpec("эластановый", force=True),
     ModernAdjSpec("легкосплавный", force=True),
     ModernAdjSpec("бэушный", force=True),
+    # v0.8.3: everyday fabric adjective whose oblique "флисовой" was hijacked to "флисова"
+    ModernAdjSpec("флисовый", force=True),
 )
 
 # --- 3. Modern Verbs (regular Russian conjugation generator -> lemmas & morph) ---

@@ -14,6 +14,7 @@ Zero external dependencies (Python stdlib only). Checks:
 """
 from __future__ import annotations
 
+import gzip
 import json
 import re
 import subprocess
@@ -117,6 +118,67 @@ def check_manifest_and_readme_counts(errors: list[str]) -> None:
         formatted = fmt_int(val)
         if formatted not in readme:
             errors.append(f"README.md missing manifest count {key}={formatted}")
+    # Also ensure the lead architecture summary paragraph ("Внутри ядра — ...") exists and stays in sync
+    # with manifest counts, paradigm lemma count (W rows), and Python batch speedup range in results_extra.json.
+    lead_match = re.search(r"^Внутри ядра — .+$", readme, re.MULTILINE)
+    if not lead_match:
+        errors.append("README.md missing lead architecture paragraph ('Внутри ядра — ...')")
+    else:
+        lead = lead_match.group(0)
+        for key in ("lemmas", "adj_forms", "adj_noun", "overrides", "morph", "alt_lemmas", "paradigms"):
+            formatted = fmt_int(computed["counts"][key])
+            if formatted not in lead:
+                errors.append(f"README.md lead paragraph ('Внутри ядра — ...') out of sync for {key}: expected '{formatted}'")
+        paradigm_lemmas = 0
+        with gzip.open(data_dir / "paradigms.tsv.gz", "rt", encoding="utf-8") as pf:
+            for line in pf:
+                if line.startswith("W\t"):
+                    paradigm_lemmas += 1
+        fmt_pl = fmt_int(paradigm_lemmas)
+        if fmt_pl not in lead:
+            errors.append(f"README.md lead paragraph out of sync for paradigm lemma count: expected '{fmt_pl}'")
+        extra_path = ROOT / "benchmarks" / "results_extra.json"
+        if extra_path.exists():
+            extra = json.loads(extra_path.read_text(encoding="utf-8"))
+            batch = extra.get("python_cgo_batch", {})
+            speeds = [
+                float(batch[k]["speedup"])
+                for k in ("analyze_batch", "word_candidates_batch", "adj_to_noun_batch")
+                if k in batch and "speedup" in batch[k]
+            ]
+            if speeds:
+                lo, hi = min(speeds), max(speeds)
+                if f"{lo:.1f}–{hi:.1f}" not in lead:
+                    errors.append(f"README.md lead paragraph out of sync for Python speedup range: expected '{lo:.1f}–{hi:.1f}'")
+
+    # Verify WASM size snippet & summary in README.md against built bin/wasm/*.wasm using the same gzip -9 as Makefile.
+    wasm_dir = ROOT / "bin" / "wasm"
+    measured_gz: dict[str, str] = {}
+    for prof in ("thin", "core", "full"):
+        wp = wasm_dir / f"rulemma-{prof}.wasm"
+        if not wp.exists():
+            continue
+        raw_len = wp.stat().st_size
+        raw_mb = f"{raw_len / 1048576:.2f}"
+        gz_proc = subprocess.run(["gzip", "-c", "-9", str(wp)], capture_output=True, check=False)
+        gz_len = len(gz_proc.stdout) if gz_proc.returncode == 0 else len(gzip.compress(wp.read_bytes(), compresslevel=9))
+        gz_mb = f"{gz_len / 1048576:.2f}"
+        measured_gz[prof] = gz_mb
+        m_line = re.search(rf"bin/wasm/rulemma-{prof}\.wasm\s+raw=\s*([0-9.]+)\s*MB\s+gzip-9=\s*([0-9.]+)\s*MB", readme)
+        if not m_line:
+            errors.append(f"README.md missing WASM size line for rulemma-{prof}.wasm")
+        elif m_line.group(1) != raw_mb or m_line.group(2) != gz_mb:
+            errors.append(
+                f"README.md rulemma-{prof}.wasm size mismatch: got raw={m_line.group(1)} gzip-9={m_line.group(2)}, "
+                f"expected raw={raw_mb} gzip-9={gz_mb}"
+            )
+    if len(measured_gz) == 3:
+        want_triplet = f"thin {measured_gz['thin']} МБ / core {measured_gz['core']} МБ / full {measured_gz['full']} МБ"
+        if readme.count(want_triplet) < 2:
+            errors.append(f"README.md WASM triplet summary/tree out of sync: expected '{want_triplet}' at least twice")
+    elif measured_gz:
+        missing = sorted({"thin", "core", "full"} - set(measured_gz))
+        errors.append(f"Incomplete bin/wasm/ build: missing profiles {missing} (run make build-wasm)")
 
     total_bytes = sum((data_dir / fname).stat().st_size for fname in computed["files"].values())
     size_mib = f"{total_bytes / (1024 * 1024):.1f} МБ"

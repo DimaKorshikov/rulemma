@@ -1,9 +1,9 @@
 {
-  "rulemma_version": "0.8.2",
+  "rulemma_version": "0.8.3",
   "go_stdlib": {
-    "load_ms": 71.3,
+    "load_ms": 77.0,
     "load_rss_mb": 21.2,
-    "lemma_key_us": 4.3,
+    "lemma_key_us": 4.9,
     "lemma_key_bytes_per_op": 560,
     "lemma_key_allocs_per_op": 16,
     "runs": 3
@@ -12,27 +12,27 @@
     "rows": 500000,
     "workers": 32,
     "mode": "semkey",
-    "median_s": 0.436,
-    "qps": 1146879,
+    "median_s": 0.392,
+    "qps": 1274139,
     "runs": 3
   },
   "python_cgo_batch": {
     "unique_tokens": 1000,
     "runs": 10,
     "analyze_batch": {
-      "single_ms": 200.13,
-      "batch_ms": 9.49,
-      "speedup": 21.1
+      "single_ms": 159.9,
+      "batch_ms": 6.84,
+      "speedup": 23.4
     },
     "word_candidates_batch": {
-      "single_ms": 302.2,
-      "batch_ms": 10.49,
-      "speedup": 28.8
+      "single_ms": 159.9,
+      "batch_ms": 3.95,
+      "speedup": 40.5
     },
     "adj_to_noun_batch": {
-      "single_ms": 290.09,
-      "batch_ms": 6.45,
-      "speedup": 45.0
+      "single_ms": 243.23,
+      "batch_ms": 4.53,
+      "speedup": 53.7
     }
   }
 }

@@ -423,6 +423,9 @@ var invariableHyphenPairs = map[string]map[string]struct{}{
 	"бой": {
 		"баба": {},
 	},
+	"вин": {
+		"код": {}, "номер": {},
+	},
 }
 
 // compoundNounPrefixes are productive Russian/international prefixes that attach directly to a
@@ -459,6 +462,13 @@ var invariableHyphenUnitLeft = map[string]struct{}{
 var invariableHyphenUnitRight = map[string]struct{}{
 	"час": {}, "метр": {}, "сила": {}, "фут": {}, "ампер": {}, "вольт": {},
 	"секунда": {}, "минута": {}, "день": {}, "год": {}, "километр": {}, "ватт": {},
+}
+
+func (l *Lemmatizer) isInvariableHyphenFirst(lLow, rLm string) bool {
+	if lLow == "вин" && l != nil && l.hasExplicitOverride("вин") {
+		return false
+	}
+	return isInvariableHyphenFirstPart(lLow, rLm)
 }
 
 func isInvariableHyphenFirstPart(lLow, rLm string) bool {
@@ -655,7 +665,7 @@ func (l *Lemmatizer) hyphenatedNounMeta(low string, ps *paradigmStore) (paradigm
 	if !rFound || rRef.flags&pfKindMask != pfKindNoun {
 		return paradigmRef{}, false
 	}
-	if strings.ContainsRune(left, '-') || isInvariableHyphenFirstPart(left, rLm) {
+	if strings.ContainsRune(left, '-') || l.isInvariableHyphenFirst(left, rLm) {
 		return rRef, true
 	}
 	lLm := l.Word(left)
@@ -691,7 +701,7 @@ func (l *Lemmatizer) inflectHyphenated(trimmed, targetCase, targetNumber string,
 	}
 	// Decide whether left part also inflects or stays invariable
 	inflectLeft := false
-	if !strings.ContainsRune(lLow, '-') && !isInvariableHyphenFirstPart(lLow, rLm) {
+	if !strings.ContainsRune(lLow, '-') && !l.isInvariableHyphenFirst(lLow, rLm) {
 		lLm := l.Word(lLow)
 		if lRef, lFound := ps.getWord(lLm); lFound && lRef.flags&pfKindMask == pfKindNoun && lRef.flags&pfFixd == 0 {
 			// If left is bare singular lemma while right is explicitly plural (e.g. "флеш-карты"), keep left invariable

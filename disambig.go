@@ -312,6 +312,12 @@ var (
 	tomYamNextForms = map[string]struct{}{
 		"ям": {}, "яма": {}, "яму": {}, "ямом": {}, "яме": {}, "ямы": {},
 	}
+	vinNextForms = map[string]struct{}{
+		"код": {}, "кода": {}, "коду": {}, "кодом": {}, "коде": {},
+		"коды": {}, "кодов": {}, "кодам": {}, "кодами": {}, "кодах": {},
+		"номер": {}, "номера": {}, "номеру": {}, "номером": {}, "номере": {},
+		"номеров": {}, "номерам": {}, "номерами": {}, "номерах": {},
+	}
 )
 
 func (l *Lemmatizer) hasExplicitOverride(wn string) bool {
@@ -328,7 +334,7 @@ func (l *Lemmatizer) hasExplicitOverride(wn string) bool {
 	return false
 }
 
-func (l *Lemmatizer) disambiguatePrepToken(raw string, idx int, prevAt func(int) (string, bool), nextTok string, nextIsLast bool) (string, bool) {
+func (l *Lemmatizer) disambiguatePrepToken(raw string, idx int, prevAt func(int) (string, bool), nextTok string, nextIsLast, nextOnlySpace bool) (string, bool) {
 	if l == nil {
 		return "", false
 	}
@@ -339,6 +345,17 @@ func (l *Lemmatizer) disambiguatePrepToken(raw string, idx int, prevAt func(int)
 		if _, isYam := tomYamNextForms[normYo(strings.ToLower(strings.Trim(nextTok, "-")))]; isYam {
 			if !l.hasExplicitOverride(wn) {
 				return "том", true
+			}
+		}
+	}
+
+	// Fixed automotive bigram "вин код" / "вин номер" (VIN identifier, not genitive plural of "вино").
+	// Requires direct horizontal whitespace between the two tokens so sentence/punctuation boundaries
+	// ("каталог вин. Код указан", "каталог вин: код", "каталог вин\nкод") preserve "вино".
+	if wn == "вин" && nextTok != "" && nextOnlySpace {
+		if _, isVin := vinNextForms[normYo(strings.ToLower(strings.Trim(nextTok, "-")))]; isVin {
+			if !l.hasExplicitOverride(wn) {
+				return "вин", true
 			}
 		}
 	}
@@ -445,19 +462,21 @@ func (l *Lemmatizer) disambiguatePrepToken(raw string, idx int, prevAt func(int)
 	return "", false
 }
 
-func (l *Lemmatizer) wordInStringsSep(toks []string, afterSep []bool, idx int) string {
+func (l *Lemmatizer) wordInStringsSepSpace(toks []string, afterSep, prevSpace []bool, idx int) string {
 	nextTok := ""
 	nextIsLast := false
+	nextOnlySpace := false
 	if idx+1 < len(toks) && (afterSep == nil || !afterSep[idx+1]) {
 		nextTok = toks[idx+1]
 		nextIsLast = idx+2 == len(toks)
+		nextOnlySpace = prevSpace == nil || prevSpace[idx+1]
 	}
 	if lm, ok := l.disambiguatePrepToken(toks[idx], idx, func(j int) (string, bool) {
 		if afterSep != nil && j+1 <= idx && afterSep[j+1] {
 			return "", false
 		}
 		return toks[j], true
-	}, nextTok, nextIsLast); ok {
+	}, nextTok, nextIsLast, nextOnlySpace); ok {
 		return lm
 	}
 	return l.Word(toks[idx])
@@ -466,9 +485,11 @@ func (l *Lemmatizer) wordInStringsSep(toks []string, afterSep []bool, idx int) s
 func (l *Lemmatizer) wordInTechTokens(toks []TechToken, idx int) string {
 	nextTok := ""
 	nextIsLast := false
+	nextOnlySpace := false
 	if idx+1 < len(toks) && !toks[idx+1].IsTech && !toks[idx+1].afterClauseSep {
 		nextTok = toks[idx+1].Text
 		nextIsLast = idx+2 == len(toks)
+		nextOnlySpace = toks[idx+1].prevGapOnlySpace || toks[idx+1].fromSplitHyphen
 	}
 	if lm, ok := l.disambiguatePrepToken(toks[idx].Text, idx, func(j int) (string, bool) {
 		if toks[j].IsTech {
@@ -478,7 +499,7 @@ func (l *Lemmatizer) wordInTechTokens(toks []TechToken, idx int) string {
 			return "", false
 		}
 		return toks[j].Text, true
-	}, nextTok, nextIsLast); ok {
+	}, nextTok, nextIsLast, nextOnlySpace); ok {
 		return lm
 	}
 	return l.Word(toks[idx].Text)

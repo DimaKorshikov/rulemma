@@ -229,6 +229,8 @@ CORE_EXTRA_WORDS: tuple[str, ...] = (
     "нововведений", "нововведениям", "нововведениями", "нововведениях",
     "подхватить", "подхватил", "подхватила", "подхватило", "подхватили",
     "подхвачу", "подхватишь", "подхватит", "подхватим", "подхватите", "подхватят",
+    # v0.8.3: frequent general-language OpenCorpora adverb from live feedback
+    "локально",
 )
 
 # v0.8.1: Base lemmas whose attested OpenCorpora DictionaryAnalyzer forms are expanded into vocab:
@@ -711,6 +713,7 @@ def smart_lemmatize(
     adj_form_to_lemmas: dict[str, set[str]],
     extra_adj_forms: dict[str, str],
     stats: Counter,
+    preserved_alt_lemmas: set[str] | None = None,
 ) -> str:
     w = word.lower()
     wn = norm_yo(w)
@@ -1096,6 +1099,31 @@ def smart_lemmatize(
             if (is_oblique_propn or is_tied_surn) and not ("Pltm" in bn.tag and bn_nf != wn):
                 stats["fix_known_propn_vs_noun"] += 1
                 return bn_nf
+
+    # 2g (v0.8.3). Tied/near-tied oblique Geox (non-Fixd) loses to a pure-dictionary common ADJF
+    # (e.g. вареной->вареный not Geox варена, карий->карий not Geox кария, хромой->хромой not Geox хрома),
+    # preserving major river/city toponym Чусовая and leaving surnames to post-pass (g2).
+    if (
+        has_pure_dict_parse(top)
+        and "Geox" in top.tag
+        and "Fixd" not in top.tag
+        and top_nf != wn
+        and top_nf != "чусовая"
+    ):
+        common_adjs = [
+            p for p in parses
+            if has_pure_dict_parse(p)
+            and p.tag.POS == "ADJF"
+            and "Poss" not in p.tag
+            and not any(g in p.tag for g in ("Name", "Surn", "Patr", "Geox", "Infr", "Arch", "Dist", "Slng"))
+            and norm_yo(p.normal_form) != top_nf
+            and p.score >= top.score * 0.85
+        ]
+        if common_adjs:
+            stats["fix_known_geox_vs_adj"] += 1
+            if preserved_alt_lemmas is not None:
+                preserved_alt_lemmas.add(top_nf)
+            return PREFER_OY_ADJS.get(norm_yo(common_adjs[0].normal_form), norm_yo(common_adjs[0].normal_form))
 
     stats["known_default"] += 1
     return top_nf
@@ -1963,6 +1991,17 @@ def build_morph_and_alt_lemmas(
             morph_map[w] = bits
             continue
 
+        # v0.8.3: Do not attach a non-pure-dictionary proper-noun tag (e.g. KnownPrefixAnalyzer
+        # surname безремнёв) to an -ой adjective whose canonical lemma was repaired to -ый.
+        if (
+            not pure_known
+            and w.endswith("ой")
+            and lm == w[:-2] + "ый"
+            and not any(p.tag.POS == "ADJF" and _parse_cand_lemma(p) == lm for p in known)
+            and all(any(g in p.tag for g in ("Name", "Surn", "Patr", "Geox")) for p in known)
+        ):
+            continue
+
         bits, alt_entry, alt_gender_entry, alt_number_entry = _encode_oc_morph_entry(w, lm, known, has_standard, yo_flags)
         if w in MODERN_EXPLICIT_ALT_CANDS:
             prim_pos = pos_code_to_name.get(bits & 0x1F, "")
@@ -2200,6 +2239,8 @@ def build_paradigms(
         "запекание", "слеживание", "полулитр",
         # v0.8.2
         "калимба",
+        # v0.8.3
+        "флис", "флисовый",
     }
     for lm in modern_noun_specs:
         cand_lemmas.add(lm)
@@ -2588,6 +2629,7 @@ def main() -> None:
     changed_samples: list[tuple[str, str, str]] = []
     clean_lemmas: dict[str, str] = {}
     extra_adj_forms: dict[str, str] = {}
+    geox_demoted_lemmas: set[str] = set()
 
     for i, w in enumerate(sorted(vocab), start=1):
         if i % 100000 == 0:
@@ -2596,7 +2638,7 @@ def main() -> None:
             new_l = overrides[w]
             stats["override"] += 1
         else:
-            new_l = smart_lemmatize(w, morph, adj_form_to_lemmas, extra_adj_forms, stats)
+            new_l = smart_lemmatize(w, morph, adj_form_to_lemmas, extra_adj_forms, stats, geox_demoted_lemmas)
             if new_l in PREFER_OY_ADJS:
                 new_l = PREFER_OY_ADJS[new_l]
                 stats["fix_prefer_oy_adj"] += 1
@@ -2986,6 +3028,44 @@ def main() -> None:
                 break
     stats["fix_adj_vs_surname"] = adj_surn_fixed
 
+    # (g2b) v0.8.3: Repair non-pure-dictionary *-ой adjective forms hijacked by pymorphy3 prefix/suffix
+    #       predictors to unattested feminine *-а nouns (флисовой->флисова, дыневой->дынева,
+    #       линзованной->линзованна, однотонной->однотонна, ободковой->ободкова, семистрельной->семистрельна,
+    #       супатной->супатна, фундуковой->фундукова, шампаневой->шампанева) or fake *-ов/-ев surnames
+    #       (безремневой->безремнев, феруловой->ферулов) when the matching *-ый lemma is attested in clean_lemmas.
+    oov_prefix_adj_oy_fixed = 0
+    for w in sorted(clean_lemmas):
+        if (
+            w in hard_protected
+            or "-" in w
+            or len(w) < 7
+            or not w.endswith(("овой", "евой", "ной", "ской", "цкой", "кой"))
+        ):
+            continue
+        stem = w[:-2]
+        lm = clean_lemmas[w]
+        is_fake_femn_a = (lm == stem + "а")
+        is_fake_surn_ov = (lm == stem and stem.endswith(("ов", "ев")))
+        if not (is_fake_femn_a or is_fake_surn_ov):
+            continue
+        cand_yy = stem + "ый"
+        if not any(clean_lemmas.get(stem + s) == cand_yy for s in ("ый", "ая", "ое", "ые", "ых", "ым", "ом")):
+            continue
+        ps_w = morph.parse(w)
+        if not ps_w or has_pure_dict_parse(ps_w[0]):
+            continue
+        if is_fake_femn_a and any(
+            has_pure_dict_parse(p)
+            and norm_yo(p.normal_form) == lm
+            and p.tag.POS == "NOUN"
+            and not any(g in p.tag for g in ("Surn", "Name", "Patr", "Geox"))
+            for p in morph.parse(lm)
+        ):
+            continue
+        clean_lemmas[w] = PREFER_OY_ADJS.get(cand_yy, cand_yy)
+        oov_prefix_adj_oy_fixed += 1
+    stats["fix_oov_prefix_adj_oy"] = oov_prefix_adj_oy_fixed
+
     # (g3) v0.6.6: Repair OOV adjectives hijacked to stressed -ой by pymorphy3 UnknownPrefixAnalyzer:
     #      1) *-овое / *-евое parsed as NOUN loct of "вой" (нюдовое->нюдовой, денимовое->денимовой,
     #         купровое->купровой, шипровое->шипровой, удовое->удовой, тафтовое->тафтовой);
@@ -3329,6 +3409,14 @@ def main() -> None:
     print(f"[build] morph={len(morph_map):,}, alt_lemmas={len(alt_map):,}, alt_genders={len(alt_gender_map):,}, alt_numbers={len(alt_number_map):,} ({time.monotonic()-t0:.1f}s)", flush=True)
 
     preserved_alt_nouns: set[str] = set()
+    if geox_demoted_lemmas:
+        alt_lemmas_present = {
+            part.split(":", 1)[0]
+            for ent in alt_map.values()
+            for part in ent.split("|")
+            if ":" in part
+        }
+        preserved_alt_nouns.update(geox_demoted_lemmas & alt_lemmas_present)
     for w in modern_lex.MODERN_OC_FORCE_FORMS:
         if clean_lemmas.get(w) not in MODERN_PRESERVE_OC_ALT_LEMMAS:
             continue

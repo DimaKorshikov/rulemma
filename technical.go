@@ -64,7 +64,10 @@ type TechToken struct {
 	Orig           string // original surface substring before lowercasing
 	IsTech         bool   // true for atomic technical tokens (decimals, dims, slash abbrs, plus tokens, contextual units)
 	IsNum          bool   // true when token carries a numeric value (int, decimal, range, dim, num_slash)
-	afterClauseSep bool
+	afterClauseSep   bool
+	prevGapOnlySpace bool
+	prevAdjacent     bool
+	fromSplitHyphen  bool
 }
 
 var (
@@ -504,7 +507,19 @@ var (
 		"кб": {}, "мб": {}, "гб": {}, "тб": {},
 		"кбит": {}, "мбит": {}, "гбит": {},
 		"бар": {}, "атм": {}, "кпа": {}, "мпа": {}, "лм": {}, "втч": {}, "квтч": {}, "ккал": {},
-		"mm": {}, "cm": {}, "kg": {}, "ml": {}, "kb": {}, "mb": {}, "gb": {}, "tb": {}, "hz": {}, "mah": {},
+		"mm": {}, "cm": {}, "kg": {}, "ml": {}, "v": {}, "w": {}, "kb": {}, "mb": {}, "gb": {}, "tb": {}, "hz": {}, "mah": {},
+	}
+
+	// Full Russian inflected forms of common measurement units (populated once in init() from unitSpecs)
+	// so CompactCodes, electricalFollowUnits, and canonKeyUnitAfterNum share one complete paradigm source.
+	fullUnitWords = map[string]struct{}{}
+
+	// Narrow allowlist of unambiguous hardware/model revision suffixes joined by CompactCodes
+	// after an integer code (>= 2 digits) or Latin alpha+digit model token ("7600 XT" -> "7600xt",
+	// "rtx 4060 ti" -> "rtx4060ti"), avoiding apparel sizes (xl/xs), brands (lg/hp), and standards (tv/hd).
+	modelCodeSuffixes = map[string]struct{}{
+		"xt": {}, "xtx": {}, "ti": {}, "gt": {}, "gtx": {}, "gs": {}, "gx": {},
+		"oc": {}, "se": {}, "fe": {}, "hx": {}, "hs": {}, "hq": {}, "kf": {}, "ks": {},
 	}
 
 	unambiguousShortUnits = map[string]struct{}{
@@ -516,6 +531,7 @@ var (
 	}
 	// Electrical units that legitimately pair with a preceding "в"/"а" measurement
 	// (e.g. "24 в 2 а", "12 в 50 вт", "12 в 7 ач"), unlike general counters ("3 в 1 шт").
+	// Full Russian inflected forms of electrical units are added from unitSpecs in init().
 	electricalFollowUnits = map[string]struct{}{
 		"а": {}, "ма": {}, "ач": {}, "мач": {}, "вт": {}, "квт": {}, "в": {},
 		"гц": {}, "ом": {}, "ком": {}, "мкф": {},
@@ -524,11 +540,44 @@ var (
 		"от": {}, "до": {},
 	}
 	// Context-canonical measurement units folded in KeyWithOptions strictly after a numeric token
-	// without an intervening clause separator ("256 gb" -> "256 гб", "1 литр" -> "1 л").
+	// without an intervening punctuation separator ("256 gb" -> "256 гб", "1 литр" -> "1 л", "16 ампер" -> "16 а").
+	// Full Russian inflected forms of литр* and ампер* are added from unitSpecs in init().
 	canonKeyUnitAfterNum = map[string]string{
 		"kb": "кб", "mb": "мб", "gb": "гб", "tb": "тб",
-		"литр": "л", "литра": "л", "литров": "л", "литру": "л",
-		"литром": "л", "литре": "л", "литрам": "л", "литрами": "л", "литрах": "л",
+	}
+	// Single-source paradigm specs for Russian measurement units populated in init().
+	unitMascHardEndings = []string{"", "а", "у", "ом", "е", "ы", "ов", "ам", "ами", "ах"}
+	unitMascTsEndings   = []string{"", "а", "у", "ем", "е", "ы", "ев", "ам", "ами", "ах"}
+	unitFemnKaEndings   = []string{"а", "и", "", "у", "ой", "ою", "е", "ам", "ами", "ах"}
+	fullUnitSpecs       = []struct {
+		stem       string
+		endings    []string
+		canon      string
+		electrical bool
+	}{
+		{"литр", unitMascHardEndings, "л", false},
+		{"миллилитр", unitMascHardEndings, "", false},
+		{"грамм", unitMascHardEndings, "", false},
+		{"килограмм", unitMascHardEndings, "", false},
+		{"миллиграмм", unitMascHardEndings, "", false},
+		{"метр", unitMascHardEndings, "", false},
+		{"сантиметр", unitMascHardEndings, "", false},
+		{"миллиметр", unitMascHardEndings, "", false},
+		{"километр", unitMascHardEndings, "", false},
+		{"ватт", unitMascHardEndings, "", true},
+		{"киловатт", unitMascHardEndings, "", true},
+		{"вольт", unitMascHardEndings, "", true},
+		{"ампер", unitMascHardEndings, "а", true},
+		{"герц", unitMascTsEndings, "", true},
+		{"килогерц", unitMascTsEndings, "", true},
+		{"мегагерц", unitMascTsEndings, "", true},
+		{"гигагерц", unitMascTsEndings, "", true},
+		{"штук", unitFemnKaEndings, "", false},
+		{"килобайт", unitMascHardEndings, "", false},
+		{"мегабайт", unitMascHardEndings, "", false},
+		{"гигабайт", unitMascHardEndings, "", false},
+		{"терабайт", unitMascHardEndings, "", false},
+		{"дюйм", unitMascHardEndings, "", false},
 	}
 	// Guards preventing space-separated "б у" from collapsing to "б/у" when "б" is the conditional
 	// particle "бы" ("если б у меня", "хотя б у него") or a letter designation ("класс б у школы").
@@ -711,7 +760,86 @@ func startsWithDigit(s string) bool {
 	return len(s) > 0 && s[0] >= '0' && s[0] <= '9'
 }
 
-// isUnitToken reports whether s is a measurement unit that may follow a number ("л", "кг", "мм", "вт", "шт", "дюйм", "в").
+func endsWithASCIIDigit(s string) bool {
+	return len(s) > 0 && s[len(s)-1] >= '0' && s[len(s)-1] <= '9'
+}
+
+// splitNInOne splits compact Cyrillic "Nв1" markers (2в1..24в1) into numeric prefix N so
+// "3в1" matches "3 в 1" when SplitNumberUnit is enabled without affecting codes like "100в1".
+func splitNInOne(tok string) (num string, ok bool) {
+	const tail = "в1"
+	if !strings.HasSuffix(tok, tail) {
+		return "", false
+	}
+	numPart := tok[:len(tok)-len(tail)]
+	if len(numPart) == 0 || len(numPart) > 2 || numPart[0] == '0' || !isAllDigits(numPart) {
+		return "", false
+	}
+	val := int(numPart[0] - '0')
+	if len(numPart) == 2 {
+		val = val*10 + int(numPart[1]-'0')
+	}
+	if val < 2 || val > 24 {
+		return "", false
+	}
+	return numPart, true
+}
+
+func isModelCodeSuffix(s string) bool {
+	_, ok := modelCodeSuffixes[s]
+	return ok
+}
+
+// isLatAlphaDigitCode reports whether s consists of 1..5 lowercase ASCII letters followed by >= 2 ASCII digits
+// (e.g. "rx7600", "rtx4060", "s24").
+func isLatAlphaDigitCode(s string) bool {
+	i := 0
+	for i < len(s) && s[i] >= 'a' && s[i] <= 'z' {
+		i++
+	}
+	if i == 0 || i > 5 || len(s)-i < 2 {
+		return false
+	}
+	for ; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func isCompactSuffixBase(it rawTechItem) bool {
+	if it.isDecimal {
+		return false
+	}
+	switch it.kind {
+	case "tech_num":
+		return len(it.norm) >= 2 && isAllDigits(it.norm)
+	case "tech":
+		return it.isCompactCode && endsWithASCIIDigit(it.norm)
+	case "word":
+		return isLatAlphaDigitCode(it.norm)
+	default:
+		return false
+	}
+}
+
+// isUnitToken reports whether s is a measurement unit that may follow a number ("л", "литров", "кг", "мм", "вт", "шт", "дюйм", "в").
+func init() {
+	for _, spec := range fullUnitSpecs {
+		for _, end := range spec.endings {
+			form := spec.stem + end
+			fullUnitWords[form] = struct{}{}
+			if spec.canon != "" {
+				canonKeyUnitAfterNum[form] = spec.canon
+			}
+			if spec.electrical {
+				electricalFollowUnits[form] = struct{}{}
+			}
+		}
+	}
+}
+
 func isUnitToken(s string) bool {
 	if _, ok := attachedUnits[s]; ok {
 		return true
@@ -722,20 +850,31 @@ func isUnitToken(s string) bool {
 	if _, ok := ambiguousShortUnits[s]; ok {
 		return true
 	}
+	if _, ok := fullUnitWords[s]; ok {
+		return true
+	}
 	switch s {
-	case "шт", "дюйм", "дюйма", "дюймов", "л.с.", "кв.м", "куб.м", "об/мин", "км/ч":
+	case "шт", "л.с.", "кв.м", "куб.м", "об/мин", "км/ч":
 		return true
 	}
 	return false
 }
 
+func unitBoundToPrev(it rawTechItem) bool {
+	return !it.afterClauseSep && (it.prevGapOnlySpace || it.prevAdjacent)
+}
+
 type rawTechItem struct {
-	norm      string
-	orig      string
+	norm             string
+	orig             string
 	kind             string // "tech", "tech_num", "word"
 	isDecimal        bool
+	isCompactCode    bool
+	forceNonUnit     bool
 	afterClauseSep   bool
 	prevGapOnlySpace bool
+	prevAdjacent     bool
+	fromSplitHyphen  bool
 }
 
 // TokenizeTechnical splits text into tokens preserving technical e-commerce tokens:
@@ -789,6 +928,7 @@ func TokenizeTechnical(text string, opts TokenizerOptions) []TechToken {
 		}
 		clauseSep := pendingClauseSep
 		prevSpace := hasPrevTok && gapLen > 0 && gapOnlySpace
+		prevAdj := hasPrevTok && gapLen == 0
 		pendingClauseSep = false
 		gapLen = 0
 		gapOnlySpace = false
@@ -1074,20 +1214,29 @@ func TokenizeTechnical(text string, opts TokenizerOptions) []TechToken {
 		low := normYo(strings.ToLower(sub))
 		i += len(sub)
 
-		// Optional SplitNumberUnit ("5мм" -> "5", "мм"; "12в" -> "12", "в")
+		// Optional SplitNumberUnit ("5мм" -> "5", "мм"; "12в" -> "12", "в"; "3в1" -> "3", "в", "1")
 		if opts.SplitNumberUnit && !strings.ContainsRune(low, '-') {
 			if numPart, unitPart, ok := splitNumUnit(low); ok {
-				raw = append(raw, rawTechItem{norm: numPart, orig: sub[:len(numPart)], kind: "tech_num", isDecimal: strings.ContainsRune(numPart, '.'), afterClauseSep: clauseSep, prevGapOnlySpace: prevSpace})
-				raw = append(raw, rawTechItem{norm: unitPart, orig: sub[len(numPart):], kind: "tech"})
+				raw = append(raw, rawTechItem{norm: numPart, orig: sub[:len(numPart)], kind: "tech_num", isDecimal: strings.ContainsRune(numPart, '.'), afterClauseSep: clauseSep, prevGapOnlySpace: prevSpace, prevAdjacent: prevAdj})
+				raw = append(raw, rawTechItem{norm: unitPart, orig: sub[len(numPart):], kind: "tech", prevAdjacent: true})
+				continue
+			}
+			if numPart, ok := splitNInOne(low); ok {
+				_, vsz := utf8.DecodeRuneInString(sub[len(numPart):])
+				raw = append(raw, rawTechItem{norm: numPart, orig: sub[:len(numPart)], kind: "tech_num", afterClauseSep: clauseSep, prevGapOnlySpace: prevSpace, prevAdjacent: prevAdj})
+				raw = append(raw, rawTechItem{norm: "в", orig: sub[len(numPart) : len(numPart)+vsz], kind: "word", forceNonUnit: true, prevAdjacent: true})
+				raw = append(raw, rawTechItem{norm: "1", orig: sub[len(numPart)+vsz:], kind: "tech_num", prevAdjacent: true})
 				continue
 			}
 		}
 
-		// Optional CompactCodes for hyphenated model codes ("p-6000" -> "p6000", "мб-23" -> "мб23")
+		// Optional CompactCodes for hyphenated model codes ("p-6000" -> "p6000", "мб-23" -> "мб23", "7600-xt" -> "7600xt", "rx-7600-xt" -> "rx7600xt")
 		if opts.CompactCodes && strings.ContainsRune(low, '-') {
 			parts := strings.Split(low, "-")
-			if len(parts) == 2 && isModelCodePrefix(parts[0]) && startsWithDigit(parts[1]) {
-				raw = append(raw, rawTechItem{norm: parts[0] + parts[1], orig: sub, kind: "tech", afterClauseSep: clauseSep, prevGapOnlySpace: prevSpace})
+			if (len(parts) == 2 && (isModelCodePrefix(parts[0]) && startsWithDigit(parts[1]) ||
+				((len(parts[0]) >= 2 && isAllDigits(parts[0])) || isLatAlphaDigitCode(parts[0])) && isModelCodeSuffix(parts[1]))) ||
+				(len(parts) == 3 && isModelCodePrefix(parts[0]) && len(parts[1]) >= 2 && isAllDigits(parts[1]) && isModelCodeSuffix(parts[2])) {
+				raw = append(raw, rawTechItem{norm: strings.Join(parts, ""), orig: sub, kind: "tech", isCompactCode: true, afterClauseSep: clauseSep, prevGapOnlySpace: prevSpace})
 				continue
 			}
 		}
@@ -1119,6 +1268,7 @@ func TokenizeTechnical(text string, opts TokenizerOptions) []TechToken {
 						kind:             "word",
 						afterClauseSep:   firstPart && clauseSep,
 						prevGapOnlySpace: firstPart && prevSpace,
+						fromSplitHyphen:  !firstPart,
 					})
 					firstPart = false
 				}
@@ -1129,7 +1279,7 @@ func TokenizeTechnical(text string, opts TokenizerOptions) []TechToken {
 		if isAllDigits(low) {
 			raw = append(raw, rawTechItem{norm: low, orig: sub, kind: "tech_num", afterClauseSep: clauseSep, prevGapOnlySpace: prevSpace})
 		} else {
-			raw = append(raw, rawTechItem{norm: low, orig: sub, kind: "word", afterClauseSep: clauseSep, prevGapOnlySpace: prevSpace})
+			raw = append(raw, rawTechItem{norm: low, orig: sub, kind: "word", afterClauseSep: clauseSep, prevGapOnlySpace: prevSpace, prevAdjacent: prevAdj})
 		}
 	}
 
@@ -1199,7 +1349,7 @@ func TokenizeTechnical(text string, opts TokenizerOptions) []TechToken {
 		if pos+1 >= len(raw) {
 			return false
 		}
-		if raw[pos].afterClauseSep || raw[pos+1].afterClauseSep {
+		if raw[pos].afterClauseSep || raw[pos+1].afterClauseSep || !raw[pos].prevGapOnlySpace || !raw[pos+1].prevGapOnlySpace {
 			return false
 		}
 		if raw[pos].kind != "word" || utf8.RuneCountInString(raw[pos].norm) != 1 || !isModelCodePrefix(raw[pos].norm) {
@@ -1210,16 +1360,14 @@ func TokenizeTechnical(text string, opts TokenizerOptions) []TechToken {
 		}
 		if pos+2 < len(raw) {
 			nxt := raw[pos+2]
-			if !nxt.afterClauseSep {
-				if isUnitToken(nxt.norm) {
-					return false
-				}
-				// If the second number is immediately followed by a regular word ("2 фильтра", "2 жилы",
-				// "2 белых жилы"), treat it as a counted noun phrase rather than a series modifier,
-				// unless that word itself opens another chained model-code segment ("ел 12 м 15 к 3").
-				if nxt.kind == "word" && !startsWithDigit(nxt.norm) && !startsNextModelCode(pos+2) {
-					return false
-				}
+			if unitBoundToPrev(nxt) && isUnitToken(nxt.norm) {
+				return false
+			}
+			// If the second number is immediately followed by a regular word ("2 фильтра", "2 жилы",
+			// "2 белых жилы"), treat it as a counted noun phrase rather than a series modifier,
+			// unless that word itself opens another chained model-code segment ("ел 12 м 15 к 3").
+			if !nxt.afterClauseSep && nxt.prevGapOnlySpace && nxt.kind == "word" && !startsWithDigit(nxt.norm) && !startsNextModelCode(pos+2) {
+				return false
 			}
 		}
 		return true
@@ -1230,16 +1378,19 @@ func TokenizeTechnical(text string, opts TokenizerOptions) []TechToken {
 			// A unit token already serving an unmerged numeric quantity on the left ("5 л", "12 м")
 			// cannot be hijacked as a model-code prefix for a following number ("2 фильтра", "2 жилы").
 			attachedUnit := len(merged) > 0 && merged[len(merged)-1].kind == "tech_num" &&
-				!raw[k].afterClauseSep && isUnitToken(raw[k].norm)
-			if !attachedUnit && k+1 < len(raw) && !raw[k+1].afterClauseSep && raw[k].kind == "word" && isModelCodePrefix(raw[k].norm) &&
-				(raw[k+1].kind == "tech_num" || (raw[k+1].kind == "word" && startsWithDigit(raw[k+1].norm))) &&
+				unitBoundToPrev(raw[k]) && isUnitToken(raw[k].norm)
+			if !attachedUnit && k+1 < len(raw) && !raw[k+1].afterClauseSep && raw[k+1].prevGapOnlySpace && raw[k].kind == "word" && isModelCodePrefix(raw[k].norm) &&
+				(raw[k+1].kind == "tech_num" ||
+					(raw[k+1].kind == "word" && startsWithDigit(raw[k+1].norm)) ||
+					(raw[k+1].kind == "tech" && raw[k+1].isCompactCode && startsWithDigit(raw[k+1].norm))) &&
 				!raw[k+1].isDecimal &&
-				!(k+2 < len(raw) && !raw[k+2].afterClauseSep && isUnitToken(raw[k+2].norm) &&
+				!(k+2 < len(raw) && unitBoundToPrev(raw[k+2]) && isUnitToken(raw[k+2].norm) &&
 					!(utf8.RuneCountInString(raw[k].norm) <= 3 && startsNextModelCode(k+2))) {
 				merged = append(merged, rawTechItem{
 					norm:             raw[k].norm + raw[k+1].norm,
 					orig:             raw[k].orig + " " + raw[k+1].orig,
 					kind:             "tech",
+					isCompactCode:    true,
 					afterClauseSep:   raw[k].afterClauseSep,
 					prevGapOnlySpace: raw[k].prevGapOnlySpace,
 				})
@@ -1247,6 +1398,24 @@ func TokenizeTechnical(text string, opts TokenizerOptions) []TechToken {
 				continue
 			}
 			merged = append(merged, raw[k])
+		}
+		// Attach trailing unambiguous hardware revision suffixes ("7600 xt" -> "7600xt", "rtx 4060 ti" -> "rtx4060ti").
+		// Suffixes that already opened a following code ("7600 xt 500" -> "7600", "xt500") have kind "tech" and stay separate.
+		if len(merged) >= 2 {
+			withSuffix := make([]rawTechItem, 0, len(merged))
+			for _, it := range merged {
+				if len(withSuffix) > 0 && it.kind == "word" && !it.afterClauseSep && it.prevGapOnlySpace &&
+					isModelCodeSuffix(it.norm) && isCompactSuffixBase(withSuffix[len(withSuffix)-1]) {
+					prev := &withSuffix[len(withSuffix)-1]
+					prev.norm += it.norm
+					prev.orig += " " + it.orig
+					prev.kind = "tech"
+					prev.isCompactCode = true
+					continue
+				}
+				withSuffix = append(withSuffix, it)
+			}
+			merged = withSuffix
 		}
 		raw = merged
 	}
@@ -1276,7 +1445,7 @@ func TokenizeTechnical(text string, opts TokenizerOptions) []TechToken {
 	}
 	for idx := len(raw) - 1; idx >= 0; idx-- {
 		it := raw[idx]
-		if it.kind != "word" || idx == 0 || raw[idx-1].kind != "tech_num" {
+		if it.kind != "word" || it.forceNonUnit || idx == 0 || raw[idx-1].kind != "tech_num" {
 			continue
 		}
 		if _, isAmb := ambiguousShortUnits[it.norm]; !isAmb {
@@ -1304,7 +1473,7 @@ func TokenizeTechnical(text string, opts TokenizerOptions) []TechToken {
 	out := make([]TechToken, 0, len(raw))
 	for idx, it := range raw {
 		if it.kind == "tech" || it.kind == "tech_num" {
-			out = append(out, TechToken{Text: it.norm, Orig: it.orig, IsTech: true, IsNum: it.kind == "tech_num", afterClauseSep: it.afterClauseSep})
+			out = append(out, TechToken{Text: it.norm, Orig: it.orig, IsTech: true, IsNum: it.kind == "tech_num", afterClauseSep: it.afterClauseSep, prevGapOnlySpace: it.prevGapOnlySpace, prevAdjacent: it.prevAdjacent})
 			continue
 		}
 
@@ -1318,19 +1487,19 @@ func TokenizeTechnical(text string, opts TokenizerOptions) []TechToken {
 
 		// Range boundary preposition before number ("до 50 см" != "от 50 см" != "50 см")
 		if _, isBound := boundPrepositions[it.norm]; isBound && nxt != nil && nxt.kind == "tech_num" && !nxt.afterClauseSep {
-			out = append(out, TechToken{Text: it.norm, Orig: it.orig, IsTech: true, afterClauseSep: it.afterClauseSep})
+			out = append(out, TechToken{Text: it.norm, Orig: it.orig, IsTech: true, afterClauseSep: it.afterClauseSep, prevGapOnlySpace: it.prevGapOnlySpace})
 			continue
 		}
 
 		// Unambiguous units after number ("5 л", "100 г", "2 м", "48 вт", "7 ач")
 		if _, isU := unambiguousShortUnits[it.norm]; isU && !it.afterClauseSep && prev != nil && prev.kind == "tech_num" {
-			out = append(out, TechToken{Text: it.norm, Orig: it.orig, IsTech: true, afterClauseSep: it.afterClauseSep})
+			out = append(out, TechToken{Text: it.norm, Orig: it.orig, IsTech: true, afterClauseSep: it.afterClauseSep, prevGapOnlySpace: it.prevGapOnlySpace})
 			continue
 		}
 
 		// Ambiguous short units "в"/"а"/"об" after number (classified above in O(n) right-to-left pass).
 		if _, isAmb := ambiguousShortUnits[it.norm]; isAmb && prev != nil && prev.kind == "tech_num" {
-			out = append(out, TechToken{Text: it.norm, Orig: it.orig, IsTech: ambUnit[idx], afterClauseSep: it.afterClauseSep})
+			out = append(out, TechToken{Text: it.norm, Orig: it.orig, IsTech: ambUnit[idx], afterClauseSep: it.afterClauseSep, prevGapOnlySpace: it.prevGapOnlySpace})
 			continue
 		}
 
@@ -1371,12 +1540,12 @@ func TokenizeTechnical(text string, opts TokenizerOptions) []TechToken {
 						}
 					}
 				}
-				out = append(out, TechToken{Text: tokText, Orig: it.orig, IsTech: true, afterClauseSep: it.afterClauseSep})
+				out = append(out, TechToken{Text: tokText, Orig: it.orig, IsTech: true, afterClauseSep: it.afterClauseSep, prevGapOnlySpace: it.prevGapOnlySpace})
 				continue
 			}
 		}
 
-		out = append(out, TechToken{Text: it.norm, Orig: it.orig, IsTech: false, afterClauseSep: it.afterClauseSep})
+		out = append(out, TechToken{Text: it.norm, Orig: it.orig, IsTech: false, afterClauseSep: it.afterClauseSep, prevGapOnlySpace: it.prevGapOnlySpace, prevAdjacent: it.prevAdjacent, fromSplitHyphen: it.fromSplitHyphen})
 	}
 	return out
 }
@@ -1497,10 +1666,10 @@ func (l *Lemmatizer) LemmatizeAllWithOptions(text string, opts KeyOptions) (lemT
 	}
 	toks, useTech := l.resolveTechTokens(text, opts)
 	if !useTech {
-		plain, seps := tokenizeWithSep(text)
+		plain, seps, spaces := tokenizeWithSepAndSpace(text)
 		toks = make([]TechToken, len(plain))
 		for i, t := range plain {
-			toks[i] = TechToken{Text: t, Orig: t, afterClauseSep: seps != nil && seps[i]}
+			toks[i] = TechToken{Text: t, Orig: t, afterClauseSep: seps != nil && seps[i], prevGapOnlySpace: spaces == nil || spaces[i]}
 		}
 	}
 	if len(toks) == 0 {
@@ -1545,10 +1714,10 @@ func (l *Lemmatizer) KeyWithOptions(text string, opts KeyOptions) string {
 	}
 
 	if !useTech {
-		plain, seps := tokenizeWithSep(text)
+		plain, seps, spaces := tokenizeWithSepAndSpace(text)
 		toks = make([]TechToken, len(plain))
 		for i, t := range plain {
-			toks[i] = TechToken{Text: t, Orig: t, afterClauseSep: seps != nil && seps[i]}
+			toks[i] = TechToken{Text: t, Orig: t, afterClauseSep: seps != nil && seps[i], prevGapOnlySpace: spaces == nil || spaces[i]}
 		}
 	}
 	if len(toks) == 0 {
@@ -1583,9 +1752,10 @@ func (l *Lemmatizer) keyFromTokens(toks []TechToken, opts KeyOptions, stop map[s
 			continue
 		}
 
-		// Symmetric post-number unit folding (covers both attached IsTech "256gb" and spaced "256 GB" / "2 литра").
+		// Symmetric post-number unit folding (covers attached IsTech "256gb", decimal-attached "16.5gb",
+		// and horizontally spaced "256 GB" / "2 литра" / "16 ампер", never crossing "." or "/").
 		// Evaluates KeepWords across raw form, lemma, and canonical unit before StopWords.
-		if i > 0 && toks[i-1].IsNum && !tk.afterClauseSep {
+		if i > 0 && toks[i-1].IsNum && !tk.afterClauseSep && (tk.prevGapOnlySpace || tk.prevAdjacent) {
 			if canon, ok := canonKeyUnitAfterNum[t]; ok {
 				lmUnit := t
 				if !tk.IsTech {
@@ -1610,7 +1780,14 @@ func (l *Lemmatizer) keyFromTokens(toks []TechToken, opts KeyOptions, stop map[s
 				default:
 					_, stopRawU := stop[t]
 					_, stopLmU := stop[lmUnit]
+					_, isAmbUnit := ambiguousShortUnits[canon]
 					_, stopCanonU := stop[canon]
+					if isAmbUnit {
+						// Match tk.IsTech semantics for ambiguous short units ("16 А" is never dropped by
+						// the conjunction "а" in Default/General/Ecommerce stop-word sets); callers can still
+						// suppress folding via StopWords on the full word/lemma ("ампер").
+						stopCanonU = false
+					}
 					if !stopRawU && !stopLmU && !stopCanonU {
 						emitUnit = canon
 					}

@@ -66,11 +66,14 @@ func (l *Lemmatizer) inferMorphFull(word string) (uint32, string, []Candidate, b
 	if bits, ok := inferUnambigVerb(w); ok {
 		return bits, "", nil, true
 	}
-	if bits, ok := l.inferFromCompoundTail(w); ok {
+	skipNounTail := (src == SourceDict || src == SourceOverride) && strings.HasSuffix(w, "ой") && strings.TrimSuffix(w, "ой")+"ый" == lemma
+	if bits, ok := l.inferFromCompoundTail(w, skipNounTail); ok {
 		return bits, "", nil, true
 	}
 	if bits, ok := l.inferFromProductive(word, w); ok {
-		return bits, "", nil, true
+		if !(skipNounTail && (bits&morphPOSMask) == 1) {
+			return bits, "", nil, true
+		}
 	}
 	return 0, "", nil, false
 }
@@ -244,7 +247,7 @@ func (l *Lemmatizer) inferFromHyphenNoun(w string) (uint32, bool) {
 	}
 	const yoBitMask = morphFlagHasYo | morphFlagYoAmbig
 	rLm := l.Word(right)
-	if isPureCyrillicWord(left) && !isInvariableHyphenFirstPart(left, rLm) {
+	if isPureCyrillicWord(left) && !l.isInvariableHyphenFirst(left, rLm) {
 		if lBits, hasL := l.lookupMorphBits(left); hasL && (lBits&morphPOSMask) == 1 && (lBits&morphFlagFixd) == 0 {
 			rNum := int((rBits & morphNumberMask) >> morphNumberShift)
 			if !(left == l.Word(left) && rNum == 2) {
@@ -341,45 +344,47 @@ func (l *Lemmatizer) inferSuperlativeAdj(w string) (uint32, bool) {
 	return 0, false
 }
 
-func (l *Lemmatizer) inferFromCompoundTail(w string) (uint32, bool) {
+func (l *Lemmatizer) inferFromCompoundTail(w string, skipNounTail bool) (uint32, bool) {
 	// For two-part hyphenated Russian nouns ("маркер-краска", "нож-шинковка", "кресло-качалка", "мини-метла"),
 	// follow standard Russian compound-noun head gender rules instead of blindly taking the right tail:
 	// invariable prefixes ("тв-антенна", "мини-юбка", "фитнес-браслет") inherit from the right noun,
 	// while two declinable nouns ("маркер-краска", "нож-шинковка") inherit gender from the left head noun.
 	const yoBitMask = morphFlagHasYo | morphFlagYoAmbig
-	if left, right, ok := splitTwoPartHyphenNoun(w); ok {
-		rBits, hasR := l.lookupMorphBits(right)
-		if hasR && (rBits&morphPOSMask) == 1 { // right is NOUN
-			rLm := l.Word(right)
-			if !isInvariableHyphenFirstPart(left, rLm) {
-				if lBits, hasL := l.lookupMorphBits(left); hasL && (lBits&morphPOSMask) == 1 && (lBits&morphFlagFixd) == 0 {
-					// If left is frozen singular before an explicitly plural right noun ("флеш-карты"), keep right.
-					rNum := int((rBits & morphNumberMask) >> morphNumberShift)
-					if !(left == l.Word(left) && rNum == 2) {
-						return lBits &^ yoBitMask, true
+	if !skipNounTail {
+		if left, right, ok := splitTwoPartHyphenNoun(w); ok {
+			rBits, hasR := l.lookupMorphBits(right)
+			if hasR && (rBits&morphPOSMask) == 1 { // right is NOUN
+				rLm := l.Word(right)
+				if !l.isInvariableHyphenFirst(left, rLm) {
+					if lBits, hasL := l.lookupMorphBits(left); hasL && (lBits&morphPOSMask) == 1 && (lBits&morphFlagFixd) == 0 {
+						// If left is frozen singular before an explicitly plural right noun ("флеш-карты"), keep right.
+						rNum := int((rBits & morphNumberMask) >> morphNumberShift)
+						if !(left == l.Word(left) && rNum == 2) {
+							return lBits &^ yoBitMask, true
+						}
+					}
+				}
+				return rBits &^ yoBitMask, true
+			}
+		}
+		if ps := l.getParadigmStore(); ps != nil && ps.words.Len() > 0 {
+			if pref, tail, _, ok := l.splitCompoundPrefixNoun(w, ps); ok {
+				if !(pref == "со" && looksLikePastFemVerb(w)) {
+					if bits, okM := l.lookupMorphBits(tail); okM && (bits&morphPOSMask) == 1 {
+						return bits &^ yoBitMask, true
+					}
+					if bits, okP := l.inferFromParadigm(tail, l.Word(tail)); okP && (bits&morphPOSMask) == 1 {
+						return bits &^ yoBitMask, true
 					}
 				}
 			}
-			return rBits &^ yoBitMask, true
-		}
-	}
-	if ps := l.getParadigmStore(); ps != nil && ps.words.Len() > 0 {
-		if pref, tail, _, ok := l.splitCompoundPrefixNoun(w, ps); ok {
-			if !(pref == "со" && looksLikePastFemVerb(w)) {
+			if _, tail, _, ok := l.splitInterfixCompoundNoun(w, ps); ok {
 				if bits, okM := l.lookupMorphBits(tail); okM && (bits&morphPOSMask) == 1 {
 					return bits &^ yoBitMask, true
 				}
-				if bits, okP := l.inferFromParadigm(tail, l.Word(tail)); okP {
+				if bits, okP := l.inferFromParadigm(tail, l.Word(tail)); okP && (bits&morphPOSMask) == 1 {
 					return bits &^ yoBitMask, true
 				}
-			}
-		}
-		if _, tail, _, ok := l.splitInterfixCompoundNoun(w, ps); ok {
-			if bits, okM := l.lookupMorphBits(tail); okM && (bits&morphPOSMask) == 1 {
-				return bits &^ yoBitMask, true
-			}
-			if bits, okP := l.inferFromParadigm(tail, l.Word(tail)); okP {
-				return bits &^ yoBitMask, true
 			}
 		}
 	}
@@ -397,6 +402,9 @@ func (l *Lemmatizer) inferFromCompoundTail(w string) (uint32, bool) {
 	found := false
 	l.walkMorphTails(w, 2, 5, func(bits uint32) bool {
 		pos := bits & morphPOSMask
+		if pos == 1 && skipNounTail {
+			return false
+		}
 		if pos == 1 && dictFemnEnd && ((bits&morphGenderMask)>>morphGenderShift) == 1 {
 			return false
 		}

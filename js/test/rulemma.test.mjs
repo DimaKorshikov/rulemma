@@ -1076,3 +1076,31 @@ test("v0.8.2 feedback fixes, feminine plurals, PRTS completion and interfix guar
     lem.close();
   }
 });
+
+test("v0.8.3 feedback fixes: флисовой/локально, вин код bigram and technical keys", async () => {
+  const lem = await createRuLemma();
+  try {
+    assert.equal(lem.lemmatize("средства для ухода за флисовой одеждой"), "средство для уход за флисовый одежда");
+    assert.equal(lem.word("флисовой"), "флисовый");
+    assert.equal(lem.word("вареной"), "вареный");
+    assert.equal(lem.word("однотонной"), "однотонный");
+    assert.equal(lem.analyze("локально").pos, "ADVB");
+    assert.equal(lem.lemmatize("подобрать краску для автомобиля по вин коду"), "подобрать краска для автомобиль по вин код");
+    assert.equal(lem.lemmatize("подбор по вин-коду"), "подбор по вин-код");
+    assert.equal(lem.lemmatize("магазин вин"), "магазин вино");
+    assert.equal(lem.lemmatize("красных вин, код 123"), "красный вино код 123");
+    const opts = { semantic: false, profile: "technical", compactCodes: true, normalizeHomoglyphs: true };
+    assert.equal(lem.key("Водонагреватели DEXP 80 литров", opts), "80 dexp водонагреватель л");
+    assert.equal(lem.key("Водонагреватель DEXP 80 л", opts), "80 dexp водонагреватель л");
+    assert.equal(lem.key("Розетка 16 ампер", opts), "16 а розетка");
+    assert.equal(lem.key("Розетки 16 А", opts), "16 а розетка");
+    assert.equal(lem.key("Аккумуляторные болгарки 21V", opts), "21 v аккумуляторный болгарка");
+    assert.equal(lem.key("Болгарка аккумуляторная 21 V", opts), "21 v аккумуляторный болгарка");
+    assert.equal(lem.key("Стульчики для кормления 3в1", opts), "1 3 кормление стульчик");
+    assert.equal(lem.key("Стульчик 3 в 1 для кормления", opts), "1 3 кормление стульчик");
+    assert.equal(lem.key("7600XT видеокарта", opts), "7600xt видеокарта");
+    assert.equal(lem.key("Видеокарты 7600 XT", opts), "7600xt видеокарта");
+  } finally {
+    lem.close();
+  }
+});
