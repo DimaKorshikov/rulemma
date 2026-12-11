@@ -1104,3 +1104,32 @@ test("v0.8.3 feedback fixes: флисовой/локально, вин код bi
     lem.close();
   }
 });
+
+test("v0.8.4 feedback fixes: non-idempotent neuter adjectives, основной, третьему/третьими and прогоняет", async () => {
+  const lem = await createRuLemma();
+  try {
+    assert.equal(lem.lemmatize("подушки кузова уаз буханка старого образца"), "подушка кузов уаз буханка старый образец");
+    assert.equal(lem.lemmatize("срок годности пластыря кордового холодного"), "срок годность пластырь кордовый холодный");
+    assert.equal(lem.word("горячего"), "горячий");
+    assert.equal(lem.word("наружного"), "наружный");
+    assert.equal(lem.word("прошлого"), "прошлый");
+    assert.equal(lem.word("основном"), "основной");
+    assert.equal(lem.word("основная"), "основной");
+    assert.equal(lem.word("аргановым"), "аргановый");
+    assert.equal(lem.word("тефлоновым"), "тефлоновый");
+    assert.equal(lem.word("мороженого"), "мороженое");
+    assert.equal(lem.word("животного"), "животное");
+    assert.equal(lem.word("отрадном"), "отрадное");
+    assert.equal(lem.word("раменском"), "раменское");
+    const third = lem.analyze("третьему");
+    assert.equal(third.lemma, "третий");
+    assert.equal(third.pos, "ADJF");
+    assert.equal(third.in_vocab, true);
+    const run = lem.analyze("прогоняет");
+    assert.equal(run.lemma, "прогонять");
+    assert.equal(run.pos, "VERB");
+    assert.equal(run.in_vocab, true);
+  } finally {
+    lem.close();
+  }
+});

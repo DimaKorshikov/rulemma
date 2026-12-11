@@ -36,7 +36,7 @@ class TestRuLemmaPython(unittest.TestCase):
 
     def test_backend_version_and_abi(self) -> None:
         self.assertEqual(self.lem.backend, "native")
-        self.assertEqual(__version__, "0.8.3")
+        self.assertEqual(__version__, "0.8.4")
         self.assertEqual(self.lem.abi_version, 1)
         self.assertEqual(self.lem.library_version, __version__)
         st = self.lem.stats()
@@ -1015,8 +1015,8 @@ class TestRuLemmaPython(unittest.TestCase):
             require_manifest=True,
         ) as strict_lem:
             vi = strict_lem.version_info()
-            self.assertEqual(vi["package_version"], "0.8.3")
-            self.assertEqual(vi["library_version"], "0.8.3")
+            self.assertEqual(vi["package_version"], "0.8.4")
+            self.assertEqual(vi["library_version"], "0.8.4")
             self.assertEqual(vi["abi_version"], 1)
             self.assertEqual(len(vi["dict_sha256"]), 64)
             self.assertEqual(len(vi["overrides_sha256"]), 64)
@@ -1139,7 +1139,7 @@ class TestRuLemmaPython(unittest.TestCase):
         # P1-4: CLI fallback parity for version validation and arbitrary-option fingerprint()
         with RuLemma(prefer_native=False, min_version="0.5.0", strict_version=True, min_dict_version="2026.12.1") as cli_lem:
             self.assertEqual(cli_lem.backend, "cli")
-            self.assertEqual(cli_lem.library_version, "0.8.3")
+            self.assertEqual(cli_lem.library_version, "0.8.4")
             self.assertEqual(cli_lem.version_info()["dict_sha256"], self.lem.version_info()["dict_sha256"])
             self.assertEqual(cli_lem.version_info()["overrides_sha256"], self.lem.version_info()["overrides_sha256"])
             self.assertEqual(cli_lem.fingerprint(), self.lem.fingerprint())
@@ -2246,6 +2246,76 @@ class TestRuLemmaPython(unittest.TestCase):
         ):
             self.assertEqual(self.lem.key(a, **opts), want, a)
             self.assertEqual(self.lem.key(b, **opts), want, b)
+
+    def test_v084_neut_adj_idempotency_and_core_lexicon(self) -> None:
+        self.assertEqual(
+            self.lem.lemmatize("подушки кузова уаз буханка старого образца"),
+            "подушка кузов уаз буханка старый образец",
+        )
+        self.assertEqual(
+            self.lem.lemmatize("срок годности пластыря кордового холодного"),
+            "срок годность пластырь кордовый холодный",
+        )
+        for w, want, alt in (
+            ("старого", "старый", "старое"),
+            ("холодного", "холодный", "холодное"),
+            ("основном", "основной", "основное"),
+        ):
+            an = self.lem.analyze(w)
+            self.assertEqual((an["lemma"], an["pos"], an["known"], an["in_vocab"]), (want, "ADJF", True, True), w)
+            self.assertTrue(any(c["lemma"] == alt for c in an.get("candidates", [])), (w, an))
+            self.assertEqual(self.lem.word(want), want, w)
+        for w, want in (
+            ("горячего", "горячий"),
+            ("наружного", "наружный"),
+            ("прошлого", "прошлый"),
+            ("прочего", "прочий"),
+            ("прошедшем", "прошедший"),
+            ("сладкого", "сладкий"),
+            ("среднего", "средний"),
+            ("частного", "частный"),
+            ("чужого", "чужой"),
+            ("аргановым", "аргановый"),
+            ("тефлоновым", "тефлоновый"),
+            ("основная", "основной"),
+            ("основный", "основной"),
+            ("основного", "основной"),
+            ("мороженого", "мороженое"),
+            ("пирожного", "пирожное"),
+            ("животного", "животное"),
+            ("насекомого", "насекомое"),
+            ("шампанского", "шампанское"),
+            ("спиртного", "спиртное"),
+            ("будущего", "будущее"),
+            ("целого", "целое"),
+            ("отрадном", "отрадное"),
+            ("раменском", "раменское"),
+        ):
+            self.assertEqual(self.lem.word(w), want, w)
+        an_mal = self.lem.analyze("малого")
+        self.assertEqual((an_mal["lemma"], an_mal["pos"]), ("малый", "ADJF"))
+        mal_cands = {(c["lemma"], c["pos"]) for c in an_mal.get("candidates", [])}
+        self.assertTrue({("малый", "NOUN"), ("малое", "NOUN")}.issubset(mal_cands), an_mal)
+        an_osn = self.lem.analyze("основный")
+        self.assertEqual((an_osn["lemma"], an_osn["pos"], an_osn["source"], an_osn["in_vocab"]), ("основной", "ADJF", "dict", True))
+        self.assertEqual(self.lem.inflect("основная", "datv", "sing", lemma="основный"), ("основной", True))
+        for w in ("третьему", "третьими"):
+            an = self.lem.analyze(w)
+            self.assertEqual(
+                (an["lemma"], an["pos"], an["source"], an["known"], an["in_vocab"]),
+                ("третий", "ADJF", "dict", True, True),
+                w,
+            )
+        for w in (
+            "прогоняю", "прогоняешь", "прогоняет", "прогоняем", "прогоняете", "прогоняют",
+            "прогонял", "прогоняла", "прогоняло", "прогоняли",
+        ):
+            an = self.lem.analyze(w)
+            self.assertEqual(
+                (an["lemma"], an["pos"], an["source"], an["known"], an["in_vocab"]),
+                ("прогонять", "VERB", "dict", True, True),
+                w,
+            )
 
     def test_batch_and_latency(self) -> None:
         batch = ["зимние кроссовки найк", "кроссовки на зиму найк", "спрей от комаров детский", "кофемашина хуавей"] * 2500

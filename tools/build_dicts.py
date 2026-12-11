@@ -111,6 +111,7 @@ PREFER_OY_ADJS: dict[str, str] = {
     "козловый": "козловой",
     "дневный": "дневной",
     "губный": "губной",
+    "основный": "основной",
 }
 
 # Common Russian base lemmas missing from raw product-only dumps so dictionary-verified
@@ -231,6 +232,10 @@ CORE_EXTRA_WORDS: tuple[str, ...] = (
     "подхвачу", "подхватишь", "подхватит", "подхватим", "подхватите", "подхватят",
     # v0.8.3: frequent general-language OpenCorpora adverb from live feedback
     "локально",
+    # v0.8.4: missing soft-stem forms of ordinal третий, core verb прогонять, and основной variant основный
+    "третьему", "третьими",
+    "прогонять", "прогоняю", "прогоняешь", "прогоняем", "прогоняете",
+    "основный",
 )
 
 # v0.8.1: Base lemmas whose attested OpenCorpora DictionaryAnalyzer forms are expanded into vocab:
@@ -1502,20 +1507,28 @@ def _encode_oc_morph_entry(
     known,
     has_standard: bool,
     yo_flags: int,
+    preferred_pos: tuple[str, ...] | None = None,
 ) -> tuple[int, str | None, str | None, str | None]:
     """Encode a single OpenCorpora-attested wordform into uint32 morph bits, optional alt_lemmas entry, #G genders, and #N numbers."""
     # Choose primary parse consistent with rulemma's canonical lemma lm
-    # (prefer declinable common noun over Abbr/Fixd homonym such as бак=БАК, мак=МАК, воз=ВОЗ).
+    # (respecting preferred_pos when a disambiguation pass chose an adjective/participle over a same-lemma noun,
+    #  and preferring declinable common nouns over Abbr/Fixd homonyms such as бак=БАК, мак=МАК, воз=ВОЗ).
     primary = None
     primary_abbr = None
-    for p in known:
-        if _parse_cand_lemma(p) == lm:
-            if p.tag.POS == "NOUN" and ("Abbr" in p.tag or ("Orgn" in p.tag and "Sgtm" in p.tag)):
-                if primary_abbr is None:
-                    primary_abbr = p
-                continue
-            primary = p
-            break
+    if preferred_pos:
+        for p in known:
+            if _parse_cand_lemma(p) == lm and p.tag.POS in preferred_pos and "Poss" not in p.tag:
+                primary = p
+                break
+    if primary is None:
+        for p in known:
+            if _parse_cand_lemma(p) == lm:
+                if p.tag.POS == "NOUN" and ("Abbr" in p.tag or ("Orgn" in p.tag and "Sgtm" in p.tag)):
+                    if primary_abbr is None:
+                        primary_abbr = p
+                    continue
+                primary = p
+                break
     if primary is None and primary_abbr is not None:
         primary = primary_abbr
     if primary is None:
@@ -1859,6 +1872,7 @@ def build_morph_and_alt_lemmas(
     clean_lemmas: dict[str, str],
     clean_types: dict[str, tuple[str, str]],
     morph: pymorphy3.MorphAnalyzer,
+    preferred_pos: dict[str, tuple[str, ...]] | None = None,
 ) -> tuple[dict[str, int], dict[str, str], dict[str, str], dict[str, str]]:
     """Build compact uint32 morphology table, 3-field homonym candidates, #G gender, and #N number metadata."""
     morph_map: dict[str, int] = {}
@@ -2002,7 +2016,10 @@ def build_morph_and_alt_lemmas(
         ):
             continue
 
-        bits, alt_entry, alt_gender_entry, alt_number_entry = _encode_oc_morph_entry(w, lm, known, has_standard, yo_flags)
+        pref_pos = preferred_pos.get(w) if preferred_pos else None
+        bits, alt_entry, alt_gender_entry, alt_number_entry = _encode_oc_morph_entry(
+            w, lm, known, has_standard, yo_flags, preferred_pos=pref_pos
+        )
         if w in MODERN_EXPLICIT_ALT_CANDS:
             prim_pos = pos_code_to_name.get(bits & 0x1F, "")
             prim_gen = gen_code_to_name.get((bits >> 5) & 0x3, "")
@@ -2629,7 +2646,8 @@ def main() -> None:
     changed_samples: list[tuple[str, str, str]] = []
     clean_lemmas: dict[str, str] = {}
     extra_adj_forms: dict[str, str] = {}
-    geox_demoted_lemmas: set[str] = set()
+    demoted_alt_lemmas: set[str] = set()
+    preferred_pos: dict[str, tuple[str, ...]] = {}
 
     for i, w in enumerate(sorted(vocab), start=1):
         if i % 100000 == 0:
@@ -2638,8 +2656,10 @@ def main() -> None:
             new_l = overrides[w]
             stats["override"] += 1
         else:
-            new_l = smart_lemmatize(w, morph, adj_form_to_lemmas, extra_adj_forms, stats, geox_demoted_lemmas)
+            new_l = smart_lemmatize(w, morph, adj_form_to_lemmas, extra_adj_forms, stats, demoted_alt_lemmas)
             if new_l in PREFER_OY_ADJS:
+                if new_l == "основный":
+                    demoted_alt_lemmas.add(new_l)
                 new_l = PREFER_OY_ADJS[new_l]
                 stats["fix_prefer_oy_adj"] += 1
         clean_lemmas[w] = new_l
@@ -3186,6 +3206,51 @@ def main() -> None:
             added_canon += 1
     stats["ensure_canonical_target_lemma"] = added_canon
 
+    # (g2c) v0.8.4: Restore idempotency for oblique/plural substantivized neuter -ое/-ее adjective forms
+    #       (e.g. старого->старое->старый, холодного->холодное->холодный, горячего->горячий, наружного->наружный,
+    #        основном->основной, прошлого->прошлый, сладкого->сладкий, среднего->средний, частного->частный,
+    #        чужого->чужой, аргановым->аргановый, тефлоновым->тефлоновый) when clean_lemmas[lm] is already a
+    #       canonical masculine adjective (-ый/-ий/-ой). Runs after (d) so canonical targets ensured from
+    #       OpenCorpora (прошлый, прочий, прошедший) are already present, skips curated modern_claimed entries,
+    #       preserves Geox toponyms (отрадном->отрадное, раменском->раменское) and standalone substantivized
+    #       neuter nouns (мороженое, пирожное, животное, насекомое, шампанское, спиртное, будущее, целое,
+    #       слабительное), and records demoted -ое/-ее lemmas so their NOUN paradigms remain available in
+    #       alt_lemmas.tsv.gz and paradigms.tsv.gz.
+    neut_adj_idemp_fixed = 0
+    neut_adj_oblique_endings = (
+        "ого", "его", "ому", "ему", "ым", "им", "ом", "ем",
+        "ые", "ие", "ых", "их", "ыми", "ими",
+    )
+    for w in sorted(clean_lemmas):
+        if w in hard_protected or w in modern_claimed or "-" in w or not w.endswith(neut_adj_oblique_endings):
+            continue
+        lm = clean_lemmas[w]
+        if lm == w or len(lm) < 5 or not lm.endswith(("ое", "ее")):
+            continue
+        target = clean_lemmas.get(lm)
+        if (
+            not target
+            or target == lm
+            or not target.endswith(("ый", "ий", "ой"))
+            or clean_lemmas.get(target, target) != target
+        ):
+            continue
+        ps_w = morph.parse(w)
+        if not ps_w or "Geox" in ps_w[0].tag:
+            continue
+        if not any(
+            p.tag.POS in ("ADJF", "PRTF")
+            and "Poss" not in p.tag
+            and PREFER_OY_ADJS.get(_parse_cand_lemma(p), _parse_cand_lemma(p)) == target
+            for p in ps_w
+        ):
+            continue
+        clean_lemmas[w] = target
+        demoted_alt_lemmas.add(lm)
+        preferred_pos[w] = ("ADJF", "PRTF")
+        neut_adj_idemp_fixed += 1
+    stats["fix_non_idempotent_neut_adj"] = neut_adj_idemp_fixed
+
     # (i) v0.6.3: Materialize strictly unambiguous pure-OpenCorpora past & 3rd-person finite verb forms
     #     for standard INFN lemmas already attested in clean_lemmas (every pure dictionary parse of wf
     #     must be VERB with the exact normalized lemma lm — zero cross-POS or cross-lemma collisions).
@@ -3405,18 +3470,18 @@ def main() -> None:
         raise RuntimeError(f"Broken *лет*->*год* entries detected in clean_lemmas: {bad_let_god[:10]}")
 
     print("[build] Building v0.3 morph.tsv.gz & alt_lemmas.tsv.gz...", flush=True)
-    morph_map, alt_map, alt_gender_map, alt_number_map = build_morph_and_alt_lemmas(clean_lemmas, clean_types, morph)
+    morph_map, alt_map, alt_gender_map, alt_number_map = build_morph_and_alt_lemmas(
+        clean_lemmas, clean_types, morph, preferred_pos=preferred_pos
+    )
     print(f"[build] morph={len(morph_map):,}, alt_lemmas={len(alt_map):,}, alt_genders={len(alt_gender_map):,}, alt_numbers={len(alt_number_map):,} ({time.monotonic()-t0:.1f}s)", flush=True)
 
     preserved_alt_nouns: set[str] = set()
-    if geox_demoted_lemmas:
-        alt_lemmas_present = {
-            part.split(":", 1)[0]
-            for ent in alt_map.values()
-            for part in ent.split("|")
-            if ":" in part
-        }
-        preserved_alt_nouns.update(geox_demoted_lemmas & alt_lemmas_present)
+    if demoted_alt_lemmas:
+        for ent in alt_map.values():
+            for part in ent.split("|"):
+                fields = part.split(":")
+                if len(fields) >= 2 and fields[0] in demoted_alt_lemmas and fields[1] in ("NOUN", "ADJF", "PRTF"):
+                    preserved_alt_nouns.add(fields[0])
     for w in modern_lex.MODERN_OC_FORCE_FORMS:
         if clean_lemmas.get(w) not in MODERN_PRESERVE_OC_ALT_LEMMAS:
             continue

@@ -1,26 +1,26 @@
 {
-  "total_lemmas": 239883,
-  "total_adj_forms": 74400,
+  "total_lemmas": 239896,
+  "total_adj_forms": 74396,
   "prtf_adj_forms_added": 6536,
   "total_types": 4669,
-  "total_morph": 168828,
-  "total_alt_lemmas": 12530,
+  "total_morph": 168840,
+  "total_alt_lemmas": 12534,
   "total_paradigms": 354,
   "total_paradigm_words": 45502,
   "overrides_applied": 561,
   "extra_words_added": 49950,
   "rule_stats": {
     "guard_2_char": 651,
-    "identity": 76006,
+    "identity": 76008,
     "fix_oov_verb_adjs": 6157,
     "fix_oov_propn": 6083,
     "oov_regular_inflect": 10782,
     "fix_oov_fake_femn_gent": 4525,
-    "known_default": 58383,
+    "known_default": 58387,
     "rule_adj_form": 26611,
     "fix_known_name_plur_gent": 756,
     "fix_oov_strip_a": 3226,
-    "known_adj": 7588,
+    "known_adj": 7590,
     "override": 561,
     "fix_oov_indecl": 2219,
     "fix_oov_suppletive_tail": 83,
@@ -37,7 +37,7 @@
     "fix_known_vs_propn": 62,
     "fix_oov_psy_yata": 45,
     "fix_oov_nye_spelling": 54,
-    "fix_prefer_oy_adj": 54,
+    "fix_prefer_oy_adj": 61,
     "fix_nye_spelling": 66,
     "fix_known_impr_grnd_vs_noun": 33,
     "fix_oov_fake_patr_ych": 16,
@@ -67,13 +67,14 @@
     "modern_ru_added": 7863,
     "modern_ru_updated": 308,
     "prune_ghost_oy_adj_forms": 75,
-    "ensure_canonical_target_lemma": 10526,
-    "supplement_core_verb_forms": 11733,
+    "ensure_canonical_target_lemma": 10525,
+    "fix_non_idempotent_neut_adj": 34,
+    "supplement_core_verb_forms": 11739,
     "materialize_adj_oy_uyu": 75,
     "materialize_neut_gen_a": 2,
     "supplement_prts_past_forms": 527,
     "fix_types_gender": 111,
-    "supplement_unambig_oc_infn": 14750
+    "supplement_unambig_oc_infn": 14749
   },
   "sizes_kb": {
     "lemmas.tsv.gz": 1253.0,
@@ -385,5 +386,5 @@
       "авббшв"
     ]
   ],
-  "seconds": 169.0
+  "seconds": 304.4
 }

@@ -14,6 +14,7 @@ Zero external dependencies (Python stdlib only). Checks:
 """
 from __future__ import annotations
 
+import argparse
 import gzip
 import json
 import re
@@ -95,7 +96,7 @@ def check_versions(errors: list[str]) -> tuple[str, int, int]:
     return go_ver, go_abi, go_schema
 
 
-def check_manifest_and_readme_counts(errors: list[str]) -> None:
+def check_manifest_and_readme_counts(errors: list[str], *, require_wasm: bool = False) -> None:
     data_dir = ROOT / "data"
     manifest_path = data_dir / "manifest.json"
     existing = json.loads(manifest_path.read_text(encoding="utf-8"))
@@ -176,7 +177,7 @@ def check_manifest_and_readme_counts(errors: list[str]) -> None:
         want_triplet = f"thin {measured_gz['thin']} МБ / core {measured_gz['core']} МБ / full {measured_gz['full']} МБ"
         if readme.count(want_triplet) < 2:
             errors.append(f"README.md WASM triplet summary/tree out of sync: expected '{want_triplet}' at least twice")
-    elif measured_gz:
+    elif measured_gz or require_wasm:
         missing = sorted({"thin", "core", "full"} - set(measured_gz))
         errors.append(f"Incomplete bin/wasm/ build: missing profiles {missing} (run make build-wasm)")
 
@@ -564,9 +565,17 @@ def check_backlinks_and_platform_docs(version: str, errors: list[str]) -> None:
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser(description="Pre-release consistency & open-source hygiene check for rulemma")
+    parser.add_argument(
+        "--require-wasm",
+        action="store_true",
+        help="Fail when bin/wasm/rulemma-{thin,core,full}.wasm are absent instead of skipping WASM size verification",
+    )
+    args = parser.parse_args()
+
     errors: list[str] = []
     version, abi, schema = check_versions(errors)
-    check_manifest_and_readme_counts(errors)
+    check_manifest_and_readme_counts(errors, require_wasm=args.require_wasm)
     check_backlinks_and_platform_docs(version, errors)
     check_benchmarks_sync(version, errors)
     check_js_benchmark_sync(version, errors)

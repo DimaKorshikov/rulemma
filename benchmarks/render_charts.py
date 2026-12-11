@@ -193,35 +193,44 @@ def render_version_evolution(theme_name: str, t: dict[str, str], ctx: dict) -> s
 
     # Plot area inside left card
     px, py, pw, ph = lx + 46, ly + 72, lw - 86, 152
-    for mb in (0, 30, 60, 90, 120):
-        yy = py + ph - (mb / 120.0) * ph
-        out.append(f'<line x1="{px}" y1="{yy:.1f}" x2="{px+pw}" y2="{yy:.1f}" stroke="{t["grid"]}" stroke-width="1"/>')
-        out.append(f'<text x="{px-8}" y="{yy+3.5:.1f}" text-anchor="end" font-family="{MONO}" font-size="10" fill="{t["muted"]}">{mb}</text>')
-        out.append(f'<text x="{px+pw+8}" y="{yy+3.5:.1f}" text-anchor="start" font-family="{MONO}" font-size="10" fill="{t["green"]}">{mb*2}</text>')
-    out.append(f'<text x="{px-8}" y="{py-8}" text-anchor="end" font-family="{FONT}" font-size="9.5" fill="{t["muted"]}">МБ</text>')
-    out.append(f'<text x="{px+pw+8}" y="{py-8}" text-anchor="start" font-family="{FONT}" font-size="9.5" fill="{t["green"]}">мс</text>')
-
     rel_left = [
         ("v0.2.2", 60.9, 104.1, 172),
         ("v0.3.0", 62.1, 106.1, 198),
         ("v0.3.1", 62.4, 105.2, 185),
         ("v0.4.0", 37.1, 65.3, 93),
-        (vtag, ru_base_rss, ru_peak_rss, min(240, ru_load_ms)),
+        (vtag, ru_base_rss, ru_peak_rss, ru_load_ms),
     ]
+    raw_max_mb = max([pm_rss] + [max(b, p) for _, b, p, _ in rel_left])
+    mb_step = max(30, int(math.ceil(raw_max_mb / 4.0 / 10.0)) * 10)
+    mb_max = float(mb_step * 4)
+    raw_max_ms = max(ms for _, _, _, ms in rel_left)
+    ms_step = max(60, int(math.ceil(raw_max_ms / 4.0 / 20.0)) * 20)
+    ms_max = float(ms_step * 4)
+
+    for idx in range(5):
+        mb = idx * mb_step
+        ms_tick = idx * ms_step
+        yy = py + ph - (mb / mb_max) * ph
+        out.append(f'<line x1="{px}" y1="{yy:.1f}" x2="{px+pw}" y2="{yy:.1f}" stroke="{t["grid"]}" stroke-width="1"/>')
+        out.append(f'<text x="{px-8}" y="{yy+3.5:.1f}" text-anchor="end" font-family="{MONO}" font-size="10" fill="{t["muted"]}">{mb}</text>')
+        out.append(f'<text x="{px+pw+8}" y="{yy+3.5:.1f}" text-anchor="start" font-family="{MONO}" font-size="10" fill="{t["green"]}">{ms_tick}</text>')
+    out.append(f'<text x="{px-8}" y="{py-8}" text-anchor="end" font-family="{FONT}" font-size="9.5" fill="{t["muted"]}">МБ</text>')
+    out.append(f'<text x="{px+pw+8}" y="{py-8}" text-anchor="start" font-family="{FONT}" font-size="9.5" fill="{t["green"]}">мс</text>')
+
     xs_left = [px + 26 + i * ((pw - 52) / (len(rel_left) - 1)) for i in range(len(rel_left))]
 
     # Reference line: pymorphy3 base RSS
-    y_pm = py + ph - (pm_rss / 120.0) * ph
+    y_pm = py + ph - (pm_rss / mb_max) * ph
     out.append(f'<line x1="{px}" y1="{y_pm:.1f}" x2="{px+pw}" y2="{y_pm:.1f}" stroke="{t["ref_line"]}" stroke-width="1.2" stroke-dasharray="4,4"/>')
     pm_mid_x = (xs_left[0] + xs_left[1]) / 2.0
     out.append(f'<rect x="{pm_mid_x-44:.1f}" y="{y_pm-15:.1f}" width="88" height="13.5" rx="3" fill="{t["card"]}" fill-opacity="0.95"/>')
     out.append(f'<text x="{pm_mid_x:.1f}" y="{y_pm-5:.1f}" text-anchor="middle" font-family="{FONT}" font-size="9.5" font-weight="600" fill="{t["ref_line"]}">pymorphy3: {pm_rss:.1f} МБ</text>')
 
-    # Bars for cold start ms (scaled 0..240)
+    # Bars for cold start ms (dynamically scaled 0..ms_max without clamping)
     bar_w = 14
     for i, (rver, base_mb, peak_mb, ms) in enumerate(rel_left):
         cx = xs_left[i]
-        bh = (ms / 240.0) * ph
+        bh = (ms / ms_max) * ph
         by = py + ph - bh
         out.append(
             f'<rect x="{cx-bar_w/2:.1f}" y="{by:.1f}" width="{bar_w}" height="{bh:.1f}" rx="4" '
@@ -230,21 +239,20 @@ def render_version_evolution(theme_name: str, t: dict[str, str], ctx: dict) -> s
         is_cur = rver == vtag
         fw = "700" if is_cur else "600"
         fc = t["accent"] if is_cur else t["ink"]
-        ms_lbl = ru_load_ms if is_cur else ms
         out.append(f'<text x="{cx:.1f}" y="{py+ph+17}" text-anchor="middle" font-family="{MONO}" font-size="10.5" font-weight="{fw}" fill="{fc}">{esc(rver)}</text>')
-        out.append(f'<text x="{cx:.1f}" y="{py+ph+31}" text-anchor="middle" font-family="{MONO}" font-size="9.5" fill="{t["green"]}">{ms_lbl} мс</text>')
+        out.append(f'<text x="{cx:.1f}" y="{py+ph+31}" text-anchor="middle" font-family="{MONO}" font-size="9.5" fill="{t["green"]}">{ms} мс</text>')
 
     # Polyline: Peak RSS
-    pts_peak = " ".join(f"{xs_left[i]:.1f},{py+ph-(r[2]/120.0)*ph:.1f}" for i, r in enumerate(rel_left))
+    pts_peak = " ".join(f"{xs_left[i]:.1f},{py+ph-(r[2]/mb_max)*ph:.1f}" for i, r in enumerate(rel_left))
     out.append(f'<polyline fill="none" stroke="{t["blue"]}" stroke-width="2.4" points="{pts_peak}"/>')
     # Polyline: Base RSS
-    pts_base = " ".join(f"{xs_left[i]:.1f},{py+ph-(r[1]/120.0)*ph:.1f}" for i, r in enumerate(rel_left))
+    pts_base = " ".join(f"{xs_left[i]:.1f},{py+ph-(r[1]/mb_max)*ph:.1f}" for i, r in enumerate(rel_left))
     out.append(f'<polyline fill="none" stroke="{t["accent"]}" stroke-width="2.8" points="{pts_base}"/>')
 
     for i, (rver, base_mb, peak_mb, ms) in enumerate(rel_left):
         cx = xs_left[i]
-        yp = py + ph - (peak_mb / 120.0) * ph
-        yb = py + ph - (base_mb / 120.0) * ph
+        yp = py + ph - (peak_mb / mb_max) * ph
+        yb = py + ph - (base_mb / mb_max) * ph
         out.append(f'<circle cx="{cx:.1f}" cy="{yp:.1f}" r="4.5" fill="{t["card"]}" stroke="{t["blue"]}" stroke-width="2.4"/>')
         out.append(f'<text x="{cx:.1f}" y="{yp-9:.1f}" text-anchor="middle" font-family="{MONO}" font-size="10.2" font-weight="700" fill="{t["blue"]}">{peak_mb:.1f}</text>')
         out.append(f'<circle cx="{cx:.1f}" cy="{yb:.1f}" r="5" fill="{t["accent"]}" stroke="{t["card"]}" stroke-width="2"/>')
