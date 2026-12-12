@@ -1133,3 +1133,56 @@ test("v0.8.4 feedback fixes: non-idempotent neuter adjectives, основной,
     lem.close();
   }
 });
+
+test("v0.8.5 feedback fixes: OOV UnknownPrefix/-ы, -ии/-ией fallback, яма/том ям and лихвой", async () => {
+  const lem = await createRuLemma();
+  try {
+    assert.equal(lem.word("аглаонемы"), "аглаонема");
+    assert.equal(lem.word("алиссума"), "алиссум");
+    assert.equal(lem.word("алиссумы"), "алиссум");
+    assert.equal(lem.word("иксии"), "иксия");
+    assert.equal(lem.word("иксию"), "иксия");
+    assert.equal(lem.word("иксией"), "иксия");
+    assert.equal(lem.word("курии"), "курия");
+    assert.equal(lem.word("лории"), "лория");
+    assert.equal(lem.word("турии"), "турия");
+    assert.equal(lem.word("андрии"), "андрий");
+    assert.equal(lem.word("дамплинги"), "дамплинг");
+    assert.equal(lem.word("спининги"), "спининг");
+    assert.equal(lem.word("шинопроводов"), "шинопровод");
+    assert.equal(lem.word("обручёва"), "обручев");
+    assert.equal(lem.word("шепелёва"), "шепелев");
+    assert.equal(lem.word("щёголева"), "щеголев");
+    assert.equal(lem.word("ямахи"), "ямаха");
+    assert.equal(lem.word("чарушина"), "чарушин");
+    assert.equal(lem.word("шейверы"), "шейвер");
+    assert.equal(lem.word("глиттеры"), "глиттер");
+    assert.equal(lem.word("аскона"), "аскона");
+    assert.equal(lem.word("мандала"), "мандала");
+    assert.equal(lem.word("ям"), "яма");
+    assert.equal(lem.word("ямах"), "яма");
+    assert.equal(lem.word("ямами"), "яма");
+    assert.equal(
+      lem.lemmaKey("Каустическая сода для выгребных ям"),
+      lem.lemmaKey("Каустическая сода для выгребной ямы"),
+    );
+    assert.equal(lem.lemmatize("паста том ям"), "паста том ям");
+    assert.equal(lem.lemmatize("суп том-ям"), "суп том-ям");
+    assert.equal(lem.word("том-ямом"), "том-ям");
+    assert.equal(lem.word("том-ямы"), "том-ям");
+    assert.equal(lem.lemmatize("в том, ям много"), "в тот яма много");
+    const ty = lem.analyze("том-ям");
+    assert.equal(ty.lemma, "том-ям");
+    assert.equal(ty.gender, "masc");
+    assert.equal(ty.number, "sing");
+    assert.equal(lem.inflect("том-ям", "gent", "sing").result, "том-яма");
+    assert.equal(lem.inflect("том-ям", "ablt", "sing").result, "том-ямом");
+    assert.equal(lem.agreeNumber(5, "том-ям"), "5 том-ямов");
+    const likh = lem.analyze("лихвой");
+    assert.equal(likh.lemma, "лихва");
+    assert.equal(likh.pos, "NOUN");
+    assert.equal(likh.in_vocab, true);
+  } finally {
+    lem.close();
+  }
+});

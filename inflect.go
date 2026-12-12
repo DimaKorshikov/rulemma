@@ -660,6 +660,11 @@ func (l *Lemmatizer) hyphenatedNounMeta(low string, ps *paradigmStore) (paradigm
 	if !ok {
 		return paradigmRef{}, false
 	}
+	if isTomYamHyphen(left, right) && !l.hasExplicitOverride(low) && !l.hasTomYamRightOverride(right) {
+		if yRef, yFound := ps.getWord("ям"); yFound && yRef.flags&pfKindMask == pfKindNoun {
+			return yRef, true
+		}
+	}
 	rLm := l.Word(right)
 	rRef, rFound := l.resolveRightNounMeta(right, right, ps)
 	if !rFound || rRef.flags&pfKindMask != pfKindNoun {
@@ -690,6 +695,12 @@ func (l *Lemmatizer) inflectHyphenated(trimmed, targetCase, targetNumber string,
 	}
 	lLow := normYo(strings.ToLower(left))
 	rLow := normYo(strings.ToLower(right))
+	fullLow := normYo(strings.ToLower(trimmed))
+	if isTomYamHyphen(lLow, rLow) && !l.hasExplicitOverride(fullLow) && !l.hasTomYamRightOverride(rLow) {
+		if rInf, rOK := l.InflectWithOptions(right, targetCase, targetNumber, InflectOptions{Lemma: "ям"}); rOK {
+			return left + "-" + rInf, true
+		}
+	}
 	rLm := l.Word(rLow)
 	rRef, rFound := l.resolveRightNounMeta(right, rLow, ps)
 	if !rFound || rRef.flags&pfKindMask != pfKindNoun {

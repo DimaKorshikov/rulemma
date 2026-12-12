@@ -352,6 +352,11 @@ func (l *Lemmatizer) inferFromCompoundTail(w string, skipNounTail bool) (uint32,
 	const yoBitMask = morphFlagHasYo | morphFlagYoAmbig
 	if !skipNounTail {
 		if left, right, ok := splitTwoPartHyphenNoun(w); ok {
+			if isTomYamHyphen(left, right) && !l.hasExplicitOverride(w) && !l.hasTomYamRightOverride(right) {
+				if bits, okP := l.inferFromParadigm(right, "ям"); okP {
+					return bits &^ yoBitMask, true
+				}
+			}
 			rBits, hasR := l.lookupMorphBits(right)
 			if hasR && (rBits&morphPOSMask) == 1 { // right is NOUN
 				rLm := l.Word(right)

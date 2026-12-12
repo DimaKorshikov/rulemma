@@ -275,15 +275,6 @@ func applyOverridesReader(lemmas *compactStrMap, overrides map[string]struct{}, 
 	return n, sc.Err()
 }
 
-func applyOverrides(lemmas *compactStrMap, overrides map[string]struct{}, path string) (int, error) {
-	rc, err := openMaybeGzip(path)
-	if err != nil {
-		return 0, err
-	}
-	defer rc.Close()
-	return applyOverridesReader(lemmas, overrides, rc)
-}
-
 func applyOverridesFS(lemmas *compactStrMap, overrides map[string]struct{}, fsys fs.FS, name string) (int, string, error) {
 	rc, finalize, err := openHashedMaybeGzipFS(fsys, name)
 	if err != nil {

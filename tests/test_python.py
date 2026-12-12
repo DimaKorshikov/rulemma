@@ -36,7 +36,7 @@ class TestRuLemmaPython(unittest.TestCase):
 
     def test_backend_version_and_abi(self) -> None:
         self.assertEqual(self.lem.backend, "native")
-        self.assertEqual(__version__, "0.8.4")
+        self.assertEqual(__version__, "0.8.5")
         self.assertEqual(self.lem.abi_version, 1)
         self.assertEqual(self.lem.library_version, __version__)
         st = self.lem.stats()
@@ -1015,8 +1015,8 @@ class TestRuLemmaPython(unittest.TestCase):
             require_manifest=True,
         ) as strict_lem:
             vi = strict_lem.version_info()
-            self.assertEqual(vi["package_version"], "0.8.4")
-            self.assertEqual(vi["library_version"], "0.8.4")
+            self.assertEqual(vi["package_version"], "0.8.5")
+            self.assertEqual(vi["library_version"], "0.8.5")
             self.assertEqual(vi["abi_version"], 1)
             self.assertEqual(len(vi["dict_sha256"]), 64)
             self.assertEqual(len(vi["overrides_sha256"]), 64)
@@ -1139,7 +1139,7 @@ class TestRuLemmaPython(unittest.TestCase):
         # P1-4: CLI fallback parity for version validation and arbitrary-option fingerprint()
         with RuLemma(prefer_native=False, min_version="0.5.0", strict_version=True, min_dict_version="2026.12.1") as cli_lem:
             self.assertEqual(cli_lem.backend, "cli")
-            self.assertEqual(cli_lem.library_version, "0.8.4")
+            self.assertEqual(cli_lem.library_version, "0.8.5")
             self.assertEqual(cli_lem.version_info()["dict_sha256"], self.lem.version_info()["dict_sha256"])
             self.assertEqual(cli_lem.version_info()["overrides_sha256"], self.lem.version_info()["overrides_sha256"])
             self.assertEqual(cli_lem.fingerprint(), self.lem.fingerprint())
@@ -2316,6 +2316,95 @@ class TestRuLemmaPython(unittest.TestCase):
                 ("прогонять", "VERB", "dict", True, True),
                 w,
             )
+
+    def test_v085_oov_unknown_prefix_ii_fallback_yama_and_likhva(self) -> None:
+        for w, want in (
+            ("аглаонемы", "аглаонема"),
+            ("алиссума", "алиссум"),
+            ("алиссумы", "алиссум"),
+            ("иксии", "иксия"),
+            ("иксию", "иксия"),
+            ("иксией", "иксия"),
+            ("курии", "курия"),
+            ("лории", "лория"),
+            ("турии", "турия"),
+            ("андрии", "андрий"),
+            ("чарушина", "чарушин"),
+            ("сутеева", "сутеев"),
+            ("толкина", "толкин"),
+            ("обручёва", "обручев"),
+            ("шепелёва", "шепелев"),
+            ("щёголева", "щеголев"),
+            ("дамплинги", "дамплинг"),
+            ("спининги", "спининг"),
+            ("шинопроводов", "шинопровод"),
+            ("ямахи", "ямаха"),
+            ("шейвера", "шейвер"),
+            ("шейверы", "шейвер"),
+            ("эублефара", "эублефар"),
+            ("эублефары", "эублефар"),
+            ("глиттера", "глиттер"),
+            ("глиттеры", "глиттер"),
+            ("клампа", "кламп"),
+            ("клампы", "кламп"),
+            ("долмы", "долма"),
+            ("теслы", "тесла"),
+            ("амадина", "амадина"),
+            ("аскона", "аскона"),
+            ("мандала", "мандала"),
+            ("робуста", "робуста"),
+            ("прессформа", "прессформа"),
+            ("мосавтошина", "мосавтошина"),
+            ("ям", "яма"),
+            ("ямах", "яма"),
+            ("ямами", "яма"),
+            ("ямам", "яма"),
+            ("том-ямом", "том-ям"),
+            ("том-ямы", "том-ям"),
+            ("том-ямов", "том-ям"),
+        ):
+            got = self.lem.word(w)
+            self.assertEqual(got, want, w)
+            self.assertEqual(self.lem.word(got), got, f"idempotency {w} -> {got}")
+        self.assertEqual(
+            self.lem.lemma_key("Каустическая сода для выгребных ям"),
+            self.lem.lemma_key("Каустическая сода для выгребной ямы"),
+        )
+        self.assertEqual(
+            self.lem.lemma_key("Книги Чарушина для детей"),
+            self.lem.lemma_key("Книги для детей Чарушин"),
+        )
+        self.assertEqual(self.lem.lemmatize("паста том ям"), "паста том ям")
+        self.assertEqual(self.lem.lemmatize("суп том-ям"), "суп том-ям")
+        self.assertEqual(self.lem.lemmatize("в том, ям много"), "в тот яма много")
+        self.assertEqual(self.lem.lemmatize("в том. Ям много"), "в тот яма много")
+        an_ty = self.lem.analyze("том-ям")
+        self.assertEqual((an_ty["lemma"], an_ty["pos"], an_ty["gender"], an_ty["number"]), ("том-ям", "NOUN", "masc", "sing"))
+        self.assertEqual(self.lem.inflect("том-ям", "gent", "sing"), ("том-яма", True))
+        self.assertEqual(self.lem.inflect("том-ям", "ablt", "sing"), ("том-ямом", True))
+        self.assertEqual(self.lem.agree_number(5, "том-ям"), "5 том-ямов")
+        an_likh = self.lem.analyze("лихвой")
+        self.assertEqual(
+            (an_likh["lemma"], an_likh["pos"], an_likh["source"], an_likh["known"], an_likh["in_vocab"]),
+            ("лихва", "NOUN", "dict", True, True),
+        )
+        # Parity & Fingerprint purity between RuLemma(overrides=...) [ExtraOverridesPath] and with_overrides(...) on том-ямы
+        base_fp = self.lem.fingerprint(semantic=True)
+        with tempfile.TemporaryDirectory() as td:
+            ov_path = Path(td) / "yamy.tsv"
+            ov_path.write_text("ямы\tсупы\n", encoding="utf-8")
+            with RuLemma(overrides=ov_path) as by_opt, self.lem.with_overrides(ov_path) as by_layer:
+                self.assertEqual(by_opt.word("ямы"), "супы")
+                self.assertEqual(by_opt.word("том-ямы"), "том-супы")
+                self.assertEqual(by_layer.word("том-ямы"), "том-супы")
+                self.assertEqual(by_opt.fingerprint(semantic=True), by_layer.fingerprint(semantic=True))
+                self.assertNotEqual(by_opt.fingerprint(semantic=True), base_fp)
+            with self.lem.with_overrides_map({"ямы": "яма"}) as noop:
+                self.assertEqual(noop.word("том-ямы"), "том-ям")
+                self.assertEqual(noop.fingerprint(semantic=True), base_fp)
+            with self.lem.with_overrides_map({"ям": "яма"}) as disable_ty:
+                self.assertEqual(disable_ty.word("том-ямы"), "том-яма")
+                self.assertNotEqual(disable_ty.fingerprint(semantic=True), base_fp)
 
     def test_batch_and_latency(self) -> None:
         batch = ["зимние кроссовки найк", "кроссовки на зиму найк", "спрей от комаров детский", "кофемашина хуавей"] * 2500

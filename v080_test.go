@@ -330,8 +330,8 @@ func TestV080ContextualDisambig(t *testing.T) {
 	if got := l.LemmatizeWithOptions("он может, повести лежат", tokOpts); got != "он мочь повесть лежать" {
 		t.Errorf("clause-guard повести: got %q", got)
 	}
-	if got := l.LemmatizeWithOptions("в том, ям много", tokOpts); got != "в тот ям много" {
-		t.Errorf("clause-guard том: got %q", got)
+	if got := l.LemmatizeWithOptions("в том, ям много", tokOpts); got != "в тот яма много" {
+		t.Errorf("clause-guard том/ям: got %q", got)
 	}
 
 	// Explicit user override still wins over contextual rule

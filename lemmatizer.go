@@ -306,13 +306,18 @@ func loadFS(fsys fs.FS, label string, opts Options) (*Lemmatizer, error) {
 		ovSum = sum
 		ovCnt += n
 	}
+	var overlay map[string]string
 	if opts.ExtraOverridesPath != "" {
-		n, err := applyOverrides(lemmas, overrides, opts.ExtraOverridesPath)
+		overlay = make(map[string]string, 64)
+		n, err := readOverridesMapFile(overlay, opts.ExtraOverridesPath)
 		if err != nil {
 			if parallel {
 				wg.Wait()
 			}
 			return nil, fmt.Errorf("load extra overrides %s: %w", opts.ExtraOverridesPath, err)
+		}
+		if len(overlay) == 0 {
+			overlay = nil
 		}
 		ovCnt += n
 	}
@@ -369,8 +374,9 @@ func loadFS(fsys fs.FS, label string, opts Options) (*Lemmatizer, error) {
 		shared:          shared,
 		lemmas:          lemmas,
 		overrides:       overrides,
+		overlay:         overlay,
 		overridesPaths:  ovPaths,
-		overridesSHA256: computeEffectiveOverridesSHA256(lemmas, overrides, nil),
+		overridesSHA256: computeEffectiveOverridesSHA256(lemmas, overrides, overlay),
 		manifest:        manifest,
 		suffixFallback:  !opts.DisableSuffixFallback,
 		overridesCount:  ovCnt,
@@ -1100,6 +1106,23 @@ func (l *Lemmatizer) LookupWord(word string) (string, string) {
 					return "вин-" + lp1, SourceRule
 				}
 			}
+			if isTomYamHyphen(p0, p1) {
+				// Component-wise priority (whole-word override already returned above):
+				// explicit override on component -> culinary compound ("том" + masc "ям").
+				lp0 := "том"
+				if l.hasExplicitOverride("том") {
+					if ov0, _ := l.LookupWord("том"); ov0 != "" {
+						lp0 = ov0
+					}
+				}
+				lp1 := "ям"
+				if l.hasTomYamRightOverride(p1) {
+					if ov1, _ := l.LookupWord(p1); ov1 != "" {
+						lp1 = ov1
+					}
+				}
+				return lp0 + "-" + lp1, SourceRule
+			}
 			if p0 == "по" && utf8.RuneCountInString(p1) >= 4 &&
 				(strings.HasSuffix(p1, "ому") || strings.HasSuffix(p1, "ему") ||
 					strings.HasSuffix(p1, "ски") || strings.HasSuffix(p1, "цки") ||
@@ -1269,18 +1292,9 @@ func (l *Lemmatizer) fallbackSuffix(w string) (string, bool) {
 		return w, false
 	}
 
-	// 1. Productive -ие / -ия / -ий nouns (условием->условие, обозначениями->обозначение, асимметрию->асимметрия)
-	if rLen >= 6 {
-		for _, suf := range []string{"иями", "иях", "иям", "ием"} {
-			if strings.HasSuffix(w, suf) {
-				p := strings.TrimSuffix(w, suf)
-				if utf8.RuneCountInString(p) >= 2 {
-					if lm, ok := l.tryCanon(p+"ие", p+"ия"); ok {
-						return lm, true
-					}
-				}
-			}
-		}
+	// 1. Productive -ие / -ия / -ий nouns (условием->условие, обозначениями->обозначение,
+	//    асимметрию->асимметрия, иксии->иксия, иксию->иксия, иксией->иксия)
+	if rLen >= 5 {
 		if strings.HasSuffix(w, "ию") {
 			p := strings.TrimSuffix(w, "ию")
 			if utf8.RuneCountInString(p) >= 2 {
@@ -1289,15 +1303,39 @@ func (l *Lemmatizer) fallbackSuffix(w string) (string, bool) {
 				}
 			}
 		}
-		if rLen >= 7 && strings.HasSuffix(w, "ии") {
+		if strings.HasSuffix(w, "ии") {
 			p := strings.TrimSuffix(w, "ии")
-			if lm, ok := l.tryCanon(p+"ия", p+"ие", p+"ий"); ok {
-				return lm, true
+			if utf8.RuneCountInString(p) >= 3 {
+				if lm, ok := l.tryCanon(p+"ия", p+"ие", p+"ий"); ok {
+					return lm, true
+				}
 			}
-			// Productive Greco-Latin feminine -ия nouns (e.g. бодиметрии -> бодиметрия)
-			for _, root := range []string{"метр", "лог", "граф", "скоп", "терап", "ном", "фоб", "ман"} {
-				if strings.HasSuffix(p, root) {
-					return p + "ия", true
+			if rLen >= 7 {
+				// Productive Greco-Latin feminine -ия nouns (e.g. бодиметрии -> бодиметрия)
+				for _, root := range []string{"метр", "лог", "граф", "скоп", "терап", "ном", "фоб", "ман"} {
+					if strings.HasSuffix(p, root) {
+						return p + "ия", true
+					}
+				}
+			}
+		}
+		if strings.HasSuffix(w, "ией") {
+			p := strings.TrimSuffix(w, "ией")
+			if utf8.RuneCountInString(p) >= 2 {
+				if lm, ok := l.tryCanon(p + "ия"); ok {
+					return lm, true
+				}
+			}
+		}
+	}
+	if rLen >= 6 {
+		for _, suf := range []string{"иями", "иях", "иям", "ием"} {
+			if strings.HasSuffix(w, suf) {
+				p := strings.TrimSuffix(w, suf)
+				if utf8.RuneCountInString(p) >= 2 {
+					if lm, ok := l.tryCanon(p+"ие", p+"ия"); ok {
+						return lm, true
+					}
 				}
 			}
 		}

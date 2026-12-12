@@ -236,6 +236,9 @@ CORE_EXTRA_WORDS: tuple[str, ...] = (
     "третьему", "третьими",
     "прогонять", "прогоняю", "прогоняешь", "прогоняем", "прогоняете",
     "основный",
+    # v0.8.5: general-language OpenCorpora noun лихва ("с лихвой") and oblique forms of яма
+    "лихва", "лихвы", "лихве", "лихву", "лихвой", "лихвою",
+    "ямой", "ямам", "ямами",
 )
 
 # v0.8.1: Base lemmas whose attested OpenCorpora DictionaryAnalyzer forms are expanded into vocab:
@@ -2891,6 +2894,154 @@ def main() -> None:
             oov_femn_eya_self_fixed += 1
     stats["fix_oov_femn_eya_yya_self"] = oov_femn_eya_self_fixed
 
+    # (c7) v0.8.5: Repair OOV genitive X+"а" of attested masculine nouns & surnames hijacked into
+    #      fake feminine self-lemmas by pymorphy3 UnknownPrefixAnalyzer (e.g. алиссума->алиссум via алис+сума,
+    #      чарушина->чарушин via чару+шина, сутеева->сутеев, толкина->толкин, виленкина->виленкин,
+    #      шейвера->шейвер, эублефара->эублефар, мирамистина->мирамистин, клампа->кламп, глиттера->глиттер,
+    #      детейлинга->детейлинг, отливанта->отливант, флоссера->флоссер), and re-attach OOV sibling forms
+    #      (шейверы, эублефары, клампы, клампе, пуллеры, скалеры, флоссеры, отливанты) to the masculine lemma.
+    def _has_unknown_prefix(p) -> bool:
+        return any(u[0].__class__.__name__ == "UnknownPrefixAnalyzer" for u in p.methods_stack)
+
+    oov_up_masc_a_fixed = 0
+    retargeted_lemmas: dict[str, str] = {}
+    masc_loan_sufs = ("инг", "ум", "илон", "оз", "ит", "ус", "ант", "лайт", "фит", "дром", "дор", "ер")
+    for w in sorted(clean_lemmas):
+        if w in hard_protected or "-" in w or len(w) < 5 or not w.endswith("а") or clean_lemmas[w] != w or oc_known(w):
+            continue
+        stem = w[:-1]
+        if clean_lemmas.get(stem) != stem:
+            continue
+        ps_w = morph.parse(w)
+        if not ps_w or not _has_unknown_prefix(ps_w[0]):
+            continue
+        # Preserve genuine feminine nouns with attested acc/ins forms (аглаонему, etc.)
+        if any(clean_lemmas.get(stem + suf) == w for suf in ("у", "ой", "ою")):
+            continue
+        matched_masc = False
+        # Branch A: explicit masculine oblique evidence (-ом, or -ов with masc nomn stem parse)
+        if clean_lemmas.get(stem + "ом") == stem:
+            matched_masc = True
+        else:
+            s_noup = [p for p in morph.parse(stem) if not _has_unknown_prefix(p)]
+            if (
+                clean_lemmas.get(stem + "ов") == stem
+                and s_noup
+                and norm_yo(s_noup[0].normal_form) == stem
+                and "masc" in s_noup[0].tag
+                and "nomn" in s_noup[0].tag
+            ):
+                matched_masc = True
+            elif not any(clean_lemmas.get(stem + suf) == w for suf in ("е", "ам", "ами", "ах")):
+                w_noup = [p for p in ps_w if not _has_unknown_prefix(p)]
+                if (
+                    w_noup
+                    and s_noup
+                    and norm_yo(w_noup[0].normal_form) == stem
+                    and w_noup[0].tag.POS == "NOUN"
+                    and "masc" in w_noup[0].tag
+                    and "gent" in w_noup[0].tag
+                    and norm_yo(s_noup[0].normal_form) == stem
+                    and s_noup[0].tag.POS == "NOUN"
+                    and "masc" in s_noup[0].tag
+                    and "nomn" in s_noup[0].tag
+                ):
+                    is_surn = "Surn" in w_noup[0].tag and "Surn" in s_noup[0].tag
+                    if is_surn:
+                        # Branch B: OOV Russian/foreign surnames (чарушина->чарушин, сутеева->сутеев, толкина->толкин)
+                        # Guard against real compound feminine nouns with >=5-char common noun tail (мосавтошина).
+                        tail_w = ps_w[0].methods_stack[0][1] if ps_w[0].methods_stack else ""
+                        is_compound_tail = len(tail_w) >= 5 and any(
+                            has_pure_dict_parse(tp)
+                            and tp.tag.POS == "NOUN"
+                            and not any(g in tp.tag for g in ("Name", "Surn", "Patr", "Geox"))
+                            for tp in morph.parse(tail_w)
+                        )
+                        if len(w) >= 7 and clean_lemmas.get(stem + "ы") != w and not is_compound_tail:
+                            matched_masc = True
+                    elif len(w) >= 6 and stem.endswith(masc_loan_sufs):
+                        # Branch C: unambiguous masculine loanword/botanical/technical stems (алиссума->алиссум,
+                        # абутилона->абутилон, детейлинга->детейлинг, дайвера->дайвер, отливанта->отливант)
+                        matched_masc = True
+        if matched_masc:
+            clean_lemmas[w] = stem
+            retargeted_lemmas[w] = stem
+            oov_up_masc_a_fixed += 1
+    stats["fix_oov_unknown_prefix_masc_a"] = oov_up_masc_a_fixed
+
+    # (c8) v0.8.5: Repair OOV plural/genitive -ы self-lemmas left behind by Rule 1b / UnknownPrefixAnalyzer
+    #      (e.g. аглаонемы->аглаонема, джимнемы->джимнема, долмы->долма, теслы->тесла, мандалы->мандала,
+    #       глиттеры->глиттер, каттеры->каттер, батеры->батер, шинопроводы->шинопровод).
+    oov_self_y_fixed = 0
+    for w in sorted(clean_lemmas):
+        if w in hard_protected or "-" in w or len(w) < 5 or not w.endswith("ы") or clean_lemmas[w] != w or oc_known(w):
+            continue
+        stem = w[:-1]
+        fem = stem + "а"
+        has_fem = clean_lemmas.get(fem) == fem
+        has_masc = clean_lemmas.get(stem) == stem and stem[-1] in CONSONANTS
+        if has_fem:
+            # Skip fake -ера feminine stubs hijacked by UnknownPrefixAnalyzer (литтеры/тинтеры)
+            ps_fem = morph.parse(fem)
+            if ps_fem and _has_unknown_prefix(ps_fem[0]) and ps_fem[0].methods_stack and ps_fem[0].methods_stack[0][1] == "ера":
+                continue
+            if not has_masc:
+                clean_lemmas[w] = fem
+                retargeted_lemmas[w] = fem
+                oov_self_y_fixed += 1
+            else:
+                # Both stem and stem+"а" exist: prefer fem ONLY with positive feminine evidence
+                # (attested fem oblique form or non-UnknownPrefix feminine nomn parse), avoiding
+                # folding masculine nouns (баттеры, нерфы, рейлы, ассисты, шрусы) into fake fem stems.
+                has_fem_obl = any(clean_lemmas.get(stem + s) == fem for s in ("у", "ой", "ою", "е"))
+                fem_noup = [p for p in ps_fem if not _has_unknown_prefix(p)]
+                is_fem_noup = bool(
+                    fem_noup
+                    and norm_yo(fem_noup[0].normal_form) == fem
+                    and fem_noup[0].tag.POS == "NOUN"
+                    and "femn" in fem_noup[0].tag
+                    and "nomn" in fem_noup[0].tag
+                )
+                if has_fem_obl or is_fem_noup:
+                    clean_lemmas[w] = fem
+                    retargeted_lemmas[w] = fem
+                    oov_self_y_fixed += 1
+        elif has_masc:
+            clean_lemmas[w] = stem
+            retargeted_lemmas[w] = stem
+            oov_self_y_fixed += 1
+    stats["fix_oov_self_y_pl"] = oov_self_y_fixed
+
+    # Re-attach all incoming OOV / ё-variant references to lemmas retargeted by (c7)/(c8) so no
+    # non-idempotent chains remain (e.g. дамплинги->дамплинг, спининги->спининг, шинопроводов->шинопровод,
+    # обручёва->обручев, шепелёва->шепелев, щёголева->щеголев, шейверы->шейвер, клампы->кламп).
+    oov_retarget_sib_fixed = 0
+    if retargeted_lemmas:
+        for w2 in sorted(clean_lemmas):
+            if w2 in hard_protected or w2 in overrides:
+                continue
+            cur_lm = clean_lemmas[w2]
+            new_lm = retargeted_lemmas.get(cur_lm)
+            if not new_lm or new_lm == cur_lm:
+                continue
+            w2_norm = norm_yo(w2)
+            if w2_norm == cur_lm:
+                clean_lemmas[w2] = new_lm
+                oov_retarget_sib_fixed += 1
+                continue
+            if "-" in w2 or oc_known(w2):
+                continue
+            if new_lm.endswith("а") and cur_lm == new_lm[:-1] + "ы":
+                base = new_lm[:-1]
+                valid_sufs = ("а", "ы", "и", "е", "у", "ой", "ою", "ам", "ами", "ах")
+            else:
+                base = new_lm
+                valid_sufs = ("а", "ы", "и", "е", "у", "ов", "ом", "ам", "ами", "ах")
+            if w2_norm.startswith(base) and w2_norm[len(base):] in valid_sufs:
+                clean_lemmas[w2] = new_lm
+                oov_retarget_sib_fixed += 1
+    stats["fix_oov_unknown_prefix_masc_sib"] = oov_retarget_sib_fixed
+
     # (e) v0.4.3: OOV productive -ость/-есть & -тель nouns left as self-lemma by Rule 1d
     #     (износостойкости->износостойкость, кибербезопасности->кибербезопасность,
     #      полотенцесушители->полотенцесушитель, жиросжигатели->жиросжигатель).
@@ -3251,6 +3402,26 @@ def main() -> None:
         neut_adj_idemp_fixed += 1
     stats["fix_non_idempotent_neut_adj"] = neut_adj_idemp_fixed
 
+    # (g2d) v0.8.5: Prefer everyday feminine noun яма over archaic postal station ям for
+    #       homonymous oblique/genitive-plural forms (ям, ямах, ямами, ямам; consistent with ямы->яма),
+    #       without placing ям in overrides.tsv so disambig.go protects the culinary bigram "том ям"
+    #       while explicit user/Pro overrides still win. Preserve ям in alt_lemmas and paradigms.
+    #       Also fix colliding OOV plural ямахи->ямах into canonical ямаха (preventing ямахи->ямах->яма).
+    yama_homonym_fixed = 0
+    for w_yam in ("ям", "ямах", "ямами", "ямам"):
+        if w_yam not in overrides and clean_lemmas.get(w_yam) != "яма":
+            clean_lemmas[w_yam] = "яма"
+            demoted_alt_lemmas.add("ям")
+            yama_homonym_fixed += 1
+    if (
+        "ямахи" not in overrides
+        and clean_lemmas.get("ямахи") == "ямах"
+        and clean_lemmas.get("ямаха") == "ямаха"
+    ):
+        clean_lemmas["ямахи"] = "ямаха"
+        yama_homonym_fixed += 1
+    stats["fix_yama_over_archaic_yam"] = yama_homonym_fixed
+
     # (i) v0.6.3: Materialize strictly unambiguous pure-OpenCorpora past & 3rd-person finite verb forms
     #     for standard INFN lemmas already attested in clean_lemmas (every pure dictionary parse of wf
     #     must be VERB with the exact normalized lemma lm — zero cross-POS or cross-lemma collisions).
@@ -3334,6 +3505,48 @@ def main() -> None:
                 mat_neut_gen_a += 1
     stats["materialize_adj_oy_uyu"] = mat_oy_uyu
     stats["materialize_neut_gen_a"] = mat_neut_gen_a
+
+    # v0.8.5: Materialize pure-OpenCorpora 5-6 rune -ии/-ию/-ией forms whose runtime fallbackSuffix
+    # candidate (tryCanon on -ия/-ие/-ий) would choose an incompatible lemma (e.g. курии->курия over
+    # курий, лории->лория over лорие, турии->турия over турие, андрии/андрию->андрий over андрие,
+    # абелии/абелию->абелий over абелия, васлии->васлия, дахии->дахия, ливдии->ливдия, луции->луция),
+    # keeping fallbackSuffix strictly independent of optional lazy morph/paradigm tables while
+    # preserving genuinely OOV feminine -ия nouns if OpenCorpora only has a rare Name homonym.
+    mat_short_ii = 0
+    short_ii_seen: set[str] = set()
+    short_ii_specs = (
+        ("ии", lambda p: (p + "ия", p + "ие", p + "ий"), 3),
+        ("ию", lambda p: (p + "ия", p + "ие"), 2),
+        ("ией", lambda p: (p + "ия",), 2),
+    )
+    for c, lm_val in sorted(list(clean_lemmas.items())):
+        if lm_val != c or "-" in c or not c.endswith(("ия", "ие", "ий")):
+            continue
+        p_stem = c[:-2]
+        for suf, cands_fn, min_p in short_ii_specs:
+            if len(p_stem) < min_p or len(p_stem) + len(suf) not in (5, 6):
+                continue
+            form = p_stem + suf
+            if form in short_ii_seen or form in clean_lemmas or form in overrides or not CYR_WORD_RE.fullmatch(form):
+                continue
+            short_ii_seen.add(form)
+            chosen = next((cand for cand in cands_fn(p_stem) if clean_lemmas.get(cand) == cand), None)
+            if not chosen:
+                continue
+            pure_oc = [q for q in morph.parse(form) if has_pure_dict_parse(q)]
+            if not pure_oc:
+                continue
+            oc_nfs = {norm_yo(q.normal_form) for q in pure_oc}
+            if chosen in oc_nfs:
+                continue
+            # Keep attested OOV feminine -ия nouns (e.g. абелия) over rare OpenCorpora male Name homonyms
+            if chosen == p_stem + "ия" and not oc_known(chosen) and all("Name" in q.tag for q in pure_oc):
+                continue
+            oc_lm = norm_yo(pure_oc[0].normal_form)
+            clean_lemmas[form] = oc_lm
+            clean_lemmas.setdefault(oc_lm, oc_lm)
+            mat_short_ii += 1
+    stats["materialize_short_ii_conflicts"] = mat_short_ii
 
     # v0.8.2: Complete missing unambiguous past short passive participle forms (PRTS,past:
     # masc/femn/neut/plur) for OpenCorpora verbs that already have at least one PRTS,past entry

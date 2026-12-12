@@ -310,7 +310,11 @@ var (
 		"ли": {}, "же": {}, "бы": {}, "не": {}, "уже": {}, "даже": {}, "еще": {}, "ведь": {},
 	}
 	tomYamNextForms = map[string]struct{}{
-		"ям": {}, "яма": {}, "яму": {}, "ямом": {}, "яме": {}, "ямы": {},
+		"ям": {}, "яма": {}, "яму": {}, "ямом": {}, "яме": {}, "ямы": {}, "ямов": {},
+	}
+	tomYamHyphenForms = map[string]struct{}{
+		"ям": {}, "яма": {}, "яму": {}, "ямом": {}, "яме": {},
+		"ямы": {}, "ямов": {}, "ямам": {}, "ямами": {}, "ямах": {},
 	}
 	vinNextForms = map[string]struct{}{
 		"код": {}, "кода": {}, "коду": {}, "кодом": {}, "коде": {},
@@ -334,18 +338,56 @@ func (l *Lemmatizer) hasExplicitOverride(wn string) bool {
 	return false
 }
 
-func (l *Lemmatizer) disambiguatePrepToken(raw string, idx int, prevAt func(int) (string, bool), nextTok string, nextIsLast, nextOnlySpace bool) (string, bool) {
+// isTomYamHyphen reports whether lLow+"-"+rLow matches the culinary compound noun "том-ям"
+// in any inflected singular or plural form of the masculine paradigm "ям".
+func isTomYamHyphen(lLow, rLow string) bool {
+	if lLow != "том" {
+		return false
+	}
+	_, isYam := tomYamHyphenForms[rLow]
+	return isYam
+}
+
+// hasTomYamRightOverride reports whether the right component of "том-ям*" has an explicit
+// override that should disable the culinary compound protection.
+// Pure function of the effective override table (so Fingerprint() never collides with differing
+// outputs): because built-in overrides.tsv maps standalone "ямы" -> "яма", "ямы" disables
+// culinary protection only when its effective override maps away from "яма" (e.g. "ямы" -> "супы")
+// or when "ям" itself is explicitly overridden (e.g. "ям" -> "яма").
+func (l *Lemmatizer) hasTomYamRightOverride(rLow string) bool {
+	if rLow == "ямы" {
+		if l.hasExplicitOverride("ям") {
+			return true
+		}
+		if l.hasExplicitOverride("ямы") {
+			if lm, ok := l.lookupMergedEntry("ямы"); ok && lm != "яма" {
+				return true
+			}
+		}
+		return false
+	}
+	return l.hasExplicitOverride(rLow)
+}
+
+func (l *Lemmatizer) disambiguatePrepToken(raw string, idx int, prevAt func(int) (string, bool), prevOnlySpace bool, nextTok string, nextIsLast, nextOnlySpace bool) (string, bool) {
 	if l == nil {
 		return "", false
 	}
 	wn := normYo(strings.ToLower(strings.Trim(raw, "-")))
 
 	// Fixed culinary bigram "том ям" (works even at idx == 0: "том ям рецепт").
-	if wn == "том" && nextTok != "" {
+	// Requires direct horizontal whitespace (or split hyphen) between the two tokens so punctuation
+	// boundaries ("в том, ям много", "в том. Ям много") preserve "тот" and "яма".
+	if wn == "том" && nextTok != "" && nextOnlySpace {
 		if _, isYam := tomYamNextForms[normYo(strings.ToLower(strings.Trim(nextTok, "-")))]; isYam {
 			if !l.hasExplicitOverride(wn) {
 				return "том", true
 			}
+		}
+	}
+	if wn == "ям" && idx > 0 && prevOnlySpace && !l.hasExplicitOverride(wn) {
+		if p1, ok1 := prevAt(idx - 1); ok1 && normYo(strings.ToLower(strings.Trim(p1, "-"))) == "том" {
+			return "ям", true
 		}
 	}
 
@@ -471,12 +513,13 @@ func (l *Lemmatizer) wordInStringsSepSpace(toks []string, afterSep, prevSpace []
 		nextIsLast = idx+2 == len(toks)
 		nextOnlySpace = prevSpace == nil || prevSpace[idx+1]
 	}
+	prevOnlySpace := idx > 0 && (afterSep == nil || !afterSep[idx]) && (prevSpace == nil || prevSpace[idx])
 	if lm, ok := l.disambiguatePrepToken(toks[idx], idx, func(j int) (string, bool) {
 		if afterSep != nil && j+1 <= idx && afterSep[j+1] {
 			return "", false
 		}
 		return toks[j], true
-	}, nextTok, nextIsLast, nextOnlySpace); ok {
+	}, prevOnlySpace, nextTok, nextIsLast, nextOnlySpace); ok {
 		return lm
 	}
 	return l.Word(toks[idx])
@@ -491,6 +534,7 @@ func (l *Lemmatizer) wordInTechTokens(toks []TechToken, idx int) string {
 		nextIsLast = idx+2 == len(toks)
 		nextOnlySpace = toks[idx+1].prevGapOnlySpace || toks[idx+1].fromSplitHyphen
 	}
+	prevOnlySpace := idx > 0 && !toks[idx-1].IsTech && !toks[idx].afterClauseSep && (toks[idx].prevGapOnlySpace || toks[idx].fromSplitHyphen)
 	if lm, ok := l.disambiguatePrepToken(toks[idx].Text, idx, func(j int) (string, bool) {
 		if toks[j].IsTech {
 			return "", false
@@ -499,7 +543,7 @@ func (l *Lemmatizer) wordInTechTokens(toks []TechToken, idx int) string {
 			return "", false
 		}
 		return toks[j].Text, true
-	}, nextTok, nextIsLast, nextOnlySpace); ok {
+	}, prevOnlySpace, nextTok, nextIsLast, nextOnlySpace); ok {
 		return lm
 	}
 	return l.Word(toks[idx].Text)
